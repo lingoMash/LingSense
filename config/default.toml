@@ -1,0 +1,20 @@
+# 默认配置：本地 compose 与单机部署的基线值；生产环境用环境变量覆盖。
+# 与 WSL 中的 Docker 通信使用 127.0.0.1：Windows 下 localhost 会优先解析到 ::1，
+# 而 WSL 的端口转发只覆盖 IPv4。
+[server]
+bind = "0.0.0.0:8080"
+probe_timeout_ms = 2000
+
+[database]
+url = "postgres://lemon:lemon@127.0.0.1:5432/lingsense"
+max_connections = 10
+
+[redis]
+url = "redis://:123123@127.0.0.1:6379"
+
+[nats]
+url = "nats://lemon:lemon@127.0.0.1:4222"
+stream = "LINGSENSE_RUNS"
+
+[blob]
+endpoint = "http://127.0.0.1:9000"

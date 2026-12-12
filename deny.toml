@@ -5,7 +5,10 @@
 # 审计全部目标平台，避免只在 Windows 上漏掉 Linux 侧依赖。
 
 [advisories]
-ignore = []
+ignore = [
+  # 仅影响 AVX-512 后端（需 nightly 或 target-cpu=native 显式开启）；本项目固定 stable 构建，不经过该后端。
+  { id = "RUSTSEC-2026-0620", reason = "AVX-512 后端未启用" },
+]
 
 [licenses]
 allow = [
@@ -17,6 +20,8 @@ allow = [
   "Unicode-3.0",
   "CC0-1.0",
   "Unlicense",
+  "Zlib",
+  "BSL-1.0",
   # Mozilla 根证书数据（rustls 依赖链）使用该数据许可证。
   "CDLA-Permissive-2.0",
 ]

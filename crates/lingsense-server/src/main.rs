@@ -1,3 +1,189 @@
 //! 二进制入口：配置加载、依赖组装、角色划分与 CLI 子命令。
 
-fn main() {}
+use std::path::Path;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use lingsense_api::AppState;
+use lingsense_core::config::AppConfig;
+use lingsense_mq::Nats;
+use lingsense_store::{BlobProbe, Cache, Database};
+use serde::Deserialize;
+
+/// 配置目录，相对当前工作目录。
+const CONFIG_DIR: &str = "config";
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    init_tracing();
+    let config = load_config()?;
+
+    tracing::info!(bind = %config.server.bind, "启动 LingSense");
+
+    let database = Database::connect(&config.database.url, config.database.max_connections)
+        .await
+        .context("连接 PostgreSQL 失败")?;
+    let migrations = database.migrate().await.context("执行数据库迁移失败")?;
+    tracing::info!(
+        applied = migrations.applied,
+        latest_version = migrations.latest_version,
+        "数据库迁移完成"
+    );
+
+    let cache = Cache::connect(&config.redis.url)
+        .await
+        .context("连接 Redis 失败")?;
+    let nats = Nats::connect(&config.nats.url, &config.nats.stream)
+        .await
+        .context("连接 NATS 失败")?;
+    nats.ensure_stream()
+        .await
+        .context("初始化 JetStream 工作队列失败")?;
+
+    let probe_timeout = Duration::from_millis(config.server.probe_timeout_ms);
+    let blob =
+        BlobProbe::new(&config.blob.endpoint, probe_timeout).context("初始化对象存储探针失败")?;
+    blob.check().await.context("对象存储不可用")?;
+
+    let state = AppState {
+        database,
+        cache,
+        nats,
+        blob,
+        probe_timeout,
+        metrics: lingsense_api::metrics::install(),
+    };
+    let app = lingsense_api::router(state);
+
+    let listener = tokio::net::TcpListener::bind(&config.server.bind)
+        .await
+        .with_context(|| format!("监听 {} 失败", config.server.bind))?;
+    tracing::info!(
+        addr = %listener.local_addr().context("读取监听地址失败")?,
+        "HTTP 服务已就绪"
+    );
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .context("HTTP 服务异常退出")?;
+    Ok(())
+}
+
+/// 初始化 JSON 结构化日志。
+fn init_tracing() {
+    use tracing_subscriber::EnvFilter;
+
+    tracing_subscriber::fmt()
+        .json()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+}
+
+/// 按「默认文件 → 本地文件 → 环境变量」加载配置（PLAN §10）。
+fn load_config() -> Result<AppConfig> {
+    let dir = Path::new(CONFIG_DIR);
+    let default_file = dir.join("default.toml");
+    let mut table = read_table(&default_file)
+        .with_context(|| format!("读取 {} 失败", default_file.display()))?;
+
+    let local_file = dir.join("local.toml");
+    if local_file.is_file() {
+        let local = read_table(&local_file)
+            .with_context(|| format!("读取 {} 失败", local_file.display()))?;
+        merge(&mut table, local);
+    }
+
+    let mut config = AppConfig::deserialize(toml::Value::Table(table))
+        .context("解析配置失败，请检查字段名与类型")?;
+    apply_env(&mut config);
+    validate(&config)?;
+    Ok(config)
+}
+
+/// 读取一个 TOML 文件为表。
+fn read_table(path: &Path) -> Result<toml::Table> {
+    let text = std::fs::read_to_string(path)?;
+    toml::from_str(&text).map_err(Into::into)
+}
+
+/// 递归合并配置表，后者覆盖前者。
+fn merge(base: &mut toml::Table, overlay: toml::Table) {
+    for (key, value) in overlay {
+        match value {
+            toml::Value::Table(overlay_table) => {
+                if let Some(toml::Value::Table(base_table)) = base.get_mut(&key) {
+                    merge(base_table, overlay_table);
+                    continue;
+                }
+                base.insert(key, toml::Value::Table(overlay_table));
+            }
+            other => {
+                base.insert(key, other);
+            }
+        }
+    }
+}
+
+/// 环境变量优先级最高；密钥只从环境注入。
+fn apply_env(config: &mut AppConfig) {
+    if let Ok(value) = std::env::var("BIND_ADDR") {
+        config.server.bind = value;
+    }
+    if let Ok(value) = std::env::var("DATABASE_URL") {
+        config.database.url = value;
+    }
+    if let Ok(value) = std::env::var("REDIS_URL") {
+        config.redis.url = value;
+    }
+    if let Ok(value) = std::env::var("NATS_URL") {
+        config.nats.url = value;
+    }
+    if let Ok(value) = std::env::var("S3_ENDPOINT") {
+        config.blob.endpoint = value;
+    }
+}
+
+/// 启动前校验必填项，缺一不可。
+fn validate(config: &AppConfig) -> Result<()> {
+    if config.database.url.is_empty() {
+        bail!("database.url 为空：请设置 config/default.toml 或 DATABASE_URL");
+    }
+    if config.redis.url.is_empty() {
+        bail!("redis.url 为空：请设置 config/default.toml 或 REDIS_URL");
+    }
+    if config.nats.url.is_empty() {
+        bail!("nats.url 为空：请设置 config/default.toml 或 NATS_URL");
+    }
+    if config.blob.endpoint.is_empty() {
+        bail!("blob.endpoint 为空：请设置 config/default.toml 或 S3_ENDPOINT");
+    }
+    Ok(())
+}
+
+/// 等待 Ctrl+C 或 SIGTERM，随后优雅关闭。
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c().await.expect("注册 Ctrl+C 信号失败");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("注册 SIGTERM 信号失败")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
+
+    tracing::info!("收到退出信号，开始优雅关闭");
+}

@@ -1,6 +1,7 @@
 /target
 /data
 /.screenshots
+/config/local.toml
 .env
 .env.*
 *.log

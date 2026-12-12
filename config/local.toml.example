@@ -1,0 +1,17 @@
+# 复制为 config/local.toml 后按本机情况覆盖；该文件不入库。
+[server]
+# bind = "127.0.0.1:8080"
+
+[database]
+# url = "postgres://lemon:lemon@localhost:5432/lingsense"
+# max_connections = 10
+
+[redis]
+# url = "redis://:123123@localhost:6379"
+
+[nats]
+# url = "nats://lemon:lemon@localhost:4222"
+# stream = "LINGSENSE_RUNS"
+
+[blob]
+# endpoint = "http://localhost:9000"

@@ -1,0 +1,78 @@
+name: lingsense
+
+# 本地基础设施：PostgreSQL / Redis / NATS(JetStream) / MinIO。
+# 生产环境请用环境变量覆盖凭据，并保持桶为私有。
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_USER: lemon
+      POSTGRES_PASSWORD: lemon
+      POSTGRES_DB: lingsense
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lemon -d lingsense"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:8.12.2
+    command: ["redis-server", "--requirepass", "123123", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "123123", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  nats:
+    image: nats:2.15.3
+    command: ["-js", "-sd", "/data", "--user", "lemon", "--pass", "lemon"]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - natsdata:/data
+
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-lemon}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-lingsense-dev-secret}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+
+  # 建私有桶并下发 CORS；应用启动只做探活，不自动改桶策略。
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      - minio
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-lemon}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-lingsense-dev-secret}
+    volumes:
+      - ./minio/cors.json:/config/cors.json:ro
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD}; do sleep 1; done;
+      mc mb -p local/lingsense || true;
+      mc anonymous set none local/lingsense;
+      mc cors set local/lingsense /config/cors.json;
+      "
+
+volumes:
+  pgdata:
+  redisdata:
+  natsdata:
+  miniodata:
