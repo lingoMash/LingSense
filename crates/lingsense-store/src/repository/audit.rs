@@ -1,0 +1,142 @@
+//! 审计日志写入与按范围读取。
+
+use chrono::{DateTime, Utc};
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::Repository;
+use crate::db::Database;
+use crate::error::StoreError;
+use crate::scope::WorkspaceScope;
+
+/// 一条待写入的审计事件。
+#[derive(Debug, Clone)]
+pub struct AuditEntry {
+    /// 操作者；删除用户后可替换为不可逆散列。
+    pub actor: String,
+    /// 动作标识，点分命名，如 `system.migrate`。
+    pub action: String,
+    /// 操作对象；无明确对象时为空。
+    pub target: Option<String>,
+    /// 结构化细节，禁止写入敏感信息。
+    pub detail: Value,
+}
+
+impl AuditEntry {
+    /// 以操作者与动作创建事件；对象为空、细节为空对象。
+    pub fn new(actor: impl Into<String>, action: impl Into<String>) -> Self {
+        Self {
+            actor: actor.into(),
+            action: action.into(),
+            target: None,
+            detail: Value::Object(serde_json::Map::new()),
+        }
+    }
+
+    /// 设置操作对象。
+    pub fn target(mut self, target: impl Into<String>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
+
+    /// 设置结构化细节。
+    pub fn detail(mut self, detail: Value) -> Self {
+        self.detail = detail;
+        self
+    }
+}
+
+/// 审计记录读取结果。
+#[derive(Debug, Clone)]
+pub struct AuditLog {
+    /// 审计记录 ID。
+    pub id: Uuid,
+    /// 操作者。
+    pub actor: String,
+    /// 动作标识。
+    pub action: String,
+    /// 操作对象。
+    pub target: Option<String>,
+    /// 结构化细节。
+    pub detail: Value,
+    /// 记录时间（UTC）。
+    pub created_at: DateTime<Utc>,
+}
+
+/// 审计日志读写；写入的 workspace_id 只取自范围条件。
+pub struct AuditRepository<'a> {
+    inner: Repository<'a>,
+}
+
+impl<'a> AuditRepository<'a> {
+    /// 由数据访问层入口与范围条件构造；缺少范围条件时无法通过编译。
+    ///
+    /// ```compile_fail
+    /// # use lingsense_store::{AuditRepository, Database};
+    /// # fn demo(db: &Database) {
+    /// let _ = AuditRepository::new(db);
+    /// # }
+    /// ```
+    pub fn new(database: &'a Database, scope: &WorkspaceScope) -> Self {
+        Self {
+            inner: Repository::new(database, scope),
+        }
+    }
+
+    /// 追加一条审计事件，返回记录 ID。
+    pub async fn record(&self, entry: AuditEntry) -> Result<Uuid, StoreError> {
+        let id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO audit_logs (id, workspace_id, actor, action, target, detail_json)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(id)
+        .bind(self.inner.scope().workspace_id())
+        .bind(&entry.actor)
+        .bind(&entry.action)
+        .bind(entry.target.as_deref())
+        .bind(&entry.detail)
+        .execute(self.inner.pool())
+        .await?;
+        Ok(id)
+    }
+
+    /// 按时间倒序读取当前范围内的审计记录；`limit` 收敛到 1..=500。
+    pub async fn list_recent(&self, limit: i64) -> Result<Vec<AuditLog>, StoreError> {
+        let rows = sqlx::query_as::<_, AuditRow>(
+            "SELECT id, actor, action, target, detail_json, created_at
+             FROM audit_logs
+             WHERE workspace_id = $1
+             ORDER BY created_at DESC, id DESC
+             LIMIT $2",
+        )
+        .bind(self.inner.scope().workspace_id())
+        .bind(limit.clamp(1, 500))
+        .fetch_all(self.inner.pool())
+        .await?;
+        Ok(rows.into_iter().map(AuditLog::from).collect())
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct AuditRow {
+    id: Uuid,
+    actor: String,
+    action: String,
+    target: Option<String>,
+    detail_json: Value,
+    created_at: DateTime<Utc>,
+}
+
+impl From<AuditRow> for AuditLog {
+    fn from(row: AuditRow) -> Self {
+        Self {
+            id: row.id,
+            actor: row.actor,
+            action: row.action,
+            target: row.target,
+            detail: row.detail_json,
+            created_at: row.created_at,
+        }
+    }
+}

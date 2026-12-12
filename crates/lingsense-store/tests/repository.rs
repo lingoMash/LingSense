@@ -1,0 +1,143 @@
+//! S04 数据层集成测试：迁移幂等、并发迁移只应用一次、WorkspaceScope 隔离。
+//!
+//! 默认忽略，需要本地 PostgreSQL：
+//! `DATABASE_URL=postgres://lemon:lemon@localhost:5432/lingsense \
+//!  cargo test -p lingsense-store --test repository -- --ignored`
+
+use lingsense_store::{AuditEntry, AuditRepository, Database, WorkspaceRepository, WorkspaceScope};
+use sqlx::Connection;
+use uuid::Uuid;
+
+const DEFAULT_URL: &str = "postgres://lemon:lemon@localhost:5432/lingsense";
+
+fn database_url() -> String {
+    std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_URL.to_owned())
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn migrations_are_idempotent() {
+    let database = Database::connect(&database_url(), 5)
+        .await
+        .expect("创建连接池失败");
+
+    let first = database.migrate().await.expect("首次迁移失败");
+    let second = database.migrate().await.expect("重复迁移失败");
+
+    assert!(first.applied >= 1, "至少应应用首个迁移");
+    assert_eq!(second.applied, first.applied, "重复迁移不应新增版本");
+    assert_eq!(second.latest_version, first.latest_version);
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn concurrent_migrations_apply_each_version_once() {
+    let url = database_url();
+    let first = Database::connect(&url, 2)
+        .await
+        .expect("创建首个连接池失败");
+    let second = Database::connect(&url, 2)
+        .await
+        .expect("创建第二个连接池失败");
+
+    let (first_result, second_result) = tokio::join!(first.migrate(), second.migrate());
+    let first_result = first_result.expect("首个实例迁移失败");
+    let second_result = second_result.expect("第二个实例迁移失败");
+    assert_eq!(first_result.latest_version, second_result.latest_version);
+
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    let duplicates: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM (
+             SELECT version FROM _sqlx_migrations GROUP BY version HAVING count(*) > 1
+         ) duplicated",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询迁移版本失败");
+    assert_eq!(duplicates, 0, "同一版本不应被应用两次");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn workspace_scope_isolates_reads_and_writes() {
+    let url = database_url();
+    let database = Database::connect(&url, 5).await.expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let other_workspace = Uuid::now_v7();
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    sqlx::query("INSERT INTO workspaces (id, name) VALUES ($1, $2)")
+        .bind(other_workspace)
+        .bind("scope-test")
+        .execute(&mut connection)
+        .await
+        .expect("创建测试工作区失败");
+
+    let default_scope = WorkspaceScope::bootstrap();
+    let other_scope = WorkspaceScope::new(other_workspace);
+    let default_audit = AuditRepository::new(&database, &default_scope);
+    let other_audit = AuditRepository::new(&database, &other_scope);
+
+    default_audit
+        .record(AuditEntry::new("test", "test.scope.default"))
+        .await
+        .expect("写入默认工作区审计失败");
+    other_audit
+        .record(AuditEntry::new("test", "test.scope.other"))
+        .await
+        .expect("写入测试工作区审计失败");
+
+    let default_logs = default_audit
+        .list_recent(200)
+        .await
+        .expect("读取默认审计失败");
+    assert!(
+        default_logs
+            .iter()
+            .any(|log| log.action == "test.scope.default"),
+        "默认范围应读到本工作区审计"
+    );
+    assert!(
+        default_logs
+            .iter()
+            .all(|log| log.action != "test.scope.other"),
+        "默认范围不应读到其他工作区审计"
+    );
+
+    let other_logs = other_audit
+        .list_recent(200)
+        .await
+        .expect("读取测试审计失败");
+    assert_eq!(other_logs.len(), 1, "测试工作区只应读到自己的审计");
+    assert_eq!(other_logs[0].action, "test.scope.other");
+
+    let other_workspace_row = WorkspaceRepository::new(&database, &other_scope)
+        .current()
+        .await
+        .expect("读取测试工作区失败")
+        .expect("测试工作区应存在");
+    assert_eq!(other_workspace_row.name, "scope-test");
+
+    let default_workspace_row = WorkspaceRepository::new(&database, &default_scope)
+        .current()
+        .await
+        .expect("读取默认工作区失败")
+        .expect("默认工作区应存在");
+    assert_ne!(default_workspace_row.id, other_workspace);
+
+    // audit_logs 对 workspace 是 RESTRICT，先清审计再删测试工作区。
+    sqlx::query("DELETE FROM audit_logs WHERE workspace_id = $1")
+        .bind(other_workspace)
+        .execute(&mut connection)
+        .await
+        .expect("清理测试审计失败");
+    sqlx::query("DELETE FROM workspaces WHERE id = $1")
+        .bind(other_workspace)
+        .execute(&mut connection)
+        .await
+        .expect("清理测试工作区失败");
+}

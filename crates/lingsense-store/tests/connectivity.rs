@@ -27,7 +27,8 @@ async fn connects_to_postgres() {
 
     let database = Database::connect(&url, 2).await.expect("创建连接池失败");
     let status = database.migrate().await.expect("执行迁移失败");
-    assert_eq!(status.latest_version, 0);
+    assert!(status.applied >= 1, "至少应应用首个迁移");
+    assert!(status.latest_version > 0, "迁移版本应大于 0");
     database.ping().await.expect("ping 失败");
 }
 

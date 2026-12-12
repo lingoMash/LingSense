@@ -1,7 +1,7 @@
 //! 二进制入口：配置加载、依赖组装、角色划分与 CLI 子命令。
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use lingsense_api::AppState;
@@ -23,6 +23,7 @@ async fn main() -> Result<()> {
     let database = Database::connect(&config.database.url, config.database.max_connections)
         .await
         .context("failed to connect to PostgreSQL")?;
+    let started = Instant::now();
     let migrations = database
         .migrate()
         .await
@@ -30,6 +31,7 @@ async fn main() -> Result<()> {
     tracing::info!(
         applied = migrations.applied,
         latest_version = migrations.latest_version,
+        elapsed_ms = started.elapsed().as_millis() as u64,
         "database migrations applied"
     );
 

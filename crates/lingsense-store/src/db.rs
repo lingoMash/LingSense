@@ -32,14 +32,22 @@ impl Database {
         Ok(Self { pool })
     }
 
-    /// 执行尚未应用的迁移。
+    /// 执行尚未应用的迁移；sqlx 在 advisory lock 内运行，多实例并发只有一个真正应用。
     pub async fn migrate(&self) -> Result<MigrationStatus, StoreError> {
         sqlx::migrate!("./migrations").run(&self.pool).await?;
         self.migration_status().await
     }
 
-    /// 只读查询迁移状态，供就绪探针使用。
+    /// 只读查询迁移状态，供就绪探针与启动日志使用；首次启动尚无迁移表时返回空状态。
     pub async fn migration_status(&self) -> Result<MigrationStatus, StoreError> {
+        let initialized: bool =
+            sqlx::query_scalar("SELECT to_regclass('_sqlx_migrations') IS NOT NULL")
+                .fetch_one(&self.pool)
+                .await?;
+        if !initialized {
+            return Ok(MigrationStatus::default());
+        }
+
         let (applied, latest_version): (i64, i64) = sqlx::query_as(
             "SELECT count(*), coalesce(max(version), 0) FROM _sqlx_migrations WHERE success",
         )
@@ -59,8 +67,8 @@ impl Database {
         Ok(())
     }
 
-    /// 取得连接池句柄，供 Repository 使用。
-    pub fn pool(&self) -> &PgPool {
+    /// 取得连接池句柄；只在数据访问层内部使用，外部必须经 Repository 查询。
+    pub(crate) fn pool(&self) -> &PgPool {
         &self.pool
     }
 }
