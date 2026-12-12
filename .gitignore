@@ -1,0 +1,6 @@
+/target
+/data
+/.screenshots
+.env
+.env.*
+*.log
