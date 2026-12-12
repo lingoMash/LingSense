@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use lingsense_api::AppState;
 use lingsense_core::config::AppConfig;
 use lingsense_mq::Nats;
-use lingsense_store::{BlobProbe, Cache, Database};
+use lingsense_store::{BlobClient, Cache, Database};
 use serde::Deserialize;
 
 /// 配置目录，相对当前工作目录。
@@ -41,9 +41,15 @@ async fn main() -> Result<()> {
         .context("初始化 JetStream 工作队列失败")?;
 
     let probe_timeout = Duration::from_millis(config.server.probe_timeout_ms);
-    let blob =
-        BlobProbe::new(&config.blob.endpoint, probe_timeout).context("初始化对象存储探针失败")?;
-    blob.check().await.context("对象存储不可用")?;
+    let blob = BlobClient::connect(
+        &config.blob.endpoint,
+        &config.blob.bucket,
+        &config.blob.access_key,
+        &config.blob.secret_key,
+        probe_timeout,
+    )
+    .await
+    .context("连接 MinIO 失败")?;
 
     let state = AppState {
         database,
@@ -127,7 +133,7 @@ fn merge(base: &mut toml::Table, overlay: toml::Table) {
     }
 }
 
-/// 环境变量优先级最高；密钥只从环境注入。
+/// 环境变量优先级最高；凭据只从本地配置或环境注入，不写入默认配置。
 fn apply_env(config: &mut AppConfig) {
     if let Ok(value) = std::env::var("BIND_ADDR") {
         config.server.bind = value;
@@ -144,6 +150,15 @@ fn apply_env(config: &mut AppConfig) {
     if let Ok(value) = std::env::var("S3_ENDPOINT") {
         config.blob.endpoint = value;
     }
+    if let Ok(value) = std::env::var("S3_BUCKET") {
+        config.blob.bucket = value;
+    }
+    if let Ok(value) = std::env::var("S3_ACCESS_KEY") {
+        config.blob.access_key = value;
+    }
+    if let Ok(value) = std::env::var("S3_SECRET_KEY") {
+        config.blob.secret_key = value;
+    }
 }
 
 /// 启动前校验必填项，缺一不可。
@@ -159,6 +174,14 @@ fn validate(config: &AppConfig) -> Result<()> {
     }
     if config.blob.endpoint.is_empty() {
         bail!("blob.endpoint 为空：请设置 config/default.toml 或 S3_ENDPOINT");
+    }
+    if config.blob.bucket.is_empty() {
+        bail!("blob.bucket 为空：请设置 config/default.toml 或 S3_BUCKET");
+    }
+    if config.blob.access_key.is_empty() || config.blob.secret_key.is_empty() {
+        bail!(
+            "blob.access_key / blob.secret_key 为空：请设置 config/local.toml 或 S3_ACCESS_KEY / S3_SECRET_KEY"
+        );
     }
     Ok(())
 }

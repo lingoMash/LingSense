@@ -15,3 +15,6 @@
 
 [blob]
 # endpoint = "http://localhost:9000"
+# bucket = "lingsense"
+# access_key = "本地 MinIO 访问密钥"
+# secret_key = "本地 MinIO 密钥"

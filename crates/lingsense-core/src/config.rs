@@ -91,4 +91,10 @@ impl Default for NatsConfig {
 pub struct BlobConfig {
     /// 服务端访问端点；生产环境由 `S3_ENDPOINT` 注入。
     pub endpoint: String,
+    /// 私有桶名称；生产环境由 `S3_BUCKET` 注入。
+    pub bucket: String,
+    /// 访问密钥（Access Key）；只能由 `config/local.toml` 或 `S3_ACCESS_KEY` 注入。
+    pub access_key: String,
+    /// 密钥（Secret Key）；只能由 `config/local.toml` 或 `S3_SECRET_KEY` 注入。
+    pub secret_key: String,
 }

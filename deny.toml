@@ -8,6 +8,10 @@
 ignore = [
   # 仅影响 AVX-512 后端（需 nightly 或 target-cpu=native 显式开启）；本项目固定 stable 构建，不经过该后端。
   { id = "RUSTSEC-2026-0620", reason = "AVX-512 后端未启用" },
+  # object_store 0.14 的传递依赖，仅用于时间戳序列化；上游尚无移除 chrono 的版本。
+  { id = "RUSTSEC-2026-0543", reason = "等待 object_store 上游切换时间库，当前无安全升级版本" },
+  # 同为 object_store 0.14 的传递依赖，仅用于配置中的时长解析。
+  { id = "RUSTSEC-2026-0542", reason = "等待 object_store 上游替换，当前无安全升级版本" },
 ]
 
 [licenses]

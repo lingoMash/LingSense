@@ -7,7 +7,7 @@ pub mod db;
 pub mod error;
 pub mod redis;
 
-pub use blob::BlobProbe;
+pub use blob::BlobClient;
 pub use db::{Database, MigrationStatus};
 pub use error::StoreError;
 pub use redis::Cache;

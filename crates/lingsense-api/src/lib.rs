@@ -14,7 +14,7 @@ use axum::middleware;
 use axum::routing::get;
 use lingsense_core::error::ErrorCode;
 use lingsense_mq::Nats;
-use lingsense_store::{BlobProbe, Cache, Database};
+use lingsense_store::{BlobClient, Cache, Database};
 use metrics_exporter_prometheus::PrometheusHandle;
 
 use crate::error::ApiError;
@@ -29,8 +29,8 @@ pub struct AppState {
     pub cache: Cache,
     /// NATS 连接。
     pub nats: Nats,
-    /// 对象存储探针。
-    pub blob: BlobProbe,
+    /// 对象存储连接。
+    pub blob: BlobClient,
     /// 单个就绪探针的超时时间。
     pub probe_timeout: std::time::Duration,
     /// Prometheus 渲染句柄。

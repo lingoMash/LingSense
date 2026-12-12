@@ -18,3 +18,7 @@ stream = "LINGSENSE_RUNS"
 
 [blob]
 endpoint = "http://127.0.0.1:9000"
+bucket = "lingsense"
+# 凭据只从 config/local.toml 或环境变量注入，不写入默认配置。
+access_key = ""
+secret_key = ""
