@@ -9,7 +9,8 @@
 - 程序调用：`Authorization: Bearer ls_xxx` API Key；只存 Argon2 哈希；scope 限制。
 - 工具直调：JWT + 工具 `scopes`；cookie 模式需 CSRF token；API Key 直调同样受 scope 限制。
 - 细粒度权限：用户/角色可授予 `resource.action` 形式的 scope（如 `crm.customer.read`）；工具 manifest 声明所需 scope，API Key 携带 scope 子集。
-- RBAC：`admin`（配置/发布/密钥）、`operator`（运行/审批）、`viewer`（只读）。
+- RBAC：`admin`（配置/发布/密钥）、`operator`（运行/审批）、`member`（对话、发起 run、处理自己的审批与产物）、`viewer`（只读）。
+- 用户工作台：与管理员共用 JWT；`member` 只能访问自己的会话、run、产物与审批，管理端点统一 403。
 - 定时任务：创建/修改需 admin/operator 且具备目标 Agent 的调用权；owner 可暂停/恢复自己的 schedule；执行身份与 scope 在每次触发时重新校验。
 - Agent 提议：`platform.schedule.propose` 只创建 `draft`，需要 `schedule.manage`；激活走 `/schedules/{id}/activate`，只接受 owner/admin 的用户 JWT，API Key/Agent 身份不可激活。
 - SSE：前端 fetch 流带 Authorization 头；也支持短期一次性 ticket。
@@ -21,7 +22,7 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | POST | `/api/v1/auth/login` / `refresh` / `logout` | 登录 |
-| GET | `/api/v1/me` | 当前用户与权限 |
+| GET | `/api/v1/me` | 当前用户、权限码与工作台菜单树（原子快照） |
 | GET/POST | `/api/v1/agents` | 列表/创建 |
 | GET/PUT/DELETE | `/api/v1/agents/{id}` | 详情/更新/删除 |
 | POST | `/api/v1/agents/{id}/publish` | 发布版本 |
@@ -81,6 +82,7 @@
 ## 7.3 约定
 
 - 错误信封：`{ "error": { "code": "...", "message": "...", "details": {...}, "request_id": "..." } }`。
+- 用户快照：`GET /api/v1/me` 一次返回 `user`、`roles`、`permissions`、`menus`、`menuSchemaVersion`、`authzVersion`；`permissions` 是统一权限码数组（菜单码、按钮码、工具 scope 同一命名空间），`menus` 由服务端按角色/用户过滤后下发，前端只渲染不判权。
 - 错误码注册表（唯一来源，新增码必须在同一 PR 更新）：`invalid_arguments` 400 可重试、`unauthorized` 401、`forbidden` 403、`not_found` 404、`conflict` 409、`rate_limited` 429 可重试、`quota_exceeded` 429 不可重试、`budget_exceeded` 402 不可重试、`approval_required` 202、`approval_expired` 409、`run_canceled` 409、`upstream_error` 502 可重试、`tool_error` 500 按 `retryable`、`internal` 500。非 admin 只返回 `message` 与 `request_id`，`details` 仅对 admin/operator 开放。
 - 乐观并发：`agents`、`schedules` 的更新支持 `If-Match: <version>`，冲突返回 409，避免静默覆盖。
 - DTO 版本：事件信封带 `v`，`messages.parts_json` 带 `parts_version`；读侧遇到未知版本按原样展示，不报错。

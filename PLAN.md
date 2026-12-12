@@ -1,6 +1,6 @@
 # LingSense Agent 后台框架：技术方案与实施计划
 
-> 状态：规划稿 v0.2（2026-12-12 评审后修订，已吸收 `docs/research/rust-agent-frameworks.md`；ADR 11 篇已 `Accepted`）  
+> 状态：规划稿 v0.3（2026-12-12 增补 PC 用户工作台，修正依赖审计口径；v0.2 已吸收 `docs/research/rust-agent-frameworks.md`，ADR 11 篇已 `Accepted`）  
 > 技术栈：Rust + Vue 3 + Naive UI Admin + Rhai；PostgreSQL + NATS + Redis + MinIO  
 > 定时调度选型时点：2026-12-12（crates.io / GitHub API 实测）  
 > 目标：先收敛架构边界与技术选型，再进入 M0 验证，避免边写边改。  
@@ -17,6 +17,13 @@
 7. 修复 v0.1 的三处自相矛盾：截断 vs 外置（4.2/5.8）、取消 1s 承诺 vs 阻塞 Host API（4.5/5.5）、工具热更新 vs 发布入库（4.6/4.7）。
 8. §13 的决策清单补齐到 27 条；架构级的 12 条决策已落成 11 篇 ADR（21 与 22 合并为 ADR-0006），已全部 `Accepted`（owner `lm_mmmmm`），冻结为 M0 基线（13、15）。
 
+**v0.3 修订摘要（相对 v0.2）**
+
+1. 新增 PC 用户工作台：独立前端工程 `workbench/`，按 naive-ui-admin 风格实现；权限由服务端下发菜单树与统一权限码数组，前端动态装载路由、渲染菜单与按钮（7.1、8.7、14）。
+2. 新增 `member` 角色；`GET /api/v1/me` 改为原子快照（user/roles/permissions/menus/menuSchemaVersion/authzVersion），S12 落契约、S17A 消费。
+3. 新增 S17A 步骤（S17 之后，不计入 M1/M2 门），可与 S18 并行（dev-steps）。
+4. 修正依赖审计口径：`rig-core` 的 `reqwest` feature 会经 `rig-reqwest` 引入官方 HTTP 客户端 `reqwest`，属预期；CI 只禁 pdf / epub / websocket 栈（2.2、10.1）。
+
 ---
 
 ## 0. 一页结论
@@ -26,7 +33,7 @@
 3. **同一业务能力，双通道调用**：Rhai 工具既可作为 LLM 的 tool call，也可由前端页面通过统一 Invoke API 直接调用；两条通道共享同一套 Schema、权限、限额、沙箱与审计，只在可见性、审批与展示层有差异。
 4. **共享业务下沉为 service**：部门、角色、用户等高频能力独立为 `services/` 包，通过 `service.call` 复用；数据权限走高时效 `authz` 快照，不做 N+1 服务调用。
 5. **LLM 协议层用 `rig-core`，执行循环自研**。只借用它的多供应商适配与流式能力，run loop、预算、审批、取消、恢复由我们掌控。
-6. **前端基于 `naive-ui-admin 3.0.0`**（MIT），保留其布局/权限/主题能力，新增 Agent、Schedules、Tool、Service、Run、Playground、Actions 页面。
+6. **前端基于 `naive-ui-admin 3.0.0`**（MIT），保留其布局/权限/主题能力，新增 Agent、Schedules、Tool、Service、Run、Playground、Actions 页面；另有独立的 PC 用户工作台 `workbench/`，按同一开发风格实现，权限由服务端下发的菜单树与权限码驱动（§8.7）。
 7. **PostgreSQL 存事实与元数据，MinIO 存对象，NATS 做消息中间件，Redis 做共享缓存**；PG 是唯一事实源，Redis 只缓存可重建数据；附件与工具产物统一进 MinIO 私有桶，PG 只存元数据与对象键；所有核心表从第一天带 `workspace_id`，避免未来多租户改造。
 8. **安全模型是“能力授权 + 资源限额 + 审批 + 审计”**。Rhai 不是硬安全边界；M4 提供子进程隔离开关，用于不可信工具。
 9. **定时任务只解决“何时触发”，不解决“如何执行”**。`croner` 负责时区/DST 感知的表达式计算，`lingsense-schedule` 用 PG 租约 + `schedule_fires` 唯一台账保证多实例只派发一次，再把到期事实投递到既有 `runs.queued` / `invocations.queued`；预算、审批、取消、审计、幂等全部复用同一套运行时。

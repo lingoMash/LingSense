@@ -136,4 +136,47 @@ app_url = "https://example.com/app/"
 - M4：再评估 L1，选一个业务包做远程组件 spike，验证共享依赖、版本回退、CSP 与降级路径，通过后再开放给前端团队。
 - L2 按需引入；MVP 不引入微前端运行时。
 
+## 8.7 用户工作台（独立前端工程，后端下发菜单）
+
+面向业务用户的 PC 浏览器工作台，与管理台分属两条产品线：管理台配置平台，工作台只消费已发布的 Agent 与工具。
+
+**形态**
+
+- 独立工程 `workbench/`，按 naive-ui-admin 3.0 的开发风格组织：`src/layout`、`src/router/guard`、`src/store/modules/permission`、`src/directives/permission`、`src/views/*`、`src/api/*`。
+- Vue 3 + Vite + TypeScript + Naive UI + Pinia；不 fork naive-ui-admin，只沿用其目录约定与权限实现方式。
+- 开发期 `server.proxy['/api'] → http://127.0.0.1:8080`；生产构建产物 `workbench/dist` 由 `rust-embed` 内嵌挂载在 `/workbench`，也可单独 CDN 部署。
+- 只调用面向用户的 `/api/v1` 端点；不引用 Agents / Tools / Services / Permissions / Settings 等管理端点。
+- 角色为 `member`：可对话、发起/取消自己的 run、上传附件、下载自己的产物、处理分配给自己的审批；不能发布 Agent/工具、不能查看审计与他人数据。
+
+**动态权限**
+
+- 登录后调用 `GET /api/v1/me` 获得单次原子快照：`user`、`roles`、`permissions`、`menus`、`menuSchemaVersion`、`authzVersion`。
+- `permissions` 是统一权限码数组，同时覆盖菜单码、按钮码与工具 scope（`workbench.*` / `admin.*` / `resource.action`）。
+- `menus` 是服务端按角色/用户过滤后的菜单树，节点含 `key`、`path`、`title`（i18n key）、`icon`、`order`、`component`、`hidden`、`children`；前端信任服务端过滤结果，不再二次判权。
+- 路由装载：守卫首次进入时拉快照 → 按 `component` 键从组件注册表取懒加载组件 → `router.addRoute()` 挂到布局路由 → 追加 404 兜底 → `next({ ...to, replace: true })`。刷新页面走同一条路径，避免动态路由丢失。
+- 菜单渲染：左侧菜单直接由 `menus` 树生成，与路由同源；`title` 走 i18n，`order` 决定顺序。
+- 按钮渲染：`v-permission="'workbench.run.cancel'"` 读取 `permissions` 决定是否渲染；服务端仍按 scope 与 actor 做最终校验，前端隐藏不等于放行。
+- 兼容与降级：`menuSchemaVersion` 主版本不被前端支持时展示阻断页；未知 `component` 键渲染占位页并带 `request_id` 上报，不整页崩溃。
+- 刷新策略：`authzVersion` 变化、收到 403 或页面重新聚焦时重拉快照并重建动态路由。
+
+**页面与权限码**
+
+| 页面 | 菜单 key / 码 | 内容 |
+|---|---|---|
+| 会话 | `workbench.session` | 会话列表、新建会话、最近对话 |
+| 对话 | `workbench.chat`（菜单隐藏） | 流式消息、工具调用时间线、审批卡片、取消、附件上传 |
+| 我的运行 | `workbench.runs` | 自己的 run 列表与详情（状态、耗时、用量摘要） |
+| 我的产物 | `workbench.artifacts` | 产物列表与 5 分钟签名下载 |
+| 我的审批 | `workbench.approvals` | 待处理/已处理审批，工具、脱敏参数与影响说明 |
+
+- 按钮码：`workbench.run.create`、`workbench.run.cancel`、`workbench.approval.decide`、`workbench.file.upload`、`workbench.artifact.download`。
+- 数据边界：会话/run/产物/审批一律按 actor 过滤（服务端强制）；管理台码独立为 `admin.*`。
+
+**交互与安全**
+
+- SSE 使用 `fetch` 流 + `Last-Event-ID` 续传；页面切换 abort 连接。
+- 附件与产物只经签名 URL 直连对象存储，页面不暴露 bucket 与对象键。
+- 错误统一按 §7.3 信封展示，保留 `request_id` 便于排查。
+
 ---
+

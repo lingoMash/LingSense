@@ -17,6 +17,6 @@
 
 ## 项目文档索引
 
-- **开发计划**（分层里程碑、步骤依赖、验证命令与可观测证据）— 开始或推进实现任务时读 [docs/plan/development-plan.md](docs/plan/development-plan.md)。
+- **开发计划**（分层里程碑、步骤依赖、验证命令与可观测证据）— 开始或推进实现任务时读 [PLAN.md](PLAN.md) 与 [docs/dev-steps.md](docs/dev-steps.md)。
 - **开源推广方案**（当前阶段、渠道、步骤与发布门禁）— 涉及发布、推广、渠道与增长时读 [docs/market/open-source-promotion-plan.md](docs/market/open-source-promotion-plan.md)。
 - **领域上下文**（权限、数据范围、工具等术语）— 涉及领域术语与权限模型时读 [CONTEXT.md](CONTEXT.md)。

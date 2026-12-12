@@ -42,7 +42,7 @@
 | 数据量（30 天） | `run_events` ≤ 2000 万行，PG ≤ 100GB | 容量模型 + 归档演练 |
 | RPO / RTO | ≤ 5 分钟 / ≤ 30 分钟 | 恢复演练实测 |
 | 单 workspace 成本 | 月预算默认 200 USD、日预算默认 20 USD（均可配） | `usage_records` 按日聚合告警 |
-| 依赖审计 | `rig-core` 未带入 http/pdf 栈；禁用模块 0 引用 | M0 起每次 CI |
+| 依赖审计 | `rig-core` 未带入 pdf/epub/websocket 栈；禁用模块 0 引用 | M0 起每次 CI |
 
 ## 10.2 里程碑门与测量
 

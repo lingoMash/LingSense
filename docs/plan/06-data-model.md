@@ -9,7 +9,7 @@
 |---|---|---|
 | `workspaces` | id, name, settings, authz_version | MVP 默认一个；`settings` 含默认 timezone；组织变更 bump authz_version |
 | `users` | id, email, password_hash, status | argon2 |
-| `memberships` | workspace_id, user_id, role, scopes_json | admin/operator/viewer + 细粒度 scope |
+| `memberships` | workspace_id, user_id, role, scopes_json | admin/operator/member/viewer + 细粒度 scope |
 | `api_keys` | id, user_id, key_hash, scopes, expires_at | 只存哈希 |
 | `agents` | id, workspace_id, name, current_version_id, status | 软删除 |
 | `agent_versions` | id, agent_id, config_json, version, created_by | 不可变 |

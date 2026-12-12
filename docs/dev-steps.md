@@ -28,12 +28,13 @@
 | 0 工程基座 | S01–S04 | — | S02 与 S03 并行，S04 依赖 S02 |
 | 1 M0 技术验证 | S05–S11 | M0 | S05–S10 五条并行，S11 汇总 |
 | 2 M1 可运行闭环 | S12–S17 | M1 | S14 与 S16 并行 |
+| 2.5 用户工作台 | S17A | — | 独立前端工程，可与 S18 并行 |
 | 3 M2 工具平台 | S18–S20 | M2 | S18 → S19 → S20 串行 |
 | 4 M3 生产可用 | S21–S25 | M3 | S22 / S23 / S24 相互独立 |
 | 5 M4 扩展 | S26–S27 | M4 | 互不阻塞 |
 
 关键路径：S01 → S02 → S04 → S12 → S13 → S14 → S15 → S17 → S18 → S21 → S25。
-其余步骤要么是前置验证（S05–S11），要么挂在关键路径旁边，可并行吸收进度。
+其余步骤要么是前置验证（S05–S11），要么挂在关键路径旁边，可并行吸收进度；S17A 不进关键路径，可与 S18 并行。
 
 ## 2. 每步统一完成标准（DoD）
 
@@ -64,6 +65,7 @@
 | S15 | 预算、用量与 kill switch | P0 | M1 |
 | S16 | 附件与产物生产化（presign/complete/GC） | P1 | M1 |
 | S17 | Playground 接真后端与 M1 门 | P0 | M1 |
+| S17A | 用户工作台（独立前端工程，动态菜单/路由/按钮） | P1 | — |
 | S18 | 业务包与工具注册表（PG 事实源 + 广播） | P0 | M2 |
 | S19 | Host API、服务注册表与配额 | P0 | M2 |
 | S20 | 工具编辑器、动作目录与 M2 门 | P1 | M2 |
@@ -168,9 +170,9 @@
 
 ### S12 登录、Agent CRUD 与 run 创建 · P0 · M1
 
-- **做什么**：JWT（access 15 分钟 + refresh 7 天）与 admin/operator/viewer 三角色；Agent / Tool CRUD、版本发布与回滚；第二批迁移（`sessions`、`messages`、`agents`、`agent_versions`、`runs`、`run_steps`、`run_events`）；`POST /sessions/{id}/runs` 单事务写 message + run + 幂等键；发布 `runs.queued`（`Nats-Msg-Id = run_id`）；worker PG CAS 抢占。
-- **测试**：创建 Agent → 发布 → 发起 run，`agent_version_id` 固定；viewer 调发布接口返回 403；同一 `Idempotency-Key` 两次只产生一个 run；消息重复投递只有一个 worker 成功置 `running`；发布失败由补偿扫描重发；`run_events.seq` 唯一。
-- **观测**：`lingsense_runs_total{status}`、`lingsense_run_queue_pending`；`runs` 状态迁移日志可按 run_id 追踪。
+- **做什么**：JWT（access 15 分钟 + refresh 7 天）与 admin/operator/member/viewer 四角色；`GET /api/v1/me` 原子快照（user/roles/permissions/menus/menuSchemaVersion/authzVersion），菜单树按角色/用户过滤后下发；Agent / Tool CRUD、版本发布与回滚；第二批迁移（`sessions`、`messages`、`agents`、`agent_versions`、`runs`、`run_steps`、`run_events`）；`POST /sessions/{id}/runs` 单事务写 message + run + 幂等键；发布 `runs.queued`（`Nats-Msg-Id = run_id`）；worker PG CAS 抢占。
+- **测试**：创建 Agent → 发布 → 发起 run，`agent_version_id` 固定；viewer 调发布接口返回 403；同一账号在不同角色下 `/me` 返回不同菜单且未授权菜单不下发；member 调管理端点返回 403；同一 `Idempotency-Key` 两次只产生一个 run；消息重复投递只有一个 worker 成功置 `running`；发布失败由补偿扫描重发；`run_events.seq` 唯一。
+- **观测**：`lingsense_runs_total{status}`、`lingsense_run_queue_pending`；`/me` 快照耗时与菜单节点数；`runs` 状态迁移日志可按 run_id 追踪。
 - **出口**：任何重投下同一 run 只执行一次；队列积压可被监控看到。
 
 ### S13 run loop、检查点与 SSE · P0 · M1
@@ -207,6 +209,13 @@
 - **测试**：e2e 覆盖登录 → 建会话 → 提问 → 流式 → 工具事件 → 审批 → 取消；刷新后历史与 run 完整；崩溃恢复与超预算终止在多实例下复验。
 - **观测**：e2e 报告 + 后端指标；§10.1 相关指标复测值写入 gate 文档。
 - **出口**：§11 M1 验收全过，门记录归档。
+
+### S17A 用户工作台 · P1 · 无门
+
+- **做什么**：独立工程 `workbench/`，按 naive-ui-admin 风格搭建布局、路由守卫、permission store 与 `v-permission`；登录后消费 `GET /api/v1/me` 的 `menus` 树做动态路由装载与菜单渲染，`component` 键经组件注册表映射到懒加载页面，未知键降级占位；实现会话、对话（流式/工具时间线/审批/取消/附件）、我的运行、我的产物、我的审批；构建产物由 `rust-embed` 内嵌到 `/workbench`；浏览器 e2e。
+- **测试**：同一账号在不同角色下菜单项与按钮不同；手工访问未授权路由显示 403 页；手工调用管理端点返回 403 信封；禁用按钮对应的 API 仍拒绝；刷新后动态路由与页面状态完整；`authzVersion` 变化后菜单即时更新；未知 `component` 键降级不崩溃；e2e 覆盖 登录 → 建会话 → 提问 → 流式 → 工具事件 → 审批 → 取消 → 产物下载。
+- **观测**：`/me` 快照耗时与菜单节点数；403 计数；`workbench/dist` 体积基线；前端错误上报带 `request_id`。
+- **出口**：member 在独立工作台完成一次完整对话与审批，且无法触达任何管理端点；权限差异可通过同一账号切换角色复现。
 
 ---
 

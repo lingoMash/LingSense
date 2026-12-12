@@ -31,7 +31,7 @@ LingSense/
 │  ├─ org.department/
 │  ├─ org.role/
 │  └─ org.user/
-├─ web/                       # naive-ui-admin 3.0.0
+├─ web/                       # naive-ui-admin 3.0.0（管理台）
 │  ├─ src/views/lingsense/
 │  ├─ src/views/lingsense/actions/
 │  ├─ src/views/lingsense/services/
@@ -40,6 +40,13 @@ LingSense/
 │  ├─ src/components/lingsense/   # ToolAction / SchemaForm / ResultView / ScheduleProposalCard
 │  ├─ src/api/lingsense/
 │  └─ src/store/modules/lingsense/
+├─ workbench/                 # PC 用户工作台（独立前端工程，naive-ui-admin 开发风格）
+│  ├─ src/layout/
+│  ├─ src/router/             # 守卫、动态路由装载
+│  ├─ src/store/modules/permission/  # 权限快照与菜单树
+│  ├─ src/directives/permission/     # v-permission
+│  ├─ src/views/workbench/
+│  └─ src/api/lingsense/
 ├─ data/                      # 本地临时目录（gitignore；业务对象只进 MinIO）
 └─ docs/
    ├─ adr/                      # ADR-0001…0012（0007 已并入 0006，编号不复用）；均已 Accepted，作为 M0 基线

@@ -61,7 +61,7 @@
 
 > 依赖策略：`Cargo.lock` 提交；`rig-core`、`async-nats`（0.x）、`croner` 精确锁版本；`cargo deny` 做许可证与漏洞检查；核心 crate 禁止 `unsafe`。
 >
-> **边界规则（v0.2）**：`rig_core` 只允许出现在 `lingsense-llm`，且只允许上一节列出的五个模块——M0 起用 CI 双重把关（`cargo tree -i rig-core` 确认未引入 `reqwest`/`tungstenite`/`pdf`/`epub`，源码 grep 禁止 `use rig_core::{conversation,serve,catalog,effect,loaders}`）。`rmcp` 只允许出现在 `lingsense-mcp`；`lingsense-tool` 只定义 `Tool`/`Service` trait 与 MCP→Tool 的转换接口。两者都不得被业务层或 `lingsense-api` 直接引用，避免版本锁点扩散。
+> **边界规则（v0.3）**：`rig_core` 只允许出现在 `lingsense-llm`，且只允许上一节列出的五个模块——M0 起用 CI 双重把关（`cargo tree -i rig-core` 确认未引入 `tungstenite`/`pdf`/`epub`，其中 `reqwest` 由 rig-core 的官方 HTTP 客户端 `rig-reqwest` 引入，属预期；源码 grep 禁止 `use rig_core::{conversation,serve,catalog,effect,loaders}`）。`rmcp` 只允许出现在 `lingsense-mcp`；`lingsense-tool` 只定义 `Tool`/`Service` trait 与 MCP→Tool 的转换接口。两者都不得被业务层或 `lingsense-api` 直接引用，避免版本锁点扩散。
 >
 > MinIO 社区版自 2025-10 起仅源码发布、官方已停止维护；本项目只依赖 S3 兼容接口，MinIO 作为默认部署形态，镜像需锁定 digest 或自行构建。需要持续安全补丁时可无缝切换到 AIStor Free、Garage、SeaweedFS、Ceph RGW 或云 S3。MinIO 服务端为 AGPLv3，仅作为独立进程部署、不链接进二进制；`object_store` 为 Apache-2.0。
 
