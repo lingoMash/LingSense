@@ -1,0 +1,30 @@
+//! OpenAPI 骨架。
+//!
+//! Swagger UI 在 S12 接入鉴权后只对管理员开放；当前只输出机器可读的 JSON。
+
+use axum::Json;
+use utoipa::OpenApi;
+
+/// 平台 API 文档。
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "LingSense API",
+        version = "0.1.0",
+        description = "Agent 后台框架接口；错误信封见 PLAN §7.3"
+    ),
+    paths(crate::health::healthz, crate::health::readyz),
+    components(schemas(
+        crate::health::Health,
+        crate::health::Readiness,
+        crate::health::Checks,
+        crate::health::CheckResult,
+        crate::health::ProbeState,
+    ))
+)]
+pub struct ApiDoc;
+
+/// 输出 OpenAPI JSON。
+pub async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {
+    Json(ApiDoc::openapi())
+}

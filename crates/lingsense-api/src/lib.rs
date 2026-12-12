@@ -2,14 +2,23 @@
 //!
 //! 前端直调与 run 通道共用同一套 Schema、权限、限额与审计（PLAN §3.3）。
 
+pub mod error;
 pub mod health;
 pub mod metrics;
+pub mod openapi;
+pub mod request_id;
 
 use axum::Router;
+use axum::extract::Extension;
+use axum::middleware;
 use axum::routing::get;
+use lingsense_core::error::ErrorCode;
 use lingsense_mq::Nats;
 use lingsense_store::{BlobProbe, Cache, Database};
 use metrics_exporter_prometheus::PrometheusHandle;
+
+use crate::error::ApiError;
+use crate::request_id::RequestId;
 
 /// 路由共享状态。
 #[derive(Clone)]
@@ -28,11 +37,19 @@ pub struct AppState {
     pub metrics: PrometheusHandle,
 }
 
-/// 组装全部路由。
+/// 组装全部路由：所有响应都带 `x-request-id`，未匹配路由返回统一错误信封。
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(health::healthz))
         .route("/readyz", get(health::readyz))
         .route("/metrics", get(metrics::export))
+        .route("/api-docs/openapi.json", get(openapi::openapi_json))
+        .fallback(not_found)
+        .layer(middleware::from_fn(request_id::layer))
         .with_state(state)
+}
+
+/// 未匹配路由：同样返回统一错误信封。
+async fn not_found(Extension(request_id): Extension<RequestId>) -> ApiError {
+    ApiError::new(&request_id, ErrorCode::NotFound, "接口不存在")
 }

@@ -11,8 +11,17 @@ axum.workspace = true
 metrics-exporter-prometheus.workspace = true
 serde.workspace = true
 tokio.workspace = true
+tracing.workspace = true
+utoipa.workspace = true
+uuid.workspace = true
+lingsense-core.workspace = true
 lingsense-mq.workspace = true
 lingsense-store.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+serde_json.workspace = true
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true

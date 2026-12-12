@@ -12,12 +12,14 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use lingsense_store::Database;
 use serde::Serialize;
+use utoipa::ToSchema;
 
 use crate::AppState;
 
 /// 单项探测状态。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
+#[schema(rename_all = "lowercase")]
 pub enum ProbeState {
     /// 正常。
     Ok,
@@ -28,7 +30,7 @@ pub enum ProbeState {
 }
 
 /// 单项探测结果。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckResult {
     /// 该依赖的状态。
@@ -74,7 +76,7 @@ impl CheckResult {
 }
 
 /// 各项检查结果。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Checks {
     /// PostgreSQL 连通性。
@@ -92,13 +94,13 @@ pub struct Checks {
 }
 
 /// 就绪检查汇总。
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Readiness {
     /// 总体状态。
     pub status: ProbeState,
     /// 服务版本。
-    pub version: &'static str,
+    pub version: String,
     /// 各项检查结果。
     pub checks: Checks,
 }
@@ -123,7 +125,7 @@ impl Readiness {
         };
         Self {
             status,
-            version: env!("CARGO_PKG_VERSION"),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
             checks,
         }
     }
@@ -139,27 +141,42 @@ impl Readiness {
 }
 
 /// 进程存活信息。
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Health {
     /// 固定为 `ok`。
-    pub status: &'static str,
+    pub status: String,
     /// 服务版本。
-    pub version: &'static str,
+    pub version: String,
 }
 
 /// 进程存活检查：不依赖任何中间件。
+#[utoipa::path(
+    get,
+    path = "/healthz",
+    tag = "ops",
+    responses((status = 200, description = "进程存活", body = Health))
+)]
 pub async fn healthz() -> impl IntoResponse {
     (
         StatusCode::OK,
         Json(Health {
-            status: "ok",
-            version: env!("CARGO_PKG_VERSION"),
+            status: "ok".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
         }),
     )
 }
 
 /// 就绪检查。
+#[utoipa::path(
+    get,
+    path = "/readyz",
+    tag = "ops",
+    responses(
+        (status = 200, description = "就绪或仅部分依赖降级", body = Readiness),
+        (status = 503, description = "核心依赖不可用", body = Readiness)
+    )
+)]
 pub async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
     let timeout = state.probe_timeout;
     let (postgres, migrations, redis, nats, object_storage) = tokio::join!(

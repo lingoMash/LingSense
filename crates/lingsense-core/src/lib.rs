@@ -3,3 +3,4 @@
 //! 本 crate 不做任何 IO；跨模块共享的类型统一放在这里（PLAN §3.2）。
 
 pub mod config;
+pub mod error;

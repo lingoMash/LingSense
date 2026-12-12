@@ -1,0 +1,158 @@
+//! 对外错误码注册表与统一错误信封（PLAN §7.3）。
+//!
+//! 错误码是跨模块契约：新增码必须同步 §7.3 与本表，HTTP 状态映射由 [`ErrorCode::http_status`] 唯一决定。
+
+use serde::Serialize;
+use serde_json::Value;
+
+/// 对外错误码。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    /// 入参不合法。
+    InvalidArguments,
+    /// 未认证。
+    Unauthorized,
+    /// 已认证但无权限。
+    Forbidden,
+    /// 资源不存在。
+    NotFound,
+    /// 状态冲突（乐观并发、重复决议等）。
+    Conflict,
+    /// 触发限流。
+    RateLimited,
+    /// 配额耗尽。
+    QuotaExceeded,
+    /// 预算耗尽。
+    BudgetExceeded,
+    /// 需要人工审批。
+    ApprovalRequired,
+    /// 审批已过期。
+    ApprovalExpired,
+    /// run 已取消。
+    RunCanceled,
+    /// 上游供应商错误。
+    UpstreamError,
+    /// 工具执行错误。
+    ToolError,
+    /// 内部错误。
+    Internal,
+}
+
+impl ErrorCode {
+    /// 对应的 HTTP 状态码。
+    pub fn http_status(self) -> u16 {
+        match self {
+            Self::InvalidArguments => 400,
+            Self::Unauthorized => 401,
+            Self::Forbidden => 403,
+            Self::NotFound => 404,
+            Self::Conflict | Self::ApprovalExpired | Self::RunCanceled => 409,
+            Self::RateLimited | Self::QuotaExceeded => 429,
+            Self::BudgetExceeded => 402,
+            Self::ApprovalRequired => 202,
+            Self::UpstreamError => 502,
+            Self::ToolError | Self::Internal => 500,
+        }
+    }
+
+    /// 默认是否允许客户端重试。
+    ///
+    /// `tool_error` 由调用方按具体失败覆盖（PLAN §7.3）。
+    pub fn retryable(self) -> bool {
+        matches!(
+            self,
+            Self::InvalidArguments | Self::RateLimited | Self::UpstreamError
+        )
+    }
+}
+
+/// 错误信封：`{ "error": { ... } }`。
+#[derive(Debug, Clone, Serialize)]
+pub struct ErrorEnvelope {
+    /// 错误主体。
+    pub error: ErrorBody,
+}
+
+/// 错误主体。
+#[derive(Debug, Clone, Serialize)]
+pub struct ErrorBody {
+    /// 错误码。
+    pub code: ErrorCode,
+    /// 面向调用方的说明。
+    pub message: String,
+    /// 结构化细节；仅对 admin / operator 开放（S12 起按角色裁剪）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<Value>,
+    /// 请求标识，与响应头 `x-request-id` 一致。
+    pub request_id: String,
+    /// 是否建议客户端重试。
+    pub retryable: bool,
+}
+
+impl ErrorEnvelope {
+    /// 由错误码与请求标识构造信封，可重试性取错误码默认值。
+    pub fn new(code: ErrorCode, message: impl Into<String>, request_id: impl Into<String>) -> Self {
+        Self {
+            error: ErrorBody {
+                code,
+                message: message.into(),
+                details: None,
+                request_id: request_id.into(),
+                retryable: code.retryable(),
+            },
+        }
+    }
+
+    /// 附加结构化细节。
+    pub fn with_details(mut self, details: Value) -> Self {
+        self.error.details = Some(details);
+        self
+    }
+
+    /// 覆盖可重试性。
+    pub fn with_retryable(mut self, retryable: bool) -> Self {
+        self.error.retryable = retryable;
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_code_table_matches_plan() {
+        let cases = [
+            (ErrorCode::InvalidArguments, 400, true),
+            (ErrorCode::Unauthorized, 401, false),
+            (ErrorCode::Forbidden, 403, false),
+            (ErrorCode::NotFound, 404, false),
+            (ErrorCode::Conflict, 409, false),
+            (ErrorCode::RateLimited, 429, true),
+            (ErrorCode::QuotaExceeded, 429, false),
+            (ErrorCode::BudgetExceeded, 402, false),
+            (ErrorCode::ApprovalRequired, 202, false),
+            (ErrorCode::ApprovalExpired, 409, false),
+            (ErrorCode::RunCanceled, 409, false),
+            (ErrorCode::UpstreamError, 502, true),
+            (ErrorCode::ToolError, 500, false),
+            (ErrorCode::Internal, 500, false),
+        ];
+
+        for (code, status, retryable) in cases {
+            assert_eq!(code.http_status(), status, "错误码：{code:?}");
+            assert_eq!(code.retryable(), retryable, "错误码：{code:?}");
+        }
+    }
+
+    #[test]
+    fn envelope_serializes_error_codes_in_snake_case() {
+        let envelope = ErrorEnvelope::new(ErrorCode::QuotaExceeded, "配额耗尽", "req-1");
+        let json = serde_json::to_value(&envelope).expect("序列化失败");
+        assert_eq!(json["error"]["code"], "quota_exceeded");
+        assert_eq!(json["error"]["request_id"], "req-1");
+        assert_eq!(json["error"]["retryable"], false);
+        assert!(json["error"].get("details").is_none());
+    }
+}
