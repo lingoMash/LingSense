@@ -1,0 +1,20 @@
+[package]
+name = "lingsense-llm"
+description = "ChatModel 接口、rig-core 适配、模型注册表、流式归一化与用量计价。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+rig-core.workspace = true
+
+# S01 只声明依赖以验证依赖边界；S05 接入流式适配后删除本节并恢复继承 workspace。
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
+
+[lints.cargo]
+unused_dependencies = "allow"

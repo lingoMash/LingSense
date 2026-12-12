@@ -1,0 +1,10 @@
+[package]
+name = "lingsense-rhai"
+description = "Rhai 业务包与服务包运行时：编译缓存、Engine 池、Host API、service.call 与限额。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

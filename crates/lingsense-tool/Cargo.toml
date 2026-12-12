@@ -1,0 +1,10 @@
+[package]
+name = "lingsense-tool"
+description = "Tool / Service 契约、注册表、JSON Schema 校验与内置 Rust 工具。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

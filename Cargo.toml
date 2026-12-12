@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/lingsense-api",
+  "crates/lingsense-core",
+  "crates/lingsense-llm",
+  "crates/lingsense-mcp",
+  "crates/lingsense-mq",
+  "crates/lingsense-rhai",
+  "crates/lingsense-runtime",
+  "crates/lingsense-schedule",
+  "crates/lingsense-server",
+  "crates/lingsense-store",
+  "crates/lingsense-tool",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.0"
+publish = false
+
+[workspace.dependencies]
+# LLM 协议层：只允许 lingsense-llm 引用；模块与 feature 边界由 CI 与边界测试把关。
+# 关闭默认 feature 以排除 pdf / epub / tungstenite 相关的可选依赖。
+rig-core = { version = "=0.47.2", default-features = false, features = [
+  "reqwest",
+  "rustls",
+] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = "warn"

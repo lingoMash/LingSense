@@ -1,0 +1,47 @@
+# cargo-deny 配置：许可证、漏洞、禁用依赖与来源审计。
+# 依赖策略见 docs/plan/02-tech-selection.md §2.2。
+
+[graph]
+# 审计全部目标平台，避免只在 Windows 上漏掉 Linux 侧依赖。
+
+[advisories]
+ignore = []
+
+[licenses]
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "CC0-1.0",
+  "Unlicense",
+  # Mozilla 根证书数据（rustls 依赖链）使用该数据许可证。
+  "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
+exceptions = []
+
+# workspace 内 crate 暂未发布，许可证字段留待开源发布时统一确定。
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+deny = [
+  # LLM 协议库的默认 feature 会带入文档解析与 WebSocket 栈，本项目不允许。
+  { name = "pdf", reason = "LLM 协议库的 pdf feature 不在允许范围内" },
+  { name = "lopdf", reason = "pdf 解析不在允许范围内" },
+  { name = "epub", reason = "epub 解析不在允许范围内" },
+  { name = "tungstenite", reason = "WebSocket 栈不在允许范围内" },
+  { name = "rig-tungstenite", reason = "WebSocket 栈不在允许范围内" },
+]
+skip = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
