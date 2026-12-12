@@ -63,6 +63,11 @@ const METRICS: &[MetricSpec] = &[
         help: "Model call latency in seconds by provider and model",
     },
     MetricSpec {
+        name: "lingsense_run_first_token_seconds",
+        kind: MetricKind::Histogram,
+        help: "Time to first token in seconds",
+    },
+    MetricSpec {
         name: "lingsense_tokens_total",
         kind: MetricKind::Counter,
         help: "Token usage by model and kind",

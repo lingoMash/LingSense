@@ -23,5 +23,8 @@ pub use blob::BlobClient;
 pub use db::{Database, MigrationStatus};
 pub use error::StoreError;
 pub use redis::Cache;
-pub use repository::{AuditEntry, AuditLog, AuditRepository, Workspace, WorkspaceRepository};
+pub use repository::{
+    AuditEntry, AuditLog, AuditRepository, UsageRecordInput, UsageRepository, Workspace,
+    WorkspaceRepository,
+};
 pub use scope::{DEFAULT_WORKSPACE_ID, WorkspaceScope};

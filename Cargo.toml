@@ -24,6 +24,7 @@ publish = false
 # 内部 crate：统一在此声明，各模块只引用不写版本。
 lingsense-api = { version = "0.1.0", path = "crates/lingsense-api" }
 lingsense-core = { version = "0.1.0", path = "crates/lingsense-core" }
+lingsense-llm = { version = "0.1.0", path = "crates/lingsense-llm" }
 lingsense-mq = { version = "0.1.0", path = "crates/lingsense-mq" }
 lingsense-store = { version = "0.1.0", path = "crates/lingsense-store" }
 
@@ -79,6 +80,9 @@ metrics-exporter-prometheus = "0.19.0"
 # 错误处理。
 anyhow = "1.0.105"
 thiserror = "2.0.21"
+
+# 测试替身。
+wiremock = "0.6.5"
 
 # LLM 协议层：只允许 lingsense-llm 引用；模块与 feature 边界由 CI 与边界测试把关。
 # 关闭默认 feature 以排除 pdf / epub / tungstenite 相关的可选依赖。

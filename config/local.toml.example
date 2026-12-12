@@ -18,3 +18,10 @@
 # bucket = "lingsense"
 # access_key = "本地 MinIO 访问密钥"
 # secret_key = "本地 MinIO 密钥"
+
+[model]
+# provider = "openai"
+# base_url = "https://api.openai.com/v1"
+# name = "gpt-4o-mini"
+# timeout_ms = 60000
+# api_key = "本地或兼容供应商访问密钥"

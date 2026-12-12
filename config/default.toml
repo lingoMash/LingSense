@@ -22,3 +22,11 @@ bucket = "lingsense"
 # 凭据只从 config/local.toml 或环境变量注入，不写入默认配置。
 access_key = ""
 secret_key = ""
+
+[model]
+provider = "openai"
+base_url = "https://api.openai.com/v1"
+name = "gpt-4o-mini"
+timeout_ms = 60000
+# api_key 只从 config/local.toml 或 MODEL_API_KEY 注入；为空时 /spike/chat 不启用。
+api_key = ""

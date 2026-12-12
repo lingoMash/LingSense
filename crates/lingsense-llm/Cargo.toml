@@ -7,14 +7,17 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+futures.workspace = true
+metrics.workspace = true
 rig-core.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 
-# S01 只声明依赖以验证依赖边界；S05 接入流式适配后删除本节并恢复继承 workspace。
-[lints.rust]
-unsafe_code = "forbid"
+[dev-dependencies]
+serde_json.workspace = true
+tokio.workspace = true
+wiremock.workspace = true
 
-[lints.clippy]
-all = "warn"
-
-[lints.cargo]
-unused_dependencies = "allow"
+[lints]
+workspace = true

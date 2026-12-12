@@ -4,9 +4,11 @@
 //! [`WorkspaceScope`] 的 Repository 发起（PLAN §6、AGENTS 02-permissions）。
 
 mod audit;
+mod usage;
 mod workspace;
 
 pub use audit::{AuditEntry, AuditLog, AuditRepository};
+pub use usage::{UsageRecordInput, UsageRepository};
 pub use workspace::{Workspace, WorkspaceRepository};
 
 use sqlx::PgPool;

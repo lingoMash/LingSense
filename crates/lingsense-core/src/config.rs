@@ -18,6 +18,8 @@ pub struct AppConfig {
     pub nats: NatsConfig,
     /// 对象存储配置。
     pub blob: BlobConfig,
+    /// 模型接入配置。
+    pub model: ModelConfig,
 }
 
 /// HTTP 服务配置。
@@ -97,4 +99,32 @@ pub struct BlobConfig {
     pub access_key: String,
     /// 密钥（Secret Key）；只能由 `config/local.toml` 或 `S3_SECRET_KEY` 注入。
     pub secret_key: String,
+}
+
+/// 模型接入配置；`api_key` 为空时模型通道不启用。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ModelConfig {
+    /// 供应商标识；当前支持 openai 兼容端点。
+    pub provider: String,
+    /// OpenAI 兼容 base URL。
+    pub base_url: String,
+    /// 访问密钥；只能由 `config/local.toml` 或 `MODEL_API_KEY` 注入。
+    pub api_key: String,
+    /// 模型名。
+    pub name: String,
+    /// 流式分片超时（毫秒）。
+    pub timeout_ms: u64,
+}
+
+impl Default for ModelConfig {
+    fn default() -> Self {
+        Self {
+            provider: "openai".to_owned(),
+            base_url: "https://api.openai.com/v1".to_owned(),
+            api_key: String::new(),
+            name: "gpt-4o-mini".to_owned(),
+            timeout_ms: 60_000,
+        }
+    }
 }

@@ -1,14 +1,18 @@
 //! 二进制入口：配置加载、依赖组装、角色划分与 CLI 子命令。
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use lingsense_api::AppState;
-use lingsense_core::config::AppConfig;
+use lingsense_core::config::{AppConfig, ModelConfig};
+use lingsense_llm::{ChatModel, OpenAiChatModel, OpenAiModelConfig};
 use lingsense_mq::Nats;
 use lingsense_store::{BlobClient, Cache, Database};
 use serde::Deserialize;
+
+mod spike;
 
 /// 配置目录，相对当前工作目录。
 const CONFIG_DIR: &str = "config";
@@ -64,7 +68,11 @@ async fn main() -> Result<()> {
         probe_timeout,
         metrics: lingsense_api::metrics::install(),
     };
-    let app = lingsense_api::router(state);
+    let spike_state = spike::SpikeState {
+        model: build_model(&config.model),
+        database: state.database.clone(),
+    };
+    let app = lingsense_api::router(state).merge(spike::router(spike_state));
 
     let listener = tokio::net::TcpListener::bind(&config.server.bind)
         .await
@@ -109,7 +117,7 @@ fn load_config() -> Result<AppConfig> {
 
     let mut config = AppConfig::deserialize(toml::Value::Table(table))
         .context("failed to parse config; check field names and types")?;
-    apply_env(&mut config);
+    apply_env(&mut config)?;
     validate(&config)?;
     Ok(config)
 }
@@ -139,7 +147,7 @@ fn merge(base: &mut toml::Table, overlay: toml::Table) {
 }
 
 /// 环境变量优先级最高；凭据只从本地配置或环境注入，不写入默认配置。
-fn apply_env(config: &mut AppConfig) {
+fn apply_env(config: &mut AppConfig) -> Result<()> {
     if let Ok(value) = std::env::var("BIND_ADDR") {
         config.server.bind = value;
     }
@@ -164,6 +172,22 @@ fn apply_env(config: &mut AppConfig) {
     if let Ok(value) = std::env::var("S3_SECRET_KEY") {
         config.blob.secret_key = value;
     }
+    if let Ok(value) = std::env::var("MODEL_PROVIDER") {
+        config.model.provider = value;
+    }
+    if let Ok(value) = std::env::var("MODEL_BASE_URL") {
+        config.model.base_url = value;
+    }
+    if let Ok(value) = std::env::var("MODEL_API_KEY") {
+        config.model.api_key = value;
+    }
+    if let Ok(value) = std::env::var("MODEL_NAME") {
+        config.model.name = value;
+    }
+    if let Ok(value) = std::env::var("MODEL_TIMEOUT_MS") {
+        config.model.timeout_ms = value.parse().context("MODEL_TIMEOUT_MS must be a number")?;
+    }
+    Ok(())
 }
 
 /// 启动前校验必填项，缺一不可。
@@ -189,6 +213,33 @@ fn validate(config: &AppConfig) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// 按配置构造模型客户端；未配置密钥或供应商不支持时返回 `None`。
+fn build_model(config: &ModelConfig) -> Option<Arc<dyn ChatModel>> {
+    if config.api_key.trim().is_empty() {
+        tracing::warn!("model.api_key is empty; /spike/chat is disabled");
+        return None;
+    }
+    if !config.provider.eq_ignore_ascii_case("openai") {
+        tracing::warn!(
+            provider = %config.provider,
+            "unsupported model provider; /spike/chat is disabled"
+        );
+        return None;
+    }
+    match OpenAiChatModel::new(OpenAiModelConfig {
+        base_url: config.base_url.clone(),
+        api_key: config.api_key.clone(),
+        name: config.name.clone(),
+        timeout: Duration::from_millis(config.timeout_ms),
+    }) {
+        Ok(model) => Some(Arc::new(model)),
+        Err(error) => {
+            tracing::warn!(error = %error, "invalid model configuration; /spike/chat is disabled");
+            None
+        }
+    }
 }
 
 /// 等待 Ctrl+C 或 SIGTERM，随后优雅关闭。
