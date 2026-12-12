@@ -6,9 +6,9 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum MqError {
     /// 连接或通道操作失败。
-    #[error("NATS 连接失败: {0}")]
+    #[error("NATS connection failed: {0}")]
     Connect(String),
     /// JetStream 流或发布操作失败。
-    #[error("JetStream 操作失败: {0}")]
+    #[error("JetStream operation failed: {0}")]
     JetStream(String),
 }

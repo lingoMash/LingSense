@@ -41,14 +41,16 @@ impl Nats {
                     match event {
                         async_nats::Event::Connected => {
                             if first_connection.swap(false, Ordering::SeqCst) {
-                                tracing::info!("NATS 已连接");
+                                tracing::info!("NATS connected");
                             } else {
                                 counter!("lingsense_nats_reconnects_total").increment(1);
-                                tracing::warn!("NATS 已重连");
+                                tracing::warn!("NATS reconnected");
                             }
                         }
-                        async_nats::Event::Disconnected => tracing::warn!("NATS 连接断开"),
-                        other => tracing::debug!(?other, "NATS 事件"),
+                        async_nats::Event::Disconnected => {
+                            tracing::warn!("NATS connection lost");
+                        }
+                        other => tracing::debug!(?other, "NATS event"),
                     }
                 }
             })

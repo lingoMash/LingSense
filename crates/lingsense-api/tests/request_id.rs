@@ -1,21 +1,25 @@
-//! request_id 透传：请求头 → 响应头 → 错误信封。
+//! request_id 透传与错误文案语言协商：请求头 → 响应头 → 错误信封。
 
 use axum::Router;
 use axum::body::Body;
 use axum::extract::Extension;
-use axum::http::{Request, StatusCode};
+use axum::http::{Request, StatusCode, header};
 use axum::middleware;
 use axum::routing::get;
 use http_body_util::BodyExt;
 use lingsense_api::error::ApiError;
+use lingsense_api::locale::RequestLocale;
 use lingsense_api::request_id::{self, REQUEST_ID_HEADER, RequestId};
 use lingsense_core::error::ErrorCode;
 use tower::ServiceExt;
 
 /// 与真实路由同构：错误处理器 + 请求标识中间件。
 fn app() -> Router {
-    async fn boom(Extension(request_id): Extension<RequestId>) -> ApiError {
-        ApiError::new(&request_id, ErrorCode::NotFound, "不存在")
+    async fn boom(
+        Extension(request_id): Extension<RequestId>,
+        RequestLocale(locale): RequestLocale,
+    ) -> ApiError {
+        ApiError::new(&request_id, ErrorCode::NotFound, locale)
     }
 
     Router::new()
@@ -48,6 +52,34 @@ async fn echoes_supplied_request_id_in_header_and_body() {
     assert_eq!(json["error"]["code"], "not_found");
     assert_eq!(json["error"]["request_id"], "req-abc");
     assert_eq!(json["error"]["retryable"], false);
+}
+
+#[tokio::test]
+async fn localizes_error_message_from_accept_language() {
+    let cases = [
+        (None, "资源不存在"),
+        (Some("zh-CN,zh;q=0.9"), "资源不存在"),
+        (Some("en-US,en;q=0.9"), "Resource not found"),
+        (Some("fr-FR"), "资源不存在"),
+    ];
+
+    for (accept_language, expected) in cases {
+        let mut request = Request::builder().uri("/boom");
+        if let Some(value) = accept_language {
+            request = request.header(header::ACCEPT_LANGUAGE, value);
+        }
+        let response = app()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json["error"]["message"], expected,
+            "用例：{accept_language:?}"
+        );
+    }
 }
 
 #[tokio::test]

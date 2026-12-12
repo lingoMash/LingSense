@@ -55,7 +55,7 @@ pub async fn layer(mut request: Request, next: Next) -> Response {
         path = %path,
         status = response.status().as_u16(),
         elapsed_ms,
-        "请求完成"
+        "request completed"
     );
 
     response

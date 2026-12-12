@@ -4,6 +4,7 @@
 
 pub mod error;
 pub mod health;
+pub mod locale;
 pub mod metrics;
 pub mod openapi;
 pub mod request_id;
@@ -18,6 +19,7 @@ use lingsense_store::{BlobClient, Cache, Database};
 use metrics_exporter_prometheus::PrometheusHandle;
 
 use crate::error::ApiError;
+use crate::locale::RequestLocale;
 use crate::request_id::RequestId;
 
 /// 路由共享状态。
@@ -50,6 +52,9 @@ pub fn router(state: AppState) -> Router {
 }
 
 /// 未匹配路由：同样返回统一错误信封。
-async fn not_found(Extension(request_id): Extension<RequestId>) -> ApiError {
-    ApiError::new(&request_id, ErrorCode::NotFound, "接口不存在")
+async fn not_found(
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+) -> ApiError {
+    ApiError::new(&request_id, ErrorCode::NotFound, locale)
 }

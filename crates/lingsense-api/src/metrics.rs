@@ -15,7 +15,7 @@ use crate::AppState;
 pub fn install() -> PrometheusHandle {
     PrometheusBuilder::new()
         .install_recorder()
-        .expect("Prometheus 记录器只能安装一次")
+        .expect("Prometheus recorder can only be installed once")
 }
 
 /// 指标类型。
@@ -44,171 +44,173 @@ struct MetricSpec {
 }
 
 /// PLAN §10 定义的平台指标清单；名称与类型的唯一来源。
+///
+/// HELP 面向 Prometheus 与日志系统，统一英文，不做本地化。
 const METRICS: &[MetricSpec] = &[
     MetricSpec {
         name: "lingsense_runs_total",
         kind: MetricKind::Counter,
-        help: "run 数量（按状态）",
+        help: "Number of runs by status",
     },
     MetricSpec {
         name: "lingsense_run_duration_seconds",
         kind: MetricKind::Histogram,
-        help: "run 耗时",
+        help: "Run duration in seconds",
     },
     MetricSpec {
         name: "lingsense_model_latency_seconds",
         kind: MetricKind::Histogram,
-        help: "模型调用耗时（按供应商与模型）",
+        help: "Model call latency in seconds by provider and model",
     },
     MetricSpec {
         name: "lingsense_tokens_total",
         kind: MetricKind::Counter,
-        help: "Token 用量（按模型与类型）",
+        help: "Token usage by model and kind",
     },
     MetricSpec {
         name: "lingsense_tool_calls_total",
         kind: MetricKind::Counter,
-        help: "工具调用次数（按工具、来源与状态）",
+        help: "Tool calls by tool, channel and status",
     },
     MetricSpec {
         name: "lingsense_tool_duration_seconds",
         kind: MetricKind::Histogram,
-        help: "工具执行耗时",
+        help: "Tool execution duration in seconds",
     },
     MetricSpec {
         name: "lingsense_service_calls_total",
         kind: MetricKind::Counter,
-        help: "服务调用次数（按服务、状态与缓存命中）",
+        help: "Service calls by service, status and cache hit",
     },
     MetricSpec {
         name: "lingsense_service_duration_seconds",
         kind: MetricKind::Histogram,
-        help: "服务调用耗时",
+        help: "Service call duration in seconds",
     },
     MetricSpec {
         name: "lingsense_authz_denials_total",
         kind: MetricKind::Counter,
-        help: "权限拒绝次数",
+        help: "Authorization denials",
     },
     MetricSpec {
         name: "lingsense_rhai_ops",
         kind: MetricKind::Counter,
-        help: "Rhai 脚本执行操作数",
+        help: "Rhai operation count",
     },
     MetricSpec {
         name: "lingsense_rhai_timeouts_total",
         kind: MetricKind::Counter,
-        help: "Rhai 脚本超时次数",
+        help: "Rhai script timeouts",
     },
     MetricSpec {
         name: "lingsense_run_queue_pending",
         kind: MetricKind::Gauge,
-        help: "run 队列积压",
+        help: "Pending runs in the queue",
     },
     MetricSpec {
         name: "lingsense_redis_errors_total",
         kind: MetricKind::Counter,
-        help: "Redis 操作错误次数",
+        help: "Redis operation errors",
     },
     MetricSpec {
         name: "lingsense_nats_reconnects_total",
         kind: MetricKind::Counter,
-        help: "NATS 重连次数",
+        help: "NATS reconnects",
     },
     MetricSpec {
         name: "lingsense_schedule_active",
         kind: MetricKind::Gauge,
-        help: "活跃定时任务数",
+        help: "Active schedules",
     },
     MetricSpec {
         name: "lingsense_schedule_fires_total",
         kind: MetricKind::Counter,
-        help: "定时触发次数（按结果）",
+        help: "Schedule fires by result",
     },
     MetricSpec {
         name: "lingsense_schedule_proposals_total",
         kind: MetricKind::Counter,
-        help: "定时任务提议次数（按结果）",
+        help: "Schedule proposals by result",
     },
     MetricSpec {
         name: "lingsense_schedule_drafts",
         kind: MetricKind::Gauge,
-        help: "待激活的定时任务草稿数",
+        help: "Schedule drafts waiting for activation",
     },
     MetricSpec {
         name: "lingsense_schedule_lag_seconds",
         kind: MetricKind::Gauge,
-        help: "调度到点误差",
+        help: "Schedule firing lag in seconds",
     },
     MetricSpec {
         name: "lingsense_scheduler_is_leader",
         kind: MetricKind::Gauge,
-        help: "当前实例是否持有调度租约",
+        help: "Whether this instance holds the scheduler lease",
     },
     MetricSpec {
         name: "lingsense_blob_requests_total",
         kind: MetricKind::Counter,
-        help: "对象存储请求次数（按操作与状态）",
+        help: "Object storage requests by operation and status",
     },
     MetricSpec {
         name: "lingsense_blob_request_duration_seconds",
         kind: MetricKind::Histogram,
-        help: "对象存储请求耗时",
+        help: "Object storage request duration in seconds",
     },
     MetricSpec {
         name: "lingsense_storage_bytes",
         kind: MetricKind::Gauge,
-        help: "workspace 存储字节数",
+        help: "Workspace storage usage in bytes",
     },
     MetricSpec {
         name: "lingsense_storage_objects",
         kind: MetricKind::Gauge,
-        help: "workspace 存储对象数",
+        help: "Workspace stored object count",
     },
     MetricSpec {
         name: "lingsense_file_uploads_total",
         kind: MetricKind::Counter,
-        help: "文件上传次数（按状态）",
+        help: "File uploads by status",
     },
     MetricSpec {
         name: "lingsense_object_gc_pending",
         kind: MetricKind::Gauge,
-        help: "待回收对象数",
+        help: "Objects waiting for garbage collection",
     },
     MetricSpec {
         name: "lingsense_approvals_pending",
         kind: MetricKind::Gauge,
-        help: "待处理审批数",
+        help: "Pending approvals",
     },
     MetricSpec {
         name: "lingsense_approval_age_seconds",
         kind: MetricKind::Gauge,
-        help: "待处理审批滞留时长",
+        help: "Age of pending approvals in seconds",
     },
     MetricSpec {
         name: "lingsense_kill_switch",
         kind: MetricKind::Gauge,
-        help: "全局 kill switch 状态",
+        help: "Global kill switch state",
     },
     MetricSpec {
         name: "lingsense_registry_version",
         kind: MetricKind::Gauge,
-        help: "工具注册表版本",
+        help: "Tool registry version",
     },
     MetricSpec {
         name: "lingsense_quota_exceeded_total",
         kind: MetricKind::Counter,
-        help: "配额超限次数（按范围）",
+        help: "Quota exceeded events by scope",
     },
     MetricSpec {
         name: "lingsense_tool_args_invalid_total",
         kind: MetricKind::Counter,
-        help: "工具入参校验失败次数",
+        help: "Tool argument validation failures",
     },
     MetricSpec {
         name: "lingsense_budget_exceeded_total",
         kind: MetricKind::Counter,
-        help: "预算超限次数（按范围）",
+        help: "Budget exceeded events by scope",
     },
 ];
 

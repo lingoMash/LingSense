@@ -6,7 +6,7 @@
 
 - 用户可见文案双语：zh-CN（默认）+ en-US；三端所有用户可见文案必须经 i18n 渲染，禁止在页面/组件中硬编码。
 - 语言标识统一为 BCP 47：`zh-CN`（默认）/ `en-US`；语言文件名沿用 `zh_CN.json` / `en_US.json`，运行时 locale、存储值与类型定义一律用 `zh-CN` / `en-US`。
-- 后端统一响应保留数字 `code`（200 成功 / 400 / 401 / 403 / 404 / 409 / 500），并额外输出稳定业务错误码 `error_code`（字符串，命名空间点分，如 `user.not_found`）；`message` 仅作中文兜底与开发期辅助。
+- 后端统一响应保留数字 `code`（200 成功 / 400 / 401 / 403 / 404 / 409 / 500），并额外输出稳定业务错误码 `error_code`（字符串，命名空间点分，如 `user.not_found`）；`message` 按请求 `Accept-Language` 渲染（zh-CN 默认 / en-US 可选，缺失或未知语言回退 zh-CN），仅作兜底与开发期辅助。
 - 前端错误文案解析顺序：`error.<error_code>` 命中本地化文案 → 中文环境展示后端 `message`（更精确）→ 其他语言回退 `http.<数字 code>` 通用文案。新增后端错误码须同步补齐 `error` 命名空间双语 key。
 - 枚举与字典分工：可配置枚举（状态、性别、菜单类型、数据范围等）统一维护为字典类型，前端经统一字典入口读取展示文案与选项；纯前端交互文案仍走 i18n。字典 `label` 当前单语言，多语言字典为 P2 预留。
 - 语言偏好本地持久化，默认 zh-CN；切换即时生效无需刷新（vue-i18n 响应式）。
@@ -16,6 +16,7 @@
 - 前端语言文件位置：pc 端 `pc/locales/{zh_CN,en_US}.json`；移动端 `mobile/src/locales/{zh_CN,en_US}.json`。key 命名统一 `模块.页面.语义` 层级，全小写点分隔（如 `system.user.search`、`common.confirm`）；后端错误码文案统一收敛在 `error.<error_code>` 下。
 - 新增 key 必须双语同步补齐；`fallbackLocale` 配置为 zh-CN，缺失 key 兜底显示中文并在开发期告警。
 - 后端日志、注释、代码标识符语言遵循 [05-coding-conventions.md](05-coding-conventions.md)；面向日志采集的字段名使用英文（如 `module`、`action`）。
+- 启动日志、启动错误、就绪探针细节与指标 HELP 无法随请求语言切换，统一使用英文；对外错误文案集中维护在 `lingsense-core` 的 i18n 模块，新增语言须同时补齐全部错误码。
 
 ## 3. 时间戳约定（跨端契约）
 

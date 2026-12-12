@@ -207,7 +207,7 @@ where
     match tokio::time::timeout(timeout, future).await {
         Ok(Ok(())) => CheckResult::ok(),
         Ok(Err(err)) => CheckResult::failed(failure, err.to_string()),
-        Err(_) => CheckResult::failed(failure, "探测超时".to_owned()),
+        Err(_) => CheckResult::failed(failure, "probe timed out".to_owned()),
     }
 }
 
@@ -216,7 +216,7 @@ async fn probe_migrations(timeout: Duration, database: &Database) -> CheckResult
     match tokio::time::timeout(timeout, database.migration_status()).await {
         Ok(Ok(status)) => CheckResult::migrations(status.applied, status.latest_version),
         Ok(Err(err)) => CheckResult::failed(ProbeState::Unavailable, err.to_string()),
-        Err(_) => CheckResult::failed(ProbeState::Unavailable, "探测超时".to_owned()),
+        Err(_) => CheckResult::failed(ProbeState::Unavailable, "probe timed out".to_owned()),
     }
 }
 
@@ -242,7 +242,10 @@ mod tests {
             (
                 "Redis 不可用",
                 Checks {
-                    redis: CheckResult::failed(ProbeState::Degraded, "连接被拒绝".to_owned()),
+                    redis: CheckResult::failed(
+                        ProbeState::Degraded,
+                        "connection refused".to_owned(),
+                    ),
                     ..healthy()
                 },
                 ProbeState::Degraded,
@@ -251,7 +254,10 @@ mod tests {
             (
                 "NATS 不可用",
                 Checks {
-                    nats: CheckResult::failed(ProbeState::Degraded, "连接被拒绝".to_owned()),
+                    nats: CheckResult::failed(
+                        ProbeState::Degraded,
+                        "connection refused".to_owned(),
+                    ),
                     ..healthy()
                 },
                 ProbeState::Degraded,
@@ -262,7 +268,7 @@ mod tests {
                 Checks {
                     object_storage: CheckResult::failed(
                         ProbeState::Degraded,
-                        "存活端点返回 HTTP 503".to_owned(),
+                        "liveness endpoint returned HTTP 503".to_owned(),
                     ),
                     ..healthy()
                 },
@@ -272,7 +278,10 @@ mod tests {
             (
                 "PostgreSQL 不可用",
                 Checks {
-                    postgres: CheckResult::failed(ProbeState::Unavailable, "连接被拒绝".to_owned()),
+                    postgres: CheckResult::failed(
+                        ProbeState::Unavailable,
+                        "connection refused".to_owned(),
+                    ),
                     ..healthy()
                 },
                 ProbeState::Unavailable,

@@ -18,27 +18,30 @@ async fn main() -> Result<()> {
     init_tracing();
     let config = load_config()?;
 
-    tracing::info!(bind = %config.server.bind, "启动 LingSense");
+    tracing::info!(bind = %config.server.bind, "starting LingSense");
 
     let database = Database::connect(&config.database.url, config.database.max_connections)
         .await
-        .context("连接 PostgreSQL 失败")?;
-    let migrations = database.migrate().await.context("执行数据库迁移失败")?;
+        .context("failed to connect to PostgreSQL")?;
+    let migrations = database
+        .migrate()
+        .await
+        .context("failed to run database migrations")?;
     tracing::info!(
         applied = migrations.applied,
         latest_version = migrations.latest_version,
-        "数据库迁移完成"
+        "database migrations applied"
     );
 
     let cache = Cache::connect(&config.redis.url)
         .await
-        .context("连接 Redis 失败")?;
+        .context("failed to connect to Redis")?;
     let nats = Nats::connect(&config.nats.url, &config.nats.stream)
         .await
-        .context("连接 NATS 失败")?;
+        .context("failed to connect to NATS")?;
     nats.ensure_stream()
         .await
-        .context("初始化 JetStream 工作队列失败")?;
+        .context("failed to initialize the JetStream work queue")?;
 
     let probe_timeout = Duration::from_millis(config.server.probe_timeout_ms);
     let blob = BlobClient::connect(
@@ -49,7 +52,7 @@ async fn main() -> Result<()> {
         probe_timeout,
     )
     .await
-    .context("连接 MinIO 失败")?;
+    .context("failed to connect to MinIO")?;
 
     let state = AppState {
         database,
@@ -63,16 +66,16 @@ async fn main() -> Result<()> {
 
     let listener = tokio::net::TcpListener::bind(&config.server.bind)
         .await
-        .with_context(|| format!("监听 {} 失败", config.server.bind))?;
+        .with_context(|| format!("failed to bind {}", config.server.bind))?;
     tracing::info!(
-        addr = %listener.local_addr().context("读取监听地址失败")?,
-        "HTTP 服务已就绪"
+        addr = %listener.local_addr().context("failed to read the bound address")?,
+        "HTTP server ready"
     );
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
-        .context("HTTP 服务异常退出")?;
+        .context("HTTP server exited with an error")?;
     Ok(())
 }
 
@@ -93,17 +96,17 @@ fn load_config() -> Result<AppConfig> {
     let dir = Path::new(CONFIG_DIR);
     let default_file = dir.join("default.toml");
     let mut table = read_table(&default_file)
-        .with_context(|| format!("读取 {} 失败", default_file.display()))?;
+        .with_context(|| format!("failed to read {}", default_file.display()))?;
 
     let local_file = dir.join("local.toml");
     if local_file.is_file() {
         let local = read_table(&local_file)
-            .with_context(|| format!("读取 {} 失败", local_file.display()))?;
+            .with_context(|| format!("failed to read {}", local_file.display()))?;
         merge(&mut table, local);
     }
 
     let mut config = AppConfig::deserialize(toml::Value::Table(table))
-        .context("解析配置失败，请检查字段名与类型")?;
+        .context("failed to parse config; check field names and types")?;
     apply_env(&mut config);
     validate(&config)?;
     Ok(config)
@@ -164,23 +167,23 @@ fn apply_env(config: &mut AppConfig) {
 /// 启动前校验必填项，缺一不可。
 fn validate(config: &AppConfig) -> Result<()> {
     if config.database.url.is_empty() {
-        bail!("database.url 为空：请设置 config/default.toml 或 DATABASE_URL");
+        bail!("database.url is empty: set config/default.toml or DATABASE_URL");
     }
     if config.redis.url.is_empty() {
-        bail!("redis.url 为空：请设置 config/default.toml 或 REDIS_URL");
+        bail!("redis.url is empty: set config/default.toml or REDIS_URL");
     }
     if config.nats.url.is_empty() {
-        bail!("nats.url 为空：请设置 config/default.toml 或 NATS_URL");
+        bail!("nats.url is empty: set config/default.toml or NATS_URL");
     }
     if config.blob.endpoint.is_empty() {
-        bail!("blob.endpoint 为空：请设置 config/default.toml 或 S3_ENDPOINT");
+        bail!("blob.endpoint is empty: set config/default.toml or S3_ENDPOINT");
     }
     if config.blob.bucket.is_empty() {
-        bail!("blob.bucket 为空：请设置 config/default.toml 或 S3_BUCKET");
+        bail!("blob.bucket is empty: set config/default.toml or S3_BUCKET");
     }
     if config.blob.access_key.is_empty() || config.blob.secret_key.is_empty() {
         bail!(
-            "blob.access_key / blob.secret_key 为空：请设置 config/local.toml 或 S3_ACCESS_KEY / S3_SECRET_KEY"
+            "blob.access_key / blob.secret_key are empty: set config/local.toml or S3_ACCESS_KEY / S3_SECRET_KEY"
         );
     }
     Ok(())
@@ -189,13 +192,15 @@ fn validate(config: &AppConfig) -> Result<()> {
 /// 等待 Ctrl+C 或 SIGTERM，随后优雅关闭。
 async fn shutdown_signal() {
     let ctrl_c = async {
-        tokio::signal::ctrl_c().await.expect("注册 Ctrl+C 信号失败");
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to register Ctrl+C handler");
     };
 
     #[cfg(unix)]
     let terminate = async {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            .expect("注册 SIGTERM 信号失败")
+            .expect("failed to register SIGTERM handler")
             .recv()
             .await;
     };
@@ -208,5 +213,5 @@ async fn shutdown_signal() {
         () = terminate => {},
     }
 
-    tracing::info!("收到退出信号，开始优雅关闭");
+    tracing::info!("shutdown signal received, starting graceful shutdown");
 }

@@ -4,6 +4,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use lingsense_core::error::{ErrorCode, ErrorEnvelope};
+use lingsense_core::i18n::Locale;
 
 use crate::request_id::RequestId;
 
@@ -12,9 +13,13 @@ use crate::request_id::RequestId;
 pub struct ApiError(pub ErrorEnvelope);
 
 impl ApiError {
-    /// 由请求上下文与错误码构造。
-    pub fn new(request_id: &RequestId, code: ErrorCode, message: impl Into<String>) -> Self {
-        Self(ErrorEnvelope::new(code, message, request_id.0.clone()))
+    /// 由请求上下文、错误码与请求语言构造；文案取错误码的本地化默认值。
+    pub fn new(request_id: &RequestId, code: ErrorCode, locale: Locale) -> Self {
+        Self(ErrorEnvelope::new(
+            code,
+            locale.error_message(code),
+            request_id.0.clone(),
+        ))
     }
 }
 

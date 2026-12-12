@@ -6,15 +6,15 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum StoreError {
     /// PostgreSQL 访问失败。
-    #[error("数据库错误: {0}")]
+    #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
     /// 迁移执行失败。
-    #[error("迁移失败: {0}")]
+    #[error("migration failed: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
     /// Redis 访问失败。
-    #[error("缓存错误: {0}")]
+    #[error("cache error: {0}")]
     Cache(#[from] redis::RedisError),
     /// 对象存储不可用。
-    #[error("对象存储错误: {0}")]
+    #[error("object storage error: {0}")]
     Blob(String),
 }
