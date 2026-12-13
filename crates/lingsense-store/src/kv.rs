@@ -2,10 +2,10 @@
 //!
 //! 调用方必须处于 `spawn_blocking` 的工作线程；在 async 上下文直接调用会 panic。
 
+use lingsense_core::id::SnowflakeId;
 use lingsense_core::kv::{KvError, KvStore};
 use serde_json::Value;
 use tokio::runtime::Handle;
-use uuid::Uuid;
 
 use crate::db::Database;
 use crate::repository::SysToolKvRepository;
@@ -24,7 +24,7 @@ impl PgScriptKv {
     }
 
     /// 在一个工作区范围内运行异步仓储调用。
-    fn run<T, F>(&self, workspace_id: Uuid, operation: F) -> Result<T, KvError>
+    fn run<T, F>(&self, workspace_id: SnowflakeId, operation: F) -> Result<T, KvError>
     where
         F: AsyncFnOnce(&SysToolKvRepository<'_>) -> Result<T, crate::error::StoreError>,
     {
@@ -42,7 +42,7 @@ impl PgScriptKv {
 impl KvStore for PgScriptKv {
     fn get(
         &self,
-        workspace_id: Uuid,
+        workspace_id: SnowflakeId,
         package_id: &str,
         key: &str,
     ) -> Result<Option<Value>, KvError> {
@@ -53,7 +53,7 @@ impl KvStore for PgScriptKv {
 
     fn set(
         &self,
-        workspace_id: Uuid,
+        workspace_id: SnowflakeId,
         package_id: &str,
         key: &str,
         value: Value,
@@ -63,7 +63,12 @@ impl KvStore for PgScriptKv {
         })
     }
 
-    fn delete(&self, workspace_id: Uuid, package_id: &str, key: &str) -> Result<bool, KvError> {
+    fn delete(
+        &self,
+        workspace_id: SnowflakeId,
+        package_id: &str,
+        key: &str,
+    ) -> Result<bool, KvError> {
         self.run(workspace_id, async |repository| {
             repository.delete(package_id, key).await
         })
@@ -71,7 +76,7 @@ impl KvStore for PgScriptKv {
 
     fn list(
         &self,
-        workspace_id: Uuid,
+        workspace_id: SnowflakeId,
         package_id: &str,
         prefix: Option<&str>,
     ) -> Result<Vec<String>, KvError> {

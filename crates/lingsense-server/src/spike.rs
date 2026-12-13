@@ -6,14 +6,20 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use axum::extract::{Extension, State};
+use axum::http::HeaderMap;
+use axum::http::header::AUTHORIZATION;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::post;
 use axum::{Json, Router};
 use futures::StreamExt;
 use futures::stream::Stream;
+use lingsense_api::auth::auth_error;
 use lingsense_api::error::ApiError;
 use lingsense_api::locale::RequestLocale;
 use lingsense_api::request_id::{self, RequestId};
+use lingsense_auth::{
+    AccessRequest, AuthService, Authorizer, Credential, RbacAuthorizer, ResourceRef, ToolCode,
+};
 use lingsense_core::error::ErrorCode;
 use lingsense_llm::{ChatEvent, ChatModel, ChatRequest, ChatStream};
 use lingsense_store::{Database, SysUsageRecordInput, SysUsageRepository, WorkspaceScope};
@@ -27,13 +33,16 @@ pub struct SpikeState {
     pub model: Option<Arc<dyn ChatModel>>,
     /// 用量台账写入入口。
     pub database: Database,
+    /// 认证服务。
+    pub auth: Arc<dyn AuthService>,
 }
 
 /// 组装 spike 路由；请求标识中间件与主路由保持一致。
 pub fn router(state: SpikeState) -> Router {
+    let ids = state.database.id_generator();
     Router::new()
         .route("/spike/chat", post(chat))
-        .layer(axum::middleware::from_fn(request_id::layer))
+        .layer(axum::middleware::from_fn_with_state(ids, request_id::layer))
         .with_state(state)
 }
 
@@ -49,8 +58,28 @@ async fn chat(
     State(state): State<SpikeState>,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
+    headers: HeaderMap,
     Json(payload): Json<ChatPayload>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    let token = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::new(&request_id, ErrorCode::Unauthorized, locale))?;
+    let principal = state
+        .auth
+        .authenticate(Credential::Bearer(token))
+        .await
+        .map_err(|error| auth_error(&request_id, locale, error))?;
+    RbacAuthorizer
+        .authorize(
+            &principal,
+            &AccessRequest::new(ToolCode::SYS_CHAT_USE, ResourceRef::None),
+        )
+        .map_err(|error| auth_error(&request_id, locale, error))?;
+
     if payload.prompt.trim().is_empty() {
         return Err(ApiError::new(
             &request_id,

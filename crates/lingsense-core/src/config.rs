@@ -10,6 +10,8 @@ use serde::Deserialize;
 pub struct AppConfig {
     /// HTTP 服务配置。
     pub server: ServerConfig,
+    /// 雪花 ID 配置。
+    pub id: IdConfig,
     /// PostgreSQL 配置。
     pub database: DatabaseConfig,
     /// Redis 配置。
@@ -22,6 +24,8 @@ pub struct AppConfig {
     pub model: ModelConfig,
     /// Rhai 脚本配置。
     pub scripts: ScriptsConfig,
+    /// 认证与会话配置。
+    pub auth: AuthConfig,
 }
 
 /// HTTP 服务配置。
@@ -41,6 +45,14 @@ impl Default for ServerConfig {
             probe_timeout_ms: 2_000,
         }
     }
+}
+
+/// 雪花 ID 配置。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct IdConfig {
+    /// 节点号；部署内必须唯一，取值 `0..=1023`。
+    pub node_id: u16,
 }
 
 /// PostgreSQL 配置。
@@ -63,11 +75,22 @@ impl Default for DatabaseConfig {
 }
 
 /// Redis 配置。
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RedisConfig {
     /// 连接串；生产环境由 `REDIS_URL` 注入。
     pub url: String,
+    /// 业务缓存统一过期时间（秒）；会话等强一致数据不受此值影响。
+    pub cache_ttl_seconds: u64,
+}
+
+impl Default for RedisConfig {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            cache_ttl_seconds: 300,
+        }
+    }
 }
 
 /// NATS 配置。
@@ -149,6 +172,31 @@ impl Default for ScriptsConfig {
             dir: "scripts".to_owned(),
             timeout_ms: 5_000,
             max_operations: 200_000,
+        }
+    }
+}
+
+/// 认证与会话配置。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AuthConfig {
+    /// 普通登录会话有效期（分钟）。
+    pub session_ttl_minutes: u64,
+    /// 记住我会话有效期（天）。
+    pub remember_ttl_days: u64,
+    /// 登录失败次数上限。
+    pub login_max_failures: u64,
+    /// 登录失败统计窗口（分钟）。
+    pub login_failure_window_minutes: u64,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            session_ttl_minutes: 12 * 60,
+            remember_ttl_days: 30,
+            login_max_failures: 5,
+            login_failure_window_minutes: 15,
         }
     }
 }

@@ -1,37 +1,23 @@
-//! 脚本扩展接入层：前端导航、脚本目录与统一调用入口。
+//! 脚本扩展接入层：脚本目录与统一调用入口。
 //!
-//! 当前尚无鉴权（S12 落地 JWT）；脚本通道校验由运行时按清单 `exposure` 完成。
+//! 鉴权：脚本目录需要 `sys_script_read`；调用需要对应脚本工具码。
 
 use axum::Json;
 use axum::extract::Extension;
 use axum::extract::{Path, State};
+use lingsense_auth::ToolCode;
 use lingsense_core::error::ErrorCode;
 use lingsense_core::i18n::Locale;
-use lingsense_rhai::{
-    InvocationChannel, LogLevel, Navigation, ScriptError, ScriptErrorKind, ScriptSummary,
-};
+use lingsense_rhai::{InvocationChannel, LogLevel, ScriptError, ScriptErrorKind, ScriptSummary};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use crate::AppState;
+use crate::auth::{Authenticated, require_permission};
 use crate::error::ApiError;
 use crate::locale::RequestLocale;
 use crate::request_id::RequestId;
-
-/// 导航响应：菜单与页面均由系统脚本注册。
-#[utoipa::path(
-    get,
-    path = "/api/v1/ui/navigation",
-    tag = "scripts",
-    responses((status = 200, description = "已本地化的菜单与页面快照"))
-)]
-pub async fn navigation(
-    State(state): State<AppState>,
-    RequestLocale(locale): RequestLocale,
-) -> Json<Navigation> {
-    Json(state.scripts.navigation(locale))
-}
 
 /// 脚本目录响应。
 #[derive(Debug, Serialize, ToSchema)]
@@ -78,9 +64,12 @@ pub struct ScriptInfo {
 )]
 pub async fn list(
     State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-) -> Json<ScriptListResponse> {
-    Json(ScriptListResponse {
+) -> Result<Json<ScriptListResponse>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_SCRIPT_READ)?;
+    Ok(Json(ScriptListResponse {
         scripts: state
             .scripts
             .summaries()
@@ -88,7 +77,7 @@ pub async fn list(
             .map(|summary| script_info(summary, locale))
             .collect(),
         load_order: state.scripts.load_order().to_vec(),
-    })
+    }))
 }
 
 fn script_info(summary: ScriptSummary, locale: Locale) -> ScriptInfo {
@@ -195,10 +184,17 @@ impl From<lingsense_rhai::ScriptLog> for ScriptLogInfo {
 pub async fn invoke(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Json(body): Json<InvokeScriptRequest>,
 ) -> Result<Json<InvokeScriptResponse>, ApiError> {
+    let tool = ToolCode::for_script(id.clone()).map_err(|_| {
+        ApiError::new(&request_id, ErrorCode::InvalidArguments, locale)
+            .with_details(json!({ "field": "id" }))
+    })?;
+    require_permission(&request_id, locale, &principal, tool)?;
+
     let channel_name = body.channel.as_deref().unwrap_or("api");
     let Some(channel) = InvocationChannel::parse(channel_name) else {
         return Err(

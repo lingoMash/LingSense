@@ -1,21 +1,30 @@
-//! 认证与授权契约。
+//! 认证与授权契约与默认实现。
 //!
 //! - [`AuthService`] 负责登录态与不透明令牌的生命周期，允许 IO。
 //! - [`Authorizer`] 负责单次授权判定，必须是纯函数、不查库。
-//! - [`Principal`] 是登录时生成的授权快照；业务权限单元就是脚本 ID，
-//!   与 LLM tool code 共用同一标识，系统能力使用 `sys_` 前缀。
+//! - [`Principal`] 是登录时生成的授权快照；权限单元是权限码，
+//!   与菜单按钮、脚本工具共用同一标识。
 
 pub mod authorizer;
 pub mod error;
+pub mod password;
 pub mod principal;
 pub mod service;
+pub mod service_impl;
+pub mod session;
 
 pub use authorizer::{
     AccessRequest, Authorizer, Decision, DenyReason, RbacAuthorizer, ResourceRef,
 };
 pub use error::AuthError;
-pub use principal::{Principal, Role, Subject, SubjectKind, ToolCode, ToolCodeError, ToolCodeSet};
-pub use service::{
-    AuthService, ChangePasswordRequest, ClientInfo, Credential, KickOutRequest, LoginRequest,
-    LoginSession, TokenType,
+pub use password::{hash_password, validate_password, verify_password};
+pub use principal::{
+    PositionRef, Principal, RoleRef, Subject, SubjectKind, ToolCode, ToolCodeError, ToolCodeSet,
+    UserVisibility,
 };
+pub use service::{
+    AuthService, AuthSettings, ChangePasswordRequest, ClientInfo, Credential, KickOutRequest,
+    LoginRequest, LoginSession, TokenType,
+};
+pub use service_impl::DefaultAuthService;
+pub use session::{RedisSessionStore, SessionStore};

@@ -9,7 +9,7 @@ fn run(ctx, args) {
         channel: ctx.channel,
         workspace_id: ctx.workspace_id,
         server_time_ms: time.now_ms(),
-        trace_id: uuid.v7(),
+        trace_id: id.next(),
         platform: platform.info(),
         payload_json: json.stringify(#{ source: "demo_echo", ok: true })
     }

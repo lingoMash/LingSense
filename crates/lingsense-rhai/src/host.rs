@@ -1,4 +1,4 @@
-//! Rhai Host API：日志、JSON/时间/UUID、平台信息、KV、跨脚本调用与 UI 注册。
+//! Rhai Host API：日志、JSON/时间/ID、平台信息、KV、跨脚本调用与 UI 注册。
 //!
 //! 执行在阻塞线程中进行；每次顶层调用的上下文放在线程本地，嵌套的 `script.call`
 //! 复用同一份预算与截止时间。所有能力按当前脚本清单在调用时校验。
@@ -8,11 +8,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
 use rhai::{Dynamic, Engine, EvalAltResult, Position, Scope};
 use serde::Serialize;
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::error::ScriptError;
 use crate::limits::ScriptLimits;
@@ -121,7 +121,9 @@ pub(crate) struct HostEnv {
     /// 默认限额。
     pub limits: ScriptLimits,
     /// 当前工作区。
-    pub workspace_id: Uuid,
+    pub workspace_id: SnowflakeId,
+    /// 进程内共享的雪花 ID 生成器；`id.next()` 使用。
+    pub ids: IdGenerator,
     /// KV 实现；未配置时 `kv.*` 返回错误。
     pub kv: Option<Arc<dyn KvStore>>,
     /// 已编译脚本。
@@ -134,10 +136,16 @@ pub(crate) struct HostEnv {
 
 impl HostEnv {
     /// 构造 Host 环境。
-    pub fn new(limits: ScriptLimits, workspace_id: Uuid, kv: Option<Arc<dyn KvStore>>) -> Self {
+    pub fn new(
+        limits: ScriptLimits,
+        workspace_id: SnowflakeId,
+        ids: IdGenerator,
+        kv: Option<Arc<dyn KvStore>>,
+    ) -> Self {
         Self {
             limits,
             workspace_id,
+            ids,
             kv,
             scripts: RwLock::new(HashMap::new()),
             ui: Mutex::new(UiBuilder::default()),
@@ -248,9 +256,9 @@ struct JsonApi;
 /// Host API 对象：作用域变量 `time`。
 #[derive(Clone, Copy)]
 struct TimeApi;
-/// Host API 对象：作用域变量 `uuid`。
+/// Host API 对象：作用域变量 `id`。
 #[derive(Clone, Copy)]
-struct UuidApi;
+struct IdApi;
 /// Host API 对象：作用域变量 `platform`。
 #[derive(Clone, Copy)]
 struct PlatformApi;
@@ -269,7 +277,7 @@ pub(crate) fn install_scope(scope: &mut Scope) {
     scope.push("log", LogApi);
     scope.push("json", JsonApi);
     scope.push("time", TimeApi);
-    scope.push("uuid", UuidApi);
+    scope.push("id", IdApi);
     scope.push("platform", PlatformApi);
     scope.push("kv", KvApi);
     scope.push("script", ScriptApi);
@@ -370,10 +378,11 @@ fn register_host_api(engine: &mut Engine, env: Arc<HostEnv>) {
         "now_ms",
         |_api: &mut TimeApi| -> Result<i64, Box<EvalAltResult>> { Ok(now_ms()) },
     );
+    let id_env = Arc::clone(&env);
     engine.register_fn(
-        "v7",
-        |_api: &mut UuidApi| -> Result<String, Box<EvalAltResult>> {
-            Ok(Uuid::now_v7().to_string())
+        "next",
+        move |_api: &mut IdApi| -> Result<String, Box<EvalAltResult>> {
+            Ok(id_env.ids.next_id().to_string())
         },
     );
 

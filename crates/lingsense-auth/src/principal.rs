@@ -1,12 +1,11 @@
-//! 主体、角色、工具码与授权快照。
+//! 主体、权限码与授权快照。
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::Arc;
 
+use lingsense_core::id::SnowflakeId;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use uuid::Uuid;
 
 /// 工具码校验失败。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -28,10 +27,6 @@ pub enum ToolCodeError {
 }
 
 /// 工具码：既是权限单元，也是大模型 tool calling 的工具名。
-///
-/// 业务工具码直接使用脚本 ID；系统能力使用 `sys_` 前缀。两类都必须是
-/// 1..=64 个 ASCII 字符，只允许小写字母、数字、`_`、`-`，且以字母开头；
-/// 这与 OpenAI / Anthropic 的函数名约束一致，避免在 LLM 入口再做一次映射。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ToolCode(Cow<'static, str>);
 
@@ -43,10 +38,68 @@ impl ToolCode {
     pub const SYS_WORKSPACE_READ: Self = Self(Cow::Borrowed("sys_workspace_read"));
     /// 修改工作区设置。
     pub const SYS_WORKSPACE_MANAGE: Self = Self(Cow::Borrowed("sys_workspace_manage"));
-    /// 查看成员。
+    /// 查看用户。
     pub const SYS_USER_READ: Self = Self(Cow::Borrowed("sys_user_read"));
-    /// 管理成员、角色与会话。
-    pub const SYS_USER_MANAGE: Self = Self(Cow::Borrowed("sys_user_manage"));
+    /// 新增用户。
+    pub const SYS_USER_CREATE: Self = Self(Cow::Borrowed("sys_user_create"));
+    /// 编辑用户。
+    pub const SYS_USER_UPDATE: Self = Self(Cow::Borrowed("sys_user_update"));
+    /// 删除用户。
+    pub const SYS_USER_DELETE: Self = Self(Cow::Borrowed("sys_user_delete"));
+    /// 启停用户。
+    pub const SYS_USER_STATUS: Self = Self(Cow::Borrowed("sys_user_status"));
+    /// 重置用户密码。
+    pub const SYS_USER_RESET_PASSWORD: Self = Self(Cow::Borrowed("sys_user_reset_password"));
+    /// 查看部门。
+    pub const SYS_DEPT_READ: Self = Self(Cow::Borrowed("sys_dept_read"));
+    /// 新增部门。
+    pub const SYS_DEPT_CREATE: Self = Self(Cow::Borrowed("sys_dept_create"));
+    /// 编辑部门。
+    pub const SYS_DEPT_UPDATE: Self = Self(Cow::Borrowed("sys_dept_update"));
+    /// 删除部门。
+    pub const SYS_DEPT_DELETE: Self = Self(Cow::Borrowed("sys_dept_delete"));
+    /// 查看角色。
+    pub const SYS_ROLE_READ: Self = Self(Cow::Borrowed("sys_role_read"));
+    /// 新增角色。
+    pub const SYS_ROLE_CREATE: Self = Self(Cow::Borrowed("sys_role_create"));
+    /// 编辑角色。
+    pub const SYS_ROLE_UPDATE: Self = Self(Cow::Borrowed("sys_role_update"));
+    /// 删除角色。
+    pub const SYS_ROLE_DELETE: Self = Self(Cow::Borrowed("sys_role_delete"));
+    /// 角色授权。
+    pub const SYS_ROLE_GRANT: Self = Self(Cow::Borrowed("sys_role_grant"));
+    /// 查看岗位。
+    pub const SYS_POSITION_READ: Self = Self(Cow::Borrowed("sys_position_read"));
+    /// 新增岗位。
+    pub const SYS_POSITION_CREATE: Self = Self(Cow::Borrowed("sys_position_create"));
+    /// 编辑岗位。
+    pub const SYS_POSITION_UPDATE: Self = Self(Cow::Borrowed("sys_position_update"));
+    /// 删除岗位。
+    pub const SYS_POSITION_DELETE: Self = Self(Cow::Borrowed("sys_position_delete"));
+    /// 查看字典。
+    pub const SYS_DICT_READ: Self = Self(Cow::Borrowed("sys_dict_read"));
+    /// 新增字典。
+    pub const SYS_DICT_CREATE: Self = Self(Cow::Borrowed("sys_dict_create"));
+    /// 编辑字典。
+    pub const SYS_DICT_UPDATE: Self = Self(Cow::Borrowed("sys_dict_update"));
+    /// 删除字典。
+    pub const SYS_DICT_DELETE: Self = Self(Cow::Borrowed("sys_dict_delete"));
+    /// 查看参数。
+    pub const SYS_PARAM_READ: Self = Self(Cow::Borrowed("sys_param_read"));
+    /// 新增参数。
+    pub const SYS_PARAM_CREATE: Self = Self(Cow::Borrowed("sys_param_create"));
+    /// 编辑参数。
+    pub const SYS_PARAM_UPDATE: Self = Self(Cow::Borrowed("sys_param_update"));
+    /// 删除参数。
+    pub const SYS_PARAM_DELETE: Self = Self(Cow::Borrowed("sys_param_delete"));
+    /// 查看菜单。
+    pub const SYS_MENU_READ: Self = Self(Cow::Borrowed("sys_menu_read"));
+    /// 新增菜单。
+    pub const SYS_MENU_CREATE: Self = Self(Cow::Borrowed("sys_menu_create"));
+    /// 编辑菜单。
+    pub const SYS_MENU_UPDATE: Self = Self(Cow::Borrowed("sys_menu_update"));
+    /// 删除菜单。
+    pub const SYS_MENU_DELETE: Self = Self(Cow::Borrowed("sys_menu_delete"));
     /// 查看脚本目录与导航。
     pub const SYS_SCRIPT_READ: Self = Self(Cow::Borrowed("sys_script_read"));
     /// 查看脚本包。
@@ -81,7 +134,7 @@ impl ToolCode {
         Ok(Self(Cow::Owned(value)))
     }
 
-    /// 业务工具码就是脚本 ID；脚本 ID 必须满足工具码约束，且不得占用 `sys_` 前缀。
+    /// 业务工具码就是脚本 ID；不得占用 `sys_` 前缀。
     pub fn for_script(script_id: impl Into<String>) -> Result<Self, ToolCodeError> {
         let tool = Self::parse(script_id)?;
         if tool.is_system() {
@@ -95,7 +148,7 @@ impl ToolCode {
         &self.0
     }
 
-    /// 是否属于平台系统工具；业务包不得使用 `sys_` 前缀。
+    /// 是否属于平台系统工具。
     pub fn is_system(&self) -> bool {
         self.0.starts_with("sys_")
     }
@@ -127,37 +180,12 @@ impl Serialize for ToolCode {
 impl<'de> Deserialize<'de> for ToolCode {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = String::deserialize(deserializer)?;
+        if value == "*" {
+            return Ok(Self::ALL);
+        }
         Self::parse(value).map_err(serde::de::Error::custom)
     }
 }
-
-const ADMIN_TOOLS: &[ToolCode] = &[ToolCode::ALL];
-
-const OPERATOR_TOOLS: &[ToolCode] = &[
-    ToolCode::SYS_WORKSPACE_READ,
-    ToolCode::SYS_USER_READ,
-    ToolCode::SYS_SCRIPT_READ,
-    ToolCode::SYS_PACKAGE_READ,
-    ToolCode::SYS_PACKAGE_PUBLISH,
-    ToolCode::SYS_AUDIT_READ,
-    ToolCode::SYS_STATUS_READ,
-    ToolCode::SYS_CHAT_USE,
-];
-
-const MEMBER_TOOLS: &[ToolCode] = &[
-    ToolCode::SYS_WORKSPACE_READ,
-    ToolCode::SYS_SCRIPT_READ,
-    ToolCode::SYS_PACKAGE_READ,
-    ToolCode::SYS_STATUS_READ,
-    ToolCode::SYS_CHAT_USE,
-];
-
-const VIEWER_TOOLS: &[ToolCode] = &[
-    ToolCode::SYS_WORKSPACE_READ,
-    ToolCode::SYS_SCRIPT_READ,
-    ToolCode::SYS_PACKAGE_READ,
-    ToolCode::SYS_STATUS_READ,
-];
 
 /// 工具码集合；`*` 表示全部工具。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,13 +203,6 @@ impl ToolCodeSet {
         Self(tools.into_iter().collect())
     }
 
-    /// 按角色默认映射取并集；业务工具由持久化授权另行合并。
-    pub fn from_roles(roles: &[Role]) -> Self {
-        roles
-            .iter()
-            .fold(Self::empty(), |set, role| set.union(&role.default_tools()))
-    }
-
     /// 是否包含指定工具码；集合内有 `*` 时恒为真。
     pub fn contains(&self, tool: &ToolCode) -> bool {
         self.0.contains(&ToolCode::ALL) || self.0.contains(tool)
@@ -197,7 +218,7 @@ impl ToolCodeSet {
         Self(self.0.union(&other.0).cloned().collect())
     }
 
-    /// 按字典序遍历；便于稳定输出与测试。
+    /// 按字典序遍历。
     pub fn iter(&self) -> impl Iterator<Item = &ToolCode> {
         self.0.iter()
     }
@@ -219,51 +240,71 @@ impl FromIterator<ToolCode> for ToolCodeSet {
     }
 }
 
-/// 工作区角色；一个成员可同时持有多个角色，工具授权取并集。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Role {
-    /// 管理员，拥有全部工具。
-    Admin,
-    /// 运维 / 实施。
-    Operator,
-    /// 业务成员。
-    Member,
-    /// 只读。
-    Viewer,
+/// 角色摘要。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleRef {
+    /// 角色 ID。
+    pub id: SnowflakeId,
+    /// 角色编码。
+    pub code: String,
+    /// 角色名称。
+    pub name: String,
 }
 
-impl Role {
-    /// 稳定的机器可读标识。
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Admin => "admin",
-            Self::Operator => "operator",
-            Self::Member => "member",
-            Self::Viewer => "viewer",
+/// 岗位摘要。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionRef {
+    /// 岗位 ID。
+    pub id: SnowflakeId,
+    /// 岗位编码。
+    pub code: String,
+    /// 岗位名称。
+    pub name: String,
+}
+
+/// 用户可见数据范围；多角色合并后的结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserVisibility {
+    /// 是否不受部门限制。
+    pub all: bool,
+    /// 可见部门 ID。
+    pub dept_ids: Vec<SnowflakeId>,
+    /// 仅本人范围。
+    pub self_id: Option<SnowflakeId>,
+}
+
+impl UserVisibility {
+    /// 全部数据。
+    pub fn all() -> Self {
+        Self {
+            all: true,
+            dept_ids: Vec::new(),
+            self_id: None,
         }
     }
 
-    /// 从数据库角色字符串解析。
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "admin" => Some(Self::Admin),
-            "operator" => Some(Self::Operator),
-            "member" => Some(Self::Member),
-            "viewer" => Some(Self::Viewer),
-            _ => None,
+    /// 合并另一个范围；任一为全部时短路。
+    pub fn merge(self, other: Self) -> Self {
+        if self.all || other.all {
+            return Self::all();
+        }
+        let mut dept_ids = self.dept_ids;
+        dept_ids.extend(other.dept_ids);
+        dept_ids.sort();
+        dept_ids.dedup();
+        Self {
+            all: false,
+            dept_ids,
+            self_id: self.self_id.or(other.self_id),
         }
     }
 
-    /// P1 默认系统工具映射；业务工具由 `sys_role_tools` 或发布时授权。
-    pub fn default_tools(self) -> ToolCodeSet {
-        let tools = match self {
-            Self::Admin => ADMIN_TOOLS,
-            Self::Operator => OPERATOR_TOOLS,
-            Self::Member => MEMBER_TOOLS,
-            Self::Viewer => VIEWER_TOOLS,
-        };
-        ToolCodeSet::from_tools(tools.iter().cloned())
+    /// 是否为空范围（看不到任何数据）。
+    pub fn is_empty(&self) -> bool {
+        !self.all && self.dept_ids.is_empty() && self.self_id.is_none()
     }
 }
 
@@ -280,27 +321,28 @@ pub enum SubjectKind {
 }
 
 /// 已认证主体。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Subject {
-    /// 人类用户；用户名与展示名均支持中文。
+    /// 人类用户；用户名与昵称均支持中文。
     User {
         /// 用户 ID。
-        id: Uuid,
-        /// 登录用户名；Unicode，允许中文。
+        id: SnowflakeId,
+        /// 登录用户名。
         username: String,
-        /// 展示名；Unicode，允许中文与空格。
-        display_name: String,
+        /// 昵称。
+        nickname: String,
         /// 邮箱；可选。
         email: Option<String>,
     },
     /// API Key；工具授权来自 Key 的 scopes，不继承用户角色。
     ApiKey {
         /// Key ID。
-        id: Uuid,
+        id: SnowflakeId,
         /// Key 名称。
         name: String,
         /// 归属用户。
-        owner_user_id: Uuid,
+        owner_user_id: SnowflakeId,
     },
     /// 系统任务。
     System,
@@ -317,14 +359,14 @@ impl Subject {
     }
 
     /// 主体 ID；系统任务没有 ID。
-    pub fn id(&self) -> Option<Uuid> {
+    pub fn id(&self) -> Option<SnowflakeId> {
         match self {
             Self::User { id, .. } | Self::ApiKey { id, .. } => Some(*id),
             Self::System => None,
         }
     }
 
-    /// 写入审计 `actor` 列的稳定字符串；使用 ID 而不是用户名，避免改名与 PII 问题。
+    /// 写入审计 `actor` 列的稳定字符串。
     pub fn audit_actor(&self) -> String {
         match self {
             Self::User { id, .. } => format!("user:{id}"),
@@ -335,35 +377,52 @@ impl Subject {
 }
 
 /// 登录时生成的授权快照。
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Principal {
     subject: Subject,
-    workspace_id: Uuid,
-    roles: Vec<Role>,
-    tools: Arc<ToolCodeSet>,
+    workspace_id: SnowflakeId,
+    roles: Vec<RoleRef>,
+    positions: Vec<PositionRef>,
+    permissions: ToolCodeSet,
+    visibility: UserVisibility,
+    is_super_admin: bool,
+    dept_id: Option<SnowflakeId>,
     authz_version: i64,
-    session_id: Uuid,
+    session_id: SnowflakeId,
+    session_token_hash: String,
     expires_at_ms: i64,
 }
 
 impl Principal {
     /// 由认证服务在登录或快照刷新时构造。
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         subject: Subject,
-        workspace_id: Uuid,
-        roles: Vec<Role>,
-        tools: ToolCodeSet,
+        workspace_id: SnowflakeId,
+        roles: Vec<RoleRef>,
+        positions: Vec<PositionRef>,
+        permissions: ToolCodeSet,
+        visibility: UserVisibility,
+        is_super_admin: bool,
+        dept_id: Option<SnowflakeId>,
         authz_version: i64,
-        session_id: Uuid,
+        session_id: SnowflakeId,
+        session_token_hash: String,
         expires_at_ms: i64,
     ) -> Self {
         Self {
             subject,
             workspace_id,
             roles,
-            tools: Arc::new(tools),
+            positions,
+            permissions,
+            visibility,
+            is_super_admin,
+            dept_id,
             authz_version,
             session_id,
+            session_token_hash,
             expires_at_ms,
         }
     }
@@ -373,29 +432,54 @@ impl Principal {
         &self.subject
     }
 
-    /// 所属工作区；`WorkspaceScope` 只能从这里派生。
-    pub fn workspace_id(&self) -> Uuid {
+    /// 所属工作区。
+    pub fn workspace_id(&self) -> SnowflakeId {
         self.workspace_id
     }
 
     /// 全部角色。
-    pub fn roles(&self) -> &[Role] {
+    pub fn roles(&self) -> &[RoleRef] {
         &self.roles
     }
 
-    /// 工具码快照；多角色已按并集合并。
-    pub fn tools(&self) -> &ToolCodeSet {
-        &self.tools
+    /// 全部岗位。
+    pub fn positions(&self) -> &[PositionRef] {
+        &self.positions
     }
 
-    /// 授权版本；角色或工具授权变更时递增，用于判断快照是否过期。
+    /// 权限码快照。
+    pub fn permissions(&self) -> &ToolCodeSet {
+        &self.permissions
+    }
+
+    /// 数据范围快照。
+    pub fn visibility(&self) -> &UserVisibility {
+        &self.visibility
+    }
+
+    /// 是否超级管理员。
+    pub fn is_super_admin(&self) -> bool {
+        self.is_super_admin
+    }
+
+    /// 所属部门。
+    pub fn dept_id(&self) -> Option<SnowflakeId> {
+        self.dept_id
+    }
+
+    /// 授权版本。
     pub fn authz_version(&self) -> i64 {
         self.authz_version
     }
 
-    /// 当前会话 ID；登出、踢出与审计使用。
-    pub fn session_id(&self) -> Uuid {
+    /// 当前会话 ID。
+    pub fn session_id(&self) -> SnowflakeId {
         self.session_id
+    }
+
+    /// 当前会话令牌哈希；登出时定位会话。
+    pub fn session_token_hash(&self) -> &str {
+        &self.session_token_hash
     }
 
     /// 会话过期时间（毫秒时间戳）。
@@ -403,14 +487,28 @@ impl Principal {
         self.expires_at_ms
     }
 
-    /// 是否拥有指定工具码。
+    /// 是否拥有指定权限码；超级管理员恒为真。
     pub fn has_tool(&self, tool: &ToolCode) -> bool {
-        self.tools.contains(tool)
+        self.is_super_admin || self.permissions.contains(tool)
     }
 
     /// 按毫秒时间戳判断是否已过期。
     pub fn is_expired_at(&self, now_ms: i64) -> bool {
         now_ms >= self.expires_at_ms
+    }
+
+    /// 刷新快照时保留会话定位信息与过期时间。
+    pub fn with_snapshot(mut self, other: Principal) -> Self {
+        self.subject = other.subject;
+        self.workspace_id = other.workspace_id;
+        self.roles = other.roles;
+        self.positions = other.positions;
+        self.permissions = other.permissions;
+        self.visibility = other.visibility;
+        self.is_super_admin = other.is_super_admin;
+        self.dept_id = other.dept_id;
+        self.authz_version = other.authz_version;
+        self
     }
 }
 
@@ -420,7 +518,7 @@ mod tests {
 
     #[test]
     fn tool_code_parse_accepts_provider_safe_names() {
-        for value in ["demo_echo_run", "sys_user_manage", "a1", "a-b_c"] {
+        for value in ["demo_echo_run", "sys_user_update", "a1", "a-b_c"] {
             assert!(ToolCode::parse(value).is_ok(), "用例：{value}");
         }
     }
@@ -445,7 +543,7 @@ mod tests {
     #[test]
     fn script_tool_code_rejects_system_prefix() {
         assert_eq!(
-            ToolCode::for_script("sys_user_manage"),
+            ToolCode::for_script("sys_user_update"),
             Err(ToolCodeError::ReservedPrefix)
         );
         assert!(ToolCode::for_script("demo_form_submit").is_ok());
@@ -455,33 +553,39 @@ mod tests {
     fn wildcard_matches_any_tool() {
         let tools = ToolCodeSet::from_tools([ToolCode::ALL]);
         assert!(tools.has_wildcard());
-        assert!(tools.contains(&ToolCode::SYS_USER_MANAGE));
+        assert!(tools.contains(&ToolCode::SYS_USER_UPDATE));
         let parsed = ToolCode::parse("demo_echo_run").expect("valid tool code");
         assert!(tools.contains(&parsed));
     }
 
     #[test]
-    fn roles_union_tools() {
-        let tools = ToolCodeSet::from_roles(&[Role::Member, Role::Operator]);
-        assert!(tools.contains(&ToolCode::SYS_AUDIT_READ));
-        assert!(tools.contains(&ToolCode::SYS_USER_READ));
-        assert!(tools.contains(&ToolCode::SYS_STATUS_READ));
-        assert!(!tools.contains(&ToolCode::SYS_WORKSPACE_MANAGE));
+    fn session_snapshot_round_trips_wildcard_permission() {
+        let tools = ToolCodeSet::from_tools([ToolCode::ALL]);
+        let encoded = serde_json::to_string(&tools).expect("serialize tools");
+        let decoded: ToolCodeSet = serde_json::from_str(&encoded).expect("deserialize tools");
+        assert!(decoded.has_wildcard());
     }
 
     #[test]
-    fn admin_role_has_wildcard() {
-        let tools = Role::Admin.default_tools();
-        assert!(tools.has_wildcard());
+    fn visibility_union_short_circuits_on_all() {
+        let merged = UserVisibility {
+            all: false,
+            dept_ids: vec![SnowflakeId::from_raw(1)],
+            self_id: None,
+        }
+        .merge(UserVisibility::all());
+        assert!(merged.all);
     }
 
     #[test]
     fn subject_keeps_chinese_username_and_audits_by_id() {
-        let id = Uuid::now_v7();
+        let id = lingsense_core::id::IdGenerator::new(0)
+            .expect("valid node id")
+            .next_id();
         let subject = Subject::User {
             id,
             username: "张三".to_owned(),
-            display_name: "张三".to_owned(),
+            nickname: "老张".to_owned(),
             email: None,
         };
         assert_eq!(subject.audit_actor(), format!("user:{id}"));

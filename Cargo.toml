@@ -24,6 +24,7 @@ publish = false
 [workspace.dependencies]
 # 内部 crate：统一在此声明，各模块只引用不写版本。
 lingsense-api = { version = "0.1.0", path = "crates/lingsense-api" }
+lingsense-auth = { version = "0.1.0", path = "crates/lingsense-auth" }
 lingsense-core = { version = "0.1.0", path = "crates/lingsense-core" }
 lingsense-llm = { version = "0.1.0", path = "crates/lingsense-llm" }
 lingsense-mq = { version = "0.1.0", path = "crates/lingsense-mq" }
@@ -44,9 +45,12 @@ tokio = { version = "=1.54.2", features = [
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.2.3"
-uuid = { version = "1.29.3", features = ["v7"] }
 # 时间处理：UTC 基准，对外输出毫秒时间戳（AGENTS 10-i18n-time）。
-chrono = { version = "=0.4.46", default-features = false, features = ["std", "clock"] }
+chrono = { version = "=0.4.46", default-features = false, features = [
+  "std",
+  "clock",
+  "serde",
+] }
 
 # 接口文档。
 utoipa = "=6.0.0"
@@ -58,7 +62,6 @@ sqlx = { version = "=0.9.1", default-features = false, features = [
   "postgres",
   "migrate",
   "macros",
-  "uuid",
   "json",
   "chrono",
 ] }
@@ -72,6 +75,14 @@ url = "2"
 
 # 对象存储：S3 协议客户端，MinIO 只是默认实现（PLAN §2.10）。
 object_store = { version = "=0.14.2", default-features = false, features = ["aws"] }
+
+# 检索基础设施：Qdrant / Meilisearch 走 HTTP，Memgraph 走 Bolt。
+# reqwest 的 rustls 由 rig-core 统一启用，这里只补 JSON 能力。
+reqwest = { version = "=0.13.5", default-features = false, features = [
+  "json",
+  "rustls",
+] }
+neo4rs = { version = "=0.8.0", features = ["json"] }
 
 # 脚本引擎：业务脚本与系统脚本；`sync` 允许 Engine 跨线程复用，`serde` 负责 Dynamic ↔ JSON。
 rhai = { version = "=1.27.0", features = ["sync", "serde"] }
@@ -104,3 +115,8 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = "warn"
+
+[profile.dev]
+debug = 1  # 仅保留行号表，比 full 模式小很多，且编译更快
+incremental = false
+opt-level = 0 # 默认值，确保不要手动调高

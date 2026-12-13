@@ -6,13 +6,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lingsense_core::i18n::Locale;
+use lingsense_core::id::IdGenerator;
 use lingsense_core::kv::KvStore;
 use lingsense_rhai::{
     InputKind, InvocationChannel, PageView, ScriptLimits, ScriptRuntime, ScriptRuntimeConfig,
 };
 use serde_json::json;
 use support::MemoryKv;
-use uuid::Uuid;
 
 fn sample_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts")
@@ -23,8 +23,10 @@ fn load_samples() -> ScriptRuntime {
 }
 
 fn load_samples_with_kv(kv: Arc<dyn KvStore>) -> ScriptRuntime {
+    let ids = IdGenerator::new(0).expect("valid node id");
+    let workspace_id = ids.next_id();
     ScriptRuntime::load(
-        ScriptRuntimeConfig::new(sample_root(), Uuid::now_v7(), ScriptLimits::default())
+        ScriptRuntimeConfig::new(sample_root(), workspace_id, ids, ScriptLimits::default())
             .with_kv(kv),
     )
     .expect("sample scripts must load")

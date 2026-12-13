@@ -128,6 +128,21 @@ const METRICS: &[MetricSpec] = &[
         help: "Redis operation errors",
     },
     MetricSpec {
+        name: "lingsense_cache_requests_total",
+        kind: MetricKind::Counter,
+        help: "Business cache lookups by view and result",
+    },
+    MetricSpec {
+        name: "lingsense_cache_errors_total",
+        kind: MetricKind::Counter,
+        help: "Business cache serialization errors by operation",
+    },
+    MetricSpec {
+        name: "lingsense_cache_invalidations_total",
+        kind: MetricKind::Counter,
+        help: "Business cache invalidations by view",
+    },
+    MetricSpec {
         name: "lingsense_nats_reconnects_total",
         kind: MetricKind::Counter,
         help: "NATS reconnects",

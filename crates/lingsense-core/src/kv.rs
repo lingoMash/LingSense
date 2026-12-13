@@ -4,7 +4,8 @@
 //! 边界内完成桥接（PLAN §2.3）。键值按 `workspace + package` 命名空间隔离。
 
 use serde_json::Value;
-use uuid::Uuid;
+
+use crate::id::SnowflakeId;
 
 /// KV 访问错误；只包含可对外展示的简短说明。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -28,7 +29,7 @@ pub trait KvStore: Send + Sync {
     /// 读取一个键；不存在时返回 `None`。
     fn get(
         &self,
-        workspace_id: Uuid,
+        workspace_id: SnowflakeId,
         package_id: &str,
         key: &str,
     ) -> Result<Option<Value>, KvError>;
@@ -36,19 +37,24 @@ pub trait KvStore: Send + Sync {
     /// 写入或覆盖一个键。
     fn set(
         &self,
-        workspace_id: Uuid,
+        workspace_id: SnowflakeId,
         package_id: &str,
         key: &str,
         value: Value,
     ) -> Result<(), KvError>;
 
     /// 删除一个键；返回是否确实删除。
-    fn delete(&self, workspace_id: Uuid, package_id: &str, key: &str) -> Result<bool, KvError>;
+    fn delete(
+        &self,
+        workspace_id: SnowflakeId,
+        package_id: &str,
+        key: &str,
+    ) -> Result<bool, KvError>;
 
     /// 按前缀列出键；`prefix` 为空时列出整个包命名空间。
     fn list(
         &self,
-        workspace_id: Uuid,
+        workspace_id: SnowflakeId,
         package_id: &str,
         prefix: Option<&str>,
     ) -> Result<Vec<String>, KvError>;

@@ -12,6 +12,7 @@
 //! ```
 
 pub mod blob;
+pub mod cache;
 pub mod db;
 pub mod error;
 pub mod kv;
@@ -21,12 +22,19 @@ mod repository;
 mod scope;
 
 pub use blob::BlobClient;
+pub use cache::{Cache, CacheScope, CacheSlot, NavigationAudience};
 pub use db::{Database, MigrationStatus};
 pub use error::StoreError;
 pub use kv::PgScriptKv;
-pub use redis::Cache;
+pub use redis::RedisOps;
 pub use repository::{
-    SysAuditEntry, SysAuditLog, SysAuditRepository, SysToolKvRepository, SysUsageRecordInput,
-    SysUsageRepository, SysWorkspace, SysWorkspaceRepository,
+    SysAuditEntry, SysAuditLog, SysAuditRepository, SysDepartment, SysDepartmentInput,
+    SysDepartmentRepository, SysDictItem, SysDictItemInput, SysDictRepository, SysDictType,
+    SysDictTypeInput, SysMenu, SysMenuInput, SysMenuRepository, SysParameter, SysParameterInput,
+    SysParameterRepository, SysPosition, SysPositionInput, SysPositionRepository,
+    SysPositionSummary, SysRole, SysRoleDetail, SysRoleGrant, SysRoleInput, SysRoleRef,
+    SysRoleRepository, SysToolKvRepository, SysUsageRecordInput, SysUsageRepository, SysUser,
+    SysUserDetail, SysUserInput, SysUserListFilter, SysUserListItem, SysUserRepository,
+    SysUserUpdate, SysWorkspace, SysWorkspaceRepository, WriteResult,
 };
 pub use scope::{DEFAULT_WORKSPACE_ID, WorkspaceScope};

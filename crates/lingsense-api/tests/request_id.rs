@@ -11,6 +11,7 @@ use lingsense_api::error::ApiError;
 use lingsense_api::locale::RequestLocale;
 use lingsense_api::request_id::{self, REQUEST_ID_HEADER, RequestId};
 use lingsense_core::error::ErrorCode;
+use lingsense_core::id::{IdGenerator, SnowflakeId};
 use tower::ServiceExt;
 
 /// 与真实路由同构：错误处理器 + 请求标识中间件。
@@ -22,10 +23,11 @@ fn app() -> Router {
         ApiError::new(&request_id, ErrorCode::NotFound, locale)
     }
 
+    let ids = IdGenerator::new(0).expect("valid node id");
     Router::new()
         .route("/boom", get(boom))
         .fallback(boom)
-        .layer(middleware::from_fn(request_id::layer))
+        .layer(middleware::from_fn_with_state(ids, request_id::layer))
 }
 
 #[tokio::test]
@@ -103,7 +105,10 @@ async fn generates_request_id_when_header_is_invalid() {
         .unwrap()
         .to_owned();
     assert_ne!(header, "bad id");
-    assert_eq!(header.len(), 36, "应为 UUIDv7 文本形式");
+    assert!(
+        header.parse::<SnowflakeId>().is_ok(),
+        "应为雪花 ID 文本：{header}"
+    );
 
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();

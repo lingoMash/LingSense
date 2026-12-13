@@ -1,8 +1,8 @@
 //! 工作区信息查询。
 
 use chrono::{DateTime, Utc};
+use lingsense_core::id::SnowflakeId;
 use serde_json::Value;
-use uuid::Uuid;
 
 use super::Repository;
 use crate::db::Database;
@@ -13,7 +13,7 @@ use crate::scope::WorkspaceScope;
 #[derive(Debug, Clone)]
 pub struct SysWorkspace {
     /// 工作区 ID。
-    pub id: Uuid,
+    pub id: SnowflakeId,
     /// 工作区名称。
     pub name: String,
     /// 工作区设置（默认时区等）。
@@ -46,7 +46,7 @@ impl<'a> SysWorkspaceRepository<'a> {
              FROM sys_workspaces
              WHERE id = $1",
         )
-        .bind(self.inner.scope().workspace_id())
+        .bind(self.inner.scope().workspace_id().as_i64())
         .fetch_optional(self.inner.pool())
         .await?;
         Ok(row.map(SysWorkspace::from))
@@ -56,7 +56,7 @@ impl<'a> SysWorkspaceRepository<'a> {
 /// `sys_workspaces` 行映射。
 #[derive(sqlx::FromRow)]
 struct SysWorkspaceRow {
-    id: Uuid,
+    id: i64,
     name: String,
     settings: Value,
     authz_version: i64,
@@ -67,7 +67,7 @@ struct SysWorkspaceRow {
 impl From<SysWorkspaceRow> for SysWorkspace {
     fn from(row: SysWorkspaceRow) -> Self {
         Self {
-            id: row.id,
+            id: SnowflakeId::from(row.id),
             name: row.name,
             settings: row.settings,
             authz_version: row.authz_version,

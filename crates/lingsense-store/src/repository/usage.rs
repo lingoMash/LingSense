@@ -1,6 +1,6 @@
 //! 模型用量写入；日预算与报表的聚合源。
 
-use uuid::Uuid;
+use lingsense_core::id::SnowflakeId;
 
 use super::Repository;
 use crate::db::Database;
@@ -11,9 +11,9 @@ use crate::scope::WorkspaceScope;
 #[derive(Debug, Clone)]
 pub struct SysUsageRecordInput {
     /// 所属 run；直调或 spike 通道为空。
-    pub run_id: Option<Uuid>,
+    pub run_id: Option<SnowflakeId>,
     /// 触发调用的用户；系统任务为空。
-    pub actor_id: Option<Uuid>,
+    pub actor_id: Option<SnowflakeId>,
     /// 模型标识。
     pub model: String,
     /// 输入 Token 数。
@@ -38,17 +38,17 @@ impl<'a> SysUsageRepository<'a> {
     }
 
     /// 追加一条用量记录，返回记录 ID。
-    pub async fn record(&self, input: SysUsageRecordInput) -> Result<Uuid, StoreError> {
-        let id = Uuid::now_v7();
+    pub async fn record(&self, input: SysUsageRecordInput) -> Result<SnowflakeId, StoreError> {
+        let id = self.inner.ids().next_id();
         sqlx::query(
             "INSERT INTO sys_usage_records
                  (id, workspace_id, run_id, actor_id, model, input_tokens, output_tokens, estimated)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )
-        .bind(id)
-        .bind(self.inner.scope().workspace_id())
-        .bind(input.run_id)
-        .bind(input.actor_id)
+        .bind(id.as_i64())
+        .bind(self.inner.scope().workspace_id().as_i64())
+        .bind(input.run_id.map(SnowflakeId::as_i64))
+        .bind(input.actor_id.map(SnowflakeId::as_i64))
         .bind(&input.model)
         .bind(token_count(input.input_tokens))
         .bind(token_count(input.output_tokens))

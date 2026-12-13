@@ -6,11 +6,18 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use lingsense_api::AppState;
+use lingsense_auth::{
+    AuthSettings, DefaultAuthService, RedisSessionStore, hash_password, validate_password,
+};
 use lingsense_core::config::{AppConfig, ModelConfig};
+use lingsense_core::id::IdGenerator;
 use lingsense_llm::{ChatModel, OpenAiChatModel, OpenAiModelConfig};
 use lingsense_mq::Nats;
 use lingsense_rhai::{ScriptLimits, ScriptRuntime, ScriptRuntimeConfig};
-use lingsense_store::{BlobClient, Cache, Database, PgScriptKv, WorkspaceScope};
+use lingsense_store::{
+    BlobClient, Cache, Database, PgScriptKv, RedisOps, SysDepartmentRepository,
+    SysParameterRepository, SysUserRepository, WorkspaceScope,
+};
 use serde::Deserialize;
 
 mod spike;
@@ -25,9 +32,15 @@ async fn main() -> Result<()> {
 
     tracing::info!(bind = %config.server.bind, "starting LingSense");
 
-    let database = Database::connect(&config.database.url, config.database.max_connections)
-        .await
-        .context("failed to connect to PostgreSQL")?;
+    let ids = IdGenerator::new(config.id.node_id)
+        .with_context(|| format!("id.node_id must be 0..=1023, got {}", config.id.node_id))?;
+    let database = Database::connect(
+        &config.database.url,
+        config.database.max_connections,
+        ids.clone(),
+    )
+    .await
+    .context("failed to connect to PostgreSQL")?;
     let started = Instant::now();
     let migrations = database
         .migrate()
@@ -40,9 +53,31 @@ async fn main() -> Result<()> {
         "database migrations applied"
     );
 
-    let cache = Cache::connect(&config.redis.url)
+    let redis = RedisOps::connect(&config.redis.url)
         .await
         .context("failed to connect to Redis")?;
+    let cache = Cache::new(redis.clone(), config.redis.cache_ttl_seconds);
+    let database = database.with_cache(cache.clone());
+    let auth_settings = AuthSettings {
+        session_ttl_seconds: config.auth.session_ttl_minutes.saturating_mul(60),
+        remember_ttl_seconds: config
+            .auth
+            .remember_ttl_days
+            .saturating_mul(24)
+            .saturating_mul(60)
+            .saturating_mul(60),
+        login_max_failures: config.auth.login_max_failures,
+        login_failure_window_seconds: config.auth.login_failure_window_minutes.saturating_mul(60),
+    };
+    bootstrap_admin(&database)
+        .await
+        .context("failed to bootstrap the super administrator")?;
+    let sessions = Arc::new(RedisSessionStore::new(redis));
+    let auth: Arc<dyn lingsense_auth::AuthService> = Arc::new(DefaultAuthService::new(
+        database.clone(),
+        sessions,
+        auth_settings,
+    ));
     let nats = Nats::connect(&config.nats.url, &config.nats.stream)
         .await
         .context("failed to connect to NATS")?;
@@ -69,6 +104,7 @@ async fn main() -> Result<()> {
     let script_config = ScriptRuntimeConfig::new(
         Path::new(&config.scripts.dir),
         WorkspaceScope::bootstrap().workspace_id(),
+        ids,
         script_limits,
     )
     .with_kv(Arc::new(PgScriptKv::new(
@@ -87,12 +123,14 @@ async fn main() -> Result<()> {
         nats,
         blob,
         scripts: Arc::new(scripts),
+        auth: auth.clone(),
         probe_timeout,
         metrics: lingsense_api::metrics::install(),
     };
     let spike_state = spike::SpikeState {
         model: build_model(&config.model),
         database: state.database.clone(),
+        auth,
     };
     let app = lingsense_api::router(state).merge(spike::router(spike_state));
 
@@ -108,6 +146,63 @@ async fn main() -> Result<()> {
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("HTTP server exited with an error")?;
+    Ok(())
+}
+
+/// 确保存在至少一个启用的超级管理员；缺失时按环境变量与参数创建。
+async fn bootstrap_admin(database: &Database) -> Result<()> {
+    let scope = WorkspaceScope::bootstrap();
+    let users = SysUserRepository::new(database, &scope);
+    if users
+        .has_active_super_admin()
+        .await
+        .context("failed to check the super administrator")?
+    {
+        return Ok(());
+    }
+
+    let username = std::env::var("BOOTSTRAP_ADMIN_USERNAME")
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "admin".to_owned());
+    let password = match std::env::var("BOOTSTRAP_ADMIN_PASSWORD") {
+        Ok(value) if !value.is_empty() => value,
+        _ => {
+            let parameters = SysParameterRepository::new(database, &scope);
+            parameters
+                .get_by_key("sys.user.init_password")
+                .await
+                .context("failed to read the initial password parameter")?
+                .map(|parameter| parameter.value)
+                .context(
+                    "no active super administrator and sys.user.init_password is missing; \
+                     set BOOTSTRAP_ADMIN_PASSWORD",
+                )?
+        }
+    };
+    validate_password(&password)
+        .map_err(|_| anyhow::anyhow!("bootstrap administrator password does not meet policy"))?;
+    let password_hash = hash_password(&password)
+        .map_err(|_| anyhow::anyhow!("failed to hash the bootstrap administrator password"))?;
+    let departments = SysDepartmentRepository::new(database, &scope);
+    let dept_id = departments
+        .list_all()
+        .await
+        .context("failed to read the root department")?
+        .first()
+        .map(|department| department.id);
+    if users
+        .bootstrap_super_admin(&username, "超级管理员", &password_hash, dept_id)
+        .await
+        .context("failed to create the bootstrap administrator")?
+        .is_some()
+    {
+        tracing::warn!(
+            username = %username,
+            "bootstrap super administrator created; change the password immediately"
+        );
+    }
     Ok(())
 }
 
@@ -173,11 +268,19 @@ fn apply_env(config: &mut AppConfig) -> Result<()> {
     if let Ok(value) = std::env::var("BIND_ADDR") {
         config.server.bind = value;
     }
+    if let Ok(value) = std::env::var("ID_NODE_ID") {
+        config.id.node_id = value.parse().context("ID_NODE_ID must be a number")?;
+    }
     if let Ok(value) = std::env::var("DATABASE_URL") {
         config.database.url = value;
     }
     if let Ok(value) = std::env::var("REDIS_URL") {
         config.redis.url = value;
+    }
+    if let Ok(value) = std::env::var("REDIS_CACHE_TTL_SECONDS") {
+        config.redis.cache_ttl_seconds = value
+            .parse()
+            .context("REDIS_CACHE_TTL_SECONDS must be a number")?;
     }
     if let Ok(value) = std::env::var("NATS_URL") {
         config.nats.url = value;
@@ -221,6 +324,26 @@ fn apply_env(config: &mut AppConfig) -> Result<()> {
         config.scripts.max_operations = value
             .parse()
             .context("SCRIPTS_MAX_OPERATIONS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("AUTH_SESSION_TTL_MINUTES") {
+        config.auth.session_ttl_minutes = value
+            .parse()
+            .context("AUTH_SESSION_TTL_MINUTES must be a number")?;
+    }
+    if let Ok(value) = std::env::var("AUTH_REMEMBER_TTL_DAYS") {
+        config.auth.remember_ttl_days = value
+            .parse()
+            .context("AUTH_REMEMBER_TTL_DAYS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("AUTH_LOGIN_MAX_FAILURES") {
+        config.auth.login_max_failures = value
+            .parse()
+            .context("AUTH_LOGIN_MAX_FAILURES must be a number")?;
+    }
+    if let Ok(value) = std::env::var("AUTH_LOGIN_FAILURE_WINDOW_MINUTES") {
+        config.auth.login_failure_window_minutes = value
+            .parse()
+            .context("AUTH_LOGIN_FAILURE_WINDOW_MINUTES must be a number")?;
     }
     Ok(())
 }

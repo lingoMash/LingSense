@@ -13,10 +13,34 @@
 //! - [`AuthService::change_password`] 必须撤销该用户全部会话。
 
 use async_trait::async_trait;
-use uuid::Uuid;
+use lingsense_core::id::SnowflakeId;
 
 use crate::error::AuthError;
 use crate::principal::Principal;
+
+/// 认证与登录会话配置。
+#[derive(Debug, Clone)]
+pub struct AuthSettings {
+    /// 普通会话有效期（秒）。
+    pub session_ttl_seconds: u64,
+    /// 记住我会话有效期（秒）。
+    pub remember_ttl_seconds: u64,
+    /// 登录失败次数上限。
+    pub login_max_failures: u64,
+    /// 登录失败统计窗口（秒）。
+    pub login_failure_window_seconds: u64,
+}
+
+impl Default for AuthSettings {
+    fn default() -> Self {
+        Self {
+            session_ttl_seconds: 12 * 60 * 60,
+            remember_ttl_seconds: 30 * 24 * 60 * 60,
+            login_max_failures: 5,
+            login_failure_window_seconds: 15 * 60,
+        }
+    }
+}
 
 /// 认证凭据。
 #[derive(Debug, Clone, Copy)]
@@ -31,7 +55,7 @@ pub enum Credential<'a> {
 #[derive(Debug, Clone)]
 pub struct LoginRequest {
     /// 目标工作区；为空时使用默认工作区。
-    pub workspace_id: Option<Uuid>,
+    pub workspace_id: Option<SnowflakeId>,
     /// 登录标识：用户名或邮箱；用户名支持中文。
     pub identifier: String,
     /// 明文密码；只在本次调用内使用，不落库、不写日志。
@@ -74,15 +98,17 @@ pub struct LoginSession {
     pub access_token: String,
     /// 令牌类型。
     pub token_type: TokenType,
+    /// 会话过期时间（毫秒时间戳）。
+    pub expires_at_ms: i64,
 }
 
 /// 踢出请求。
 #[derive(Debug, Clone)]
 pub struct KickOutRequest {
     /// 目标用户 ID。
-    pub subject_id: Uuid,
+    pub subject_id: SnowflakeId,
     /// 目标会话；为空表示踢出该用户全部会话。
-    pub session_id: Option<Uuid>,
+    pub session_id: Option<SnowflakeId>,
     /// 审计原因。
     pub reason: Option<String>,
 }

@@ -2,13 +2,13 @@
 
 use std::time::Instant;
 
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::http::HeaderValue;
 use axum::http::header::HeaderName;
 use axum::middleware::Next;
 use axum::response::Response;
+use lingsense_core::id::IdGenerator;
 use tracing::Instrument;
-use uuid::Uuid;
 
 /// 请求标识头名称。
 pub const REQUEST_ID_HEADER: &str = "x-request-id";
@@ -17,15 +17,15 @@ pub const REQUEST_ID_HEADER: &str = "x-request-id";
 #[derive(Debug, Clone)]
 pub struct RequestId(pub String);
 
-/// 中间件入口。
-pub async fn layer(mut request: Request, next: Next) -> Response {
+/// 中间件入口；未携带合法请求标识时由雪花 ID 生成器补一个。
+pub async fn layer(State(ids): State<IdGenerator>, mut request: Request, next: Next) -> Response {
     let request_id = request
         .headers()
         .get(REQUEST_ID_HEADER)
         .and_then(|value| value.to_str().ok())
         .filter(|value| is_valid(value))
         .map(str::to_owned)
-        .unwrap_or_else(|| Uuid::now_v7().to_string());
+        .unwrap_or_else(|| ids.next_id().to_string());
 
     let method = request.method().clone();
     let path = request.uri().path().to_owned();

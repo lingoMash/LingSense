@@ -7,10 +7,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use lingsense_core::i18n::Locale;
+use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
 use rhai::{AST, Engine, FnAccess};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::error::ScriptError;
 use crate::host::{self, HostEnv, InvocationChannel, ScriptInvocation};
@@ -25,7 +25,9 @@ pub struct ScriptRuntimeConfig {
     /// 脚本根目录；每个包含 `manifest.toml` 的目录是一个脚本包。
     pub root: PathBuf,
     /// 当前工作区。
-    pub workspace_id: Uuid,
+    pub workspace_id: SnowflakeId,
+    /// 进程内共享的雪花 ID 生成器；`id.next()` 使用。
+    pub ids: IdGenerator,
     /// 默认限额。
     pub limits: ScriptLimits,
     /// KV 实现；为 `None` 时 `kv.*` 在运行期返回错误。
@@ -33,11 +35,17 @@ pub struct ScriptRuntimeConfig {
 }
 
 impl ScriptRuntimeConfig {
-    /// 以脚本根目录、工作区与默认限额构造。
-    pub fn new(root: impl Into<PathBuf>, workspace_id: Uuid, limits: ScriptLimits) -> Self {
+    /// 以脚本根目录、工作区、ID 生成器与默认限额构造。
+    pub fn new(
+        root: impl Into<PathBuf>,
+        workspace_id: SnowflakeId,
+        ids: IdGenerator,
+        limits: ScriptLimits,
+    ) -> Self {
         Self {
             root: root.into(),
             workspace_id,
+            ids,
             limits,
             kv: None,
         }
@@ -92,6 +100,7 @@ impl ScriptRuntime {
         let env = Arc::new(HostEnv::new(
             config.limits,
             config.workspace_id,
+            config.ids,
             config.kv.clone(),
         ));
         let engine = Arc::new(host::build_engine(Arc::clone(&env)));

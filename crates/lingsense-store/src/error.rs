@@ -17,4 +17,25 @@ pub enum StoreError {
     /// 对象存储不可用。
     #[error("object storage error: {0}")]
     Blob(String),
+    /// 约束冲突：唯一键、外键引用或业务不变量。
+    #[error("conflict: {0}")]
+    Conflict(String),
+    /// 入参不满足业务校验。
+    #[error("invalid input: {0}")]
+    Invalid(String),
+}
+
+impl StoreError {
+    /// 把 SQLx 错误归类为唯一键 / 外键冲突，其余保持数据库错误。
+    pub fn from_sqlx(error: sqlx::Error) -> Self {
+        if let Some(database) = error.as_database_error() {
+            if database.is_unique_violation() {
+                return Self::Conflict("unique constraint violated".to_owned());
+            }
+            if database.is_foreign_key_violation() {
+                return Self::Conflict("referenced resource is in use".to_owned());
+            }
+        }
+        Self::Database(error)
+    }
 }

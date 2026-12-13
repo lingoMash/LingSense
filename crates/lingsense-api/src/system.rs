@@ -1,0 +1,3022 @@
+//! 系统管理 API：用户、部门、角色、岗位、字典、参数与菜单。
+
+use axum::Json;
+use axum::Router;
+use axum::extract::{Extension, Path, Query, State};
+use axum::routing::{get, post, put};
+use chrono::{DateTime, Utc};
+use lingsense_auth::{Principal, ToolCode};
+use lingsense_core::error::ErrorCode;
+use lingsense_core::i18n::Locale;
+use lingsense_core::id::SnowflakeId;
+use lingsense_store::{
+    SysAuditEntry, SysDepartmentInput, SysDepartmentRepository, SysDictItemInput,
+    SysDictRepository, SysDictTypeInput, SysMenuInput, SysMenuRepository, SysParameterInput,
+    SysParameterRepository, SysPositionInput, SysPositionRepository, SysRoleGrant, SysRoleInput,
+    SysRoleRepository, SysUserInput, SysUserListFilter, SysUserRepository, SysUserUpdate,
+    WorkspaceScope, WriteResult,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use unicode_normalization::UnicodeNormalization;
+use utoipa::ToSchema;
+
+use crate::AppState;
+use crate::auth::{Authenticated, require_permission};
+use crate::error::ApiError;
+use crate::locale::RequestLocale;
+use crate::request_id::RequestId;
+
+/// 系统管理路由。
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/system/users", get(list_users).post(create_user))
+        .route(
+            "/api/v1/system/users/{id}",
+            get(get_user).put(update_user).delete(delete_user),
+        )
+        .route("/api/v1/system/users/{id}/status", put(update_user_status))
+        .route(
+            "/api/v1/system/users/{id}/password",
+            put(reset_user_password),
+        )
+        .route(
+            "/api/v1/system/departments",
+            get(list_departments).post(create_department),
+        )
+        .route(
+            "/api/v1/system/departments/{id}",
+            put(update_department).delete(delete_department),
+        )
+        .route(
+            "/api/v1/system/positions",
+            get(list_positions).post(create_position),
+        )
+        .route(
+            "/api/v1/system/positions/{id}",
+            put(update_position).delete(delete_position),
+        )
+        .route("/api/v1/system/roles", get(list_roles).post(create_role))
+        .route("/api/v1/system/roles/all", get(list_all_roles))
+        .route(
+            "/api/v1/system/roles/{id}",
+            get(get_role).put(update_role).delete(delete_role),
+        )
+        .route("/api/v1/system/roles/{id}/permissions", put(grant_role))
+        .route(
+            "/api/v1/system/dict/types",
+            get(list_dict_types).post(create_dict_type),
+        )
+        .route(
+            "/api/v1/system/dict/types/{id}",
+            put(update_dict_type).delete(delete_dict_type),
+        )
+        .route(
+            "/api/v1/system/dict/types/{code}/items",
+            get(list_dict_items),
+        )
+        .route("/api/v1/system/dict/items", post(create_dict_item))
+        .route(
+            "/api/v1/system/dict/items/{id}",
+            put(update_dict_item).delete(delete_dict_item),
+        )
+        .route(
+            "/api/v1/system/parameters",
+            get(list_parameters).post(create_parameter),
+        )
+        .route(
+            "/api/v1/system/parameters/{id}",
+            put(update_parameter).delete(delete_parameter),
+        )
+        .route("/api/v1/system/menus", get(list_menus).post(create_menu))
+        .route(
+            "/api/v1/system/menus/{id}",
+            put(update_menu).delete(delete_menu),
+        )
+}
+
+/// 通用分页响应。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PageResponse<T> {
+    /// 当前页数据。
+    pub items: Vec<T>,
+    /// 总条数。
+    pub total: i64,
+    /// 当前页。
+    pub page: i64,
+    /// 每页数量。
+    pub page_size: i64,
+}
+
+/// 通用分页查询。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageQuery {
+    /// 页码。
+    pub page: Option<i64>,
+    /// 每页数量。
+    pub page_size: Option<i64>,
+    /// 关键字。
+    pub keyword: Option<String>,
+    /// 状态。
+    pub status: Option<String>,
+}
+
+/// 角色摘要。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleBrief {
+    /// 角色 ID。
+    pub id: SnowflakeId,
+    /// 角色编码。
+    pub code: String,
+    /// 角色名称。
+    pub name: String,
+}
+
+/// 岗位摘要。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionBrief {
+    /// 岗位 ID。
+    pub id: SnowflakeId,
+    /// 岗位编码。
+    pub code: String,
+    /// 岗位名称。
+    pub name: String,
+}
+
+/// 用户 DTO。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UserDto {
+    /// 用户 ID。
+    pub id: SnowflakeId,
+    /// 用户名。
+    pub username: String,
+    /// 昵称。
+    pub nickname: String,
+    /// 邮箱。
+    pub email: Option<String>,
+    /// 状态。
+    pub status: String,
+    /// 超级管理员。
+    pub is_super_admin: bool,
+    /// 部门 ID。
+    pub dept_id: Option<SnowflakeId>,
+    /// 部门名称。
+    pub dept_name: Option<String>,
+    /// 角色。
+    pub roles: Vec<RoleBrief>,
+    /// 岗位。
+    pub positions: Vec<PositionBrief>,
+    /// 版本。
+    pub version: i64,
+    /// 创建时间（毫秒）。
+    pub created_at: i64,
+    /// 更新时间（毫秒）。
+    pub updated_at: i64,
+}
+
+/// 用户列表查询。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserQuery {
+    /// 页码。
+    pub page: Option<i64>,
+    /// 每页数量。
+    pub page_size: Option<i64>,
+    /// 关键字。
+    pub keyword: Option<String>,
+    /// 状态。
+    pub status: Option<String>,
+    /// 部门筛选。
+    pub dept_id: Option<SnowflakeId>,
+}
+
+/// 新增用户请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateUserPayload {
+    /// 用户名。
+    pub username: String,
+    /// 昵称。
+    pub nickname: String,
+    /// 邮箱。
+    #[serde(default)]
+    pub email: Option<String>,
+    /// 部门。
+    #[serde(default)]
+    pub dept_id: Option<SnowflakeId>,
+    /// 角色。
+    #[serde(default)]
+    pub role_ids: Vec<SnowflakeId>,
+    /// 岗位。
+    #[serde(default)]
+    pub position_ids: Vec<SnowflakeId>,
+    /// 状态。
+    #[serde(default = "default_active")]
+    pub status: String,
+    /// 初始密码；留空读取参数。
+    #[serde(default)]
+    pub password: Option<String>,
+    /// 超级管理员标记。
+    #[serde(default)]
+    pub is_super_admin: bool,
+}
+
+/// 更新用户请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateUserPayload {
+    /// 昵称。
+    pub nickname: String,
+    /// 邮箱。
+    #[serde(default)]
+    pub email: Option<String>,
+    /// 部门。
+    #[serde(default)]
+    pub dept_id: Option<SnowflakeId>,
+    /// 角色。
+    #[serde(default)]
+    pub role_ids: Vec<SnowflakeId>,
+    /// 岗位。
+    #[serde(default)]
+    pub position_ids: Vec<SnowflakeId>,
+    /// 状态。
+    pub status: String,
+    /// 超级管理员标记。
+    #[serde(default)]
+    pub is_super_admin: bool,
+    /// 版本。
+    pub version: i64,
+}
+
+/// 用户状态请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UserStatusPayload {
+    /// 状态。
+    pub status: String,
+    /// 版本。
+    pub version: i64,
+}
+
+/// 重置密码请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResetPasswordPayload {
+    /// 新密码；留空读取参数。
+    #[serde(default)]
+    pub password: Option<String>,
+    /// 版本。
+    pub version: i64,
+}
+
+/// 部门 DTO。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DepartmentDto {
+    /// 部门 ID。
+    pub id: SnowflakeId,
+    /// 上级部门。
+    pub parent_id: Option<SnowflakeId>,
+    /// 祖先前缀。
+    pub ancestors: String,
+    /// 部门类型。
+    pub dept_type: String,
+    /// 名称。
+    pub name: String,
+    /// 英文名。
+    pub name_en: Option<String>,
+    /// 排序。
+    pub sort: i32,
+    /// 状态。
+    pub status: String,
+    /// 系统内置。
+    pub is_system: bool,
+    /// 版本。
+    pub version: i64,
+    /// 创建时间（毫秒）。
+    pub created_at: i64,
+    /// 更新时间（毫秒）。
+    pub updated_at: i64,
+}
+
+/// 部门请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DepartmentPayload {
+    /// 上级部门。
+    #[serde(default)]
+    pub parent_id: Option<SnowflakeId>,
+    /// 部门类型。
+    pub dept_type: String,
+    /// 名称。
+    pub name: String,
+    /// 英文名。
+    #[serde(default)]
+    pub name_en: Option<String>,
+    /// 排序。
+    #[serde(default)]
+    pub sort: i32,
+    /// 状态。
+    #[serde(default = "default_active")]
+    pub status: String,
+    /// 版本；创建时忽略。
+    #[serde(default)]
+    pub version: i64,
+}
+
+/// 岗位 DTO。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionDto {
+    /// 岗位 ID。
+    pub id: SnowflakeId,
+    /// 编码。
+    pub code: String,
+    /// 名称。
+    pub name: String,
+    /// 英文名。
+    pub name_en: Option<String>,
+    /// 职责说明。
+    pub responsibility: String,
+    /// 排序。
+    pub sort: i32,
+    /// 状态。
+    pub status: String,
+    /// 版本。
+    pub version: i64,
+    /// 创建时间（毫秒）。
+    pub created_at: i64,
+    /// 更新时间（毫秒）。
+    pub updated_at: i64,
+}
+
+/// 岗位请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PositionPayload {
+    /// 编码。
+    pub code: String,
+    /// 名称。
+    pub name: String,
+    /// 英文名。
+    #[serde(default)]
+    pub name_en: Option<String>,
+    /// 职责说明。
+    pub responsibility: String,
+    /// 排序。
+    #[serde(default)]
+    pub sort: i32,
+    /// 状态。
+    #[serde(default = "default_active")]
+    pub status: String,
+    /// 版本；创建时忽略。
+    #[serde(default)]
+    pub version: i64,
+}
+
+/// 角色 DTO。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleDto {
+    /// 角色 ID。
+    pub id: SnowflakeId,
+    /// 编码。
+    pub code: String,
+    /// 名称。
+    pub name: String,
+    /// 英文名。
+    pub name_en: Option<String>,
+    /// 排序。
+    pub sort: i32,
+    /// 数据范围。
+    pub data_scope: String,
+    /// 状态。
+    pub status: String,
+    /// 系统内置。
+    pub is_system: bool,
+    /// 版本。
+    pub version: i64,
+    /// 创建时间（毫秒）。
+    pub created_at: i64,
+    /// 更新时间（毫秒）。
+    pub updated_at: i64,
+}
+
+/// 角色详情。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleDetailDto {
+    /// 角色。
+    pub role: RoleDto,
+    /// 菜单/按钮 ID。
+    pub menu_ids: Vec<SnowflakeId>,
+    /// 自定义部门 ID。
+    pub dept_ids: Vec<SnowflakeId>,
+}
+
+/// 角色请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RolePayload {
+    /// 编码。
+    pub code: String,
+    /// 名称。
+    pub name: String,
+    /// 英文名。
+    #[serde(default)]
+    pub name_en: Option<String>,
+    /// 排序。
+    #[serde(default)]
+    pub sort: i32,
+    /// 数据范围。
+    #[serde(default = "default_self_scope")]
+    pub data_scope: String,
+    /// 状态。
+    #[serde(default = "default_active")]
+    pub status: String,
+    /// 版本；创建时忽略。
+    #[serde(default)]
+    pub version: i64,
+}
+
+/// 角色授权请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoleGrantPayload {
+    /// 菜单/按钮 ID 全量集合。
+    #[serde(default)]
+    pub menu_ids: Vec<SnowflakeId>,
+    /// 数据范围。
+    pub data_scope: String,
+    /// 自定义部门。
+    #[serde(default)]
+    pub dept_ids: Vec<SnowflakeId>,
+    /// 版本。
+    pub version: i64,
+}
+
+/// 字典类型 DTO。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DictTypeDto {
+    /// 类型 ID。
+    pub id: SnowflakeId,
+    /// 编码。
+    pub code: String,
+    /// 名称。
+    pub name: String,
+    /// 状态。
+    pub status: String,
+    /// 系统内置。
+    pub is_system: bool,
+    /// 备注。
+    pub remark: Option<String>,
+    /// 版本。
+    pub version: i64,
+    /// 创建时间（毫秒）。
+    pub created_at: i64,
+    /// 更新时间（毫秒）。
+    pub updated_at: i64,
+}
+
+/// 字典类型请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DictTypePayload {
+    /// 编码。
+    pub code: String,
+    /// 名称。
+    pub name: String,
+    /// 状态。
+    #[serde(default = "default_active")]
+    pub status: String,
+    /// 备注。
+    #[serde(default)]
+    pub remark: Option<String>,
+    /// 版本；创建时忽略。
+    #[serde(default)]
+    pub version: i64,
+}
+
+/// 字典项 DTO。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DictItemDto {
+    /// 项 ID。
+    pub id: SnowflakeId,
+    /// 类型 ID。
+    pub type_id: SnowflakeId,
+    /// 标签。
+    pub label: String,
+    /// 键值。
+    pub value: String,
+    /// 标签样式。
+    pub tag_type: String,
+    /// 排序。
+    pub sort: i32,
+    /// 状态。
+    pub status: String,
+    /// 系统内置。
+    pub is_system: bool,
+    /// 版本。
+    pub version: i64,
+    /// 创建时间（毫秒）。
+    pub created_at: i64,
+    /// 更新时间（毫秒）。
+    pub updated_at: i64,
+}
+
+/// 字典项请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DictItemPayload {
+    /// 类型 ID。
+    pub type_id: SnowflakeId,
+    /// 标签。
+    pub label: String,
+    /// 键值。
+    pub value: String,
+    /// 标签样式。
+    #[serde(default = "default_tag_type")]
+    pub tag_type: String,
+    /// 排序。
+    #[serde(default)]
+    pub sort: i32,
+    /// 状态。
+    #[serde(default = "default_active")]
+    pub status: String,
+    /// 版本；创建时忽略。
+    #[serde(default)]
+    pub version: i64,
+}
+
+/// 参数 DTO；密钥值已脱敏。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ParameterDto {
+    /// 参数 ID。
+    pub id: SnowflakeId,
+    /// 键。
+    pub key: String,
+    /// 名称。
+    pub name: String,
+    /// 值；密钥返回 ******。
+    pub value: String,
+    /// 值类型。
+    pub value_type: String,
+    /// 系统内置。
+    pub is_system: bool,
+    /// 密钥。
+    pub is_secret: bool,
+    /// 备注。
+    pub remark: Option<String>,
+    /// 版本。
+    pub version: i64,
+    /// 创建时间（毫秒）。
+    pub created_at: i64,
+    /// 更新时间（毫秒）。
+    pub updated_at: i64,
+}
+
+/// 参数请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParameterPayload {
+    /// 键。
+    pub key: String,
+    /// 名称。
+    pub name: String,
+    /// 值；更新密钥参数时省略表示不变。
+    #[serde(default)]
+    pub value: Option<String>,
+    /// 值类型。
+    #[serde(default = "default_value_type")]
+    pub value_type: String,
+    /// 密钥。
+    #[serde(default)]
+    pub is_secret: bool,
+    /// 备注。
+    #[serde(default)]
+    pub remark: Option<String>,
+    /// 版本；创建时忽略。
+    #[serde(default)]
+    pub version: i64,
+}
+
+/// 菜单 DTO。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MenuDto {
+    /// 菜单 ID。
+    pub id: SnowflakeId,
+    /// 上级菜单。
+    pub parent_id: Option<SnowflakeId>,
+    /// 类型。
+    #[serde(rename = "type")]
+    pub menu_type: String,
+    /// 名称。
+    pub name: String,
+    /// 英文名。
+    pub name_en: Option<String>,
+    /// 路由。
+    pub path: Option<String>,
+    /// 组件。
+    pub component: Option<String>,
+    /// 权限码。
+    pub permission: Option<String>,
+    /// 图标。
+    pub icon: Option<String>,
+    /// 排序。
+    pub sort: i32,
+    /// 可见。
+    pub visible: bool,
+    /// 状态。
+    pub status: String,
+    /// 缓存。
+    pub keep_alive: bool,
+    /// 系统内置。
+    pub is_system: bool,
+    /// 版本。
+    pub version: i64,
+    /// 创建时间（毫秒）。
+    pub created_at: i64,
+    /// 更新时间（毫秒）。
+    pub updated_at: i64,
+}
+
+/// 菜单请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MenuPayload {
+    /// 上级菜单。
+    #[serde(default)]
+    pub parent_id: Option<SnowflakeId>,
+    /// 类型。
+    #[serde(rename = "type")]
+    pub menu_type: String,
+    /// 名称。
+    pub name: String,
+    /// 英文名。
+    #[serde(default)]
+    pub name_en: Option<String>,
+    /// 路由。
+    #[serde(default)]
+    pub path: Option<String>,
+    /// 组件。
+    #[serde(default)]
+    pub component: Option<String>,
+    /// 权限码。
+    #[serde(default)]
+    pub permission: Option<String>,
+    /// 图标。
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// 排序。
+    #[serde(default)]
+    pub sort: i32,
+    /// 可见。
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    /// 状态。
+    #[serde(default = "default_active")]
+    pub status: String,
+    /// 缓存。
+    #[serde(default)]
+    pub keep_alive: bool,
+    /// 版本；创建时忽略。
+    #[serde(default)]
+    pub version: i64,
+}
+
+fn default_active() -> String {
+    "active".to_owned()
+}
+
+fn default_self_scope() -> String {
+    "self".to_owned()
+}
+
+fn default_tag_type() -> String {
+    "default".to_owned()
+}
+
+fn default_value_type() -> String {
+    "string".to_owned()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn ms(value: DateTime<Utc>) -> i64 {
+    value.timestamp_millis()
+}
+
+fn scope(principal: &Principal) -> WorkspaceScope {
+    WorkspaceScope::new(principal.workspace_id())
+}
+
+fn audit(
+    principal: &Principal,
+    action: &str,
+    target: impl Into<String>,
+    detail: Value,
+) -> SysAuditEntry {
+    SysAuditEntry::new(principal.subject().audit_actor(), action)
+        .target(target)
+        .detail(detail)
+}
+
+fn page_numbers(query: &PageQuery) -> (i64, i64) {
+    (
+        query.page.unwrap_or(1).max(1),
+        query.page_size.unwrap_or(20).clamp(1, 100),
+    )
+}
+
+fn map_store(
+    request_id: &RequestId,
+    locale: Locale,
+    error: lingsense_store::StoreError,
+) -> ApiError {
+    ApiError::from_store(request_id, locale, error)
+}
+
+fn not_found(request_id: &RequestId, locale: Locale) -> ApiError {
+    ApiError::new(request_id, ErrorCode::NotFound, locale)
+}
+
+fn conflict(request_id: &RequestId, locale: Locale) -> ApiError {
+    ApiError::new(request_id, ErrorCode::Conflict, locale)
+}
+
+fn validate_name(
+    request_id: &RequestId,
+    locale: Locale,
+    value: &str,
+    field: &str,
+    max: usize,
+) -> Result<String, ApiError> {
+    let value = value.trim();
+    let length = value.chars().count();
+    if length == 0 || length > max || value.chars().any(char::is_control) {
+        return Err(
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": field })),
+        );
+    }
+    Ok(value.to_owned())
+}
+
+/// 多行文本：允许换行与制表符，其余控制字符拒绝。
+fn validate_multiline(
+    request_id: &RequestId,
+    locale: Locale,
+    value: &str,
+    field: &str,
+    max: usize,
+) -> Result<String, ApiError> {
+    let value = value.trim();
+    let length = value.chars().count();
+    let invalid = value
+        .chars()
+        .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'));
+    if length == 0 || length > max || invalid {
+        return Err(
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": field })),
+        );
+    }
+    Ok(value.to_owned())
+}
+
+fn validate_username(
+    request_id: &RequestId,
+    locale: Locale,
+    value: &str,
+) -> Result<String, ApiError> {
+    let normalized: String = value.nfc().collect();
+    let normalized = normalized.trim();
+    let length = normalized.chars().count();
+    if !(1..=64).contains(&length)
+        || normalized
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+        || normalized.contains('@')
+    {
+        return Err(
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": "username" })),
+        );
+    }
+    Ok(normalized.to_owned())
+}
+
+fn validate_code(
+    request_id: &RequestId,
+    locale: Locale,
+    value: &str,
+    field: &str,
+    max: usize,
+    allow_dot: bool,
+) -> Result<(), ApiError> {
+    let length = value.len();
+    if value.is_empty()
+        || length > max
+        || !value
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_lowercase())
+    {
+        return Err(
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": field })),
+        );
+    }
+    let valid = value.chars().all(|ch| {
+        ch.is_ascii_lowercase()
+            || ch.is_ascii_digit()
+            || ch == '_'
+            || ch == '-'
+            || (allow_dot && ch == '.')
+    });
+    if !valid {
+        return Err(
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": field })),
+        );
+    }
+    Ok(())
+}
+
+fn validate_status(request_id: &RequestId, locale: Locale, value: &str) -> Result<(), ApiError> {
+    if matches!(value, "active" | "disabled") {
+        Ok(())
+    } else {
+        Err(
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": "status" })),
+        )
+    }
+}
+
+fn validate_data_scope(
+    request_id: &RequestId,
+    locale: Locale,
+    value: &str,
+) -> Result<(), ApiError> {
+    if matches!(
+        value,
+        "all" | "custom" | "dept" | "dept_and_children" | "self"
+    ) {
+        Ok(())
+    } else {
+        Err(
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": "dataScope" })),
+        )
+    }
+}
+
+fn user_dto(item: lingsense_store::SysUserListItem) -> UserDto {
+    UserDto {
+        id: item.user.id,
+        username: item.user.username,
+        nickname: item.user.nickname,
+        email: item.user.email,
+        status: item.user.status,
+        is_super_admin: item.user.is_super_admin,
+        dept_id: item.user.dept_id,
+        dept_name: item.dept_name,
+        roles: item
+            .roles
+            .into_iter()
+            .map(|role| RoleBrief {
+                id: role.id,
+                code: role.code,
+                name: role.name,
+            })
+            .collect(),
+        positions: item
+            .positions
+            .into_iter()
+            .map(|position| PositionBrief {
+                id: position.id,
+                code: position.code,
+                name: position.name,
+            })
+            .collect(),
+        version: item.user.version,
+        created_at: ms(item.user.created_at),
+        updated_at: ms(item.user.updated_at),
+    }
+}
+
+fn user_detail_dto(item: lingsense_store::SysUserDetail) -> UserDto {
+    UserDto {
+        id: item.user.id,
+        username: item.user.username,
+        nickname: item.user.nickname,
+        email: item.user.email,
+        status: item.user.status,
+        is_super_admin: item.user.is_super_admin,
+        dept_id: item.user.dept_id,
+        dept_name: item.dept_name,
+        roles: item
+            .roles
+            .into_iter()
+            .map(|role| RoleBrief {
+                id: role.id,
+                code: role.code,
+                name: role.name,
+            })
+            .collect(),
+        positions: item
+            .positions
+            .into_iter()
+            .map(|position| PositionBrief {
+                id: position.id,
+                code: position.code,
+                name: position.name,
+            })
+            .collect(),
+        version: item.user.version,
+        created_at: ms(item.user.created_at),
+        updated_at: ms(item.user.updated_at),
+    }
+}
+
+fn forbidden(request_id: &RequestId, locale: Locale, reason: &str) -> ApiError {
+    ApiError::new(request_id, ErrorCode::Forbidden, locale)
+        .with_details(json!({ "reason": reason }))
+}
+
+/// 用户列表。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/users",
+    tag = "system",
+    responses((status = 200, description = "用户列表", body = PageResponse<UserDto>))
+)]
+pub async fn list_users(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Query(query): Query<UserQuery>,
+) -> Result<Json<PageResponse<UserDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_READ)?;
+    let (page, page_size) = (
+        query.page.unwrap_or(1).max(1),
+        query.page_size.unwrap_or(20).clamp(1, 100),
+    );
+    let visibility = principal.visibility();
+    let filter = SysUserListFilter {
+        keyword: query.keyword,
+        status: query.status,
+        dept_id: query.dept_id,
+        page,
+        page_size,
+        all_scope: visibility.all,
+        dept_scope_ids: visibility.dept_ids.clone(),
+        self_id: visibility.self_id,
+    };
+    let repo = SysUserRepository::new(&state.database, &scope(&principal));
+    let (items, total) = repo
+        .list(&filter)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(PageResponse {
+        items: items.into_iter().map(user_dto).collect(),
+        total,
+        page,
+        page_size,
+    }))
+}
+
+/// 用户详情。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/users/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "用户 ID")),
+    responses((status = 200, description = "用户详情", body = UserDto))
+)]
+pub async fn get_user(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<UserDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_READ)?;
+    let repo = SysUserRepository::new(&state.database, &scope(&principal));
+    let detail = repo
+        .detail(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    Ok(Json(user_detail_dto(detail)))
+}
+
+/// 新增用户。
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/users",
+    tag = "system",
+    request_body = CreateUserPayload,
+    responses((status = 200, description = "用户创建成功", body = UserDto))
+)]
+pub async fn create_user(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Json(payload): Json<CreateUserPayload>,
+) -> Result<Json<UserDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_CREATE)?;
+    if payload.is_super_admin && !principal.is_super_admin() {
+        return Err(forbidden(&request_id, locale, "super administrator flag"));
+    }
+    validate_status(&request_id, locale, &payload.status)?;
+    let username = validate_username(&request_id, locale, &payload.username)?;
+    let nickname = validate_name(&request_id, locale, &payload.nickname, "nickname", 80)?;
+    ensure_assignable_roles(&state, &principal, &payload.role_ids, &request_id, locale).await?;
+    let password_hash = resolve_password(
+        &state,
+        &principal,
+        payload.password.as_deref(),
+        &request_id,
+        locale,
+    )
+    .await?;
+    let repo = SysUserRepository::new(&state.database, &scope(&principal));
+    let audit = audit(
+        &principal,
+        "system.user.create",
+        format!("user:{username}"),
+        json!({
+            "username": username.clone(),
+            "nickname": nickname.clone(),
+            "deptId": payload.dept_id,
+            "roleIds": payload.role_ids.clone(),
+            "positionIds": payload.position_ids.clone(),
+            "isSuperAdmin": payload.is_super_admin,
+        }),
+    );
+    let created = repo
+        .create(
+            SysUserInput {
+                username,
+                nickname,
+                email: payload.email,
+                dept_id: payload.dept_id,
+                role_ids: payload.role_ids,
+                position_ids: payload.position_ids,
+                status: payload.status,
+                password_hash,
+                is_super_admin: payload.is_super_admin,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    let detail = repo
+        .detail(created.id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    Ok(Json(user_detail_dto(detail)))
+}
+
+/// 更新用户。
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/users/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "用户 ID")),
+    request_body = UpdateUserPayload,
+    responses((status = 200, description = "更新成功", body = UserDto))
+)]
+pub async fn update_user(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    Json(payload): Json<UpdateUserPayload>,
+) -> Result<Json<UserDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_UPDATE)?;
+    let repo = SysUserRepository::new(&state.database, &scope(&principal));
+    let target = repo
+        .find(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    ensure_target_mutable(&principal, &target, &request_id, locale)?;
+    if payload.is_super_admin && !principal.is_super_admin() {
+        return Err(forbidden(&request_id, locale, "super administrator flag"));
+    }
+    validate_status(&request_id, locale, &payload.status)?;
+    let nickname = validate_name(&request_id, locale, &payload.nickname, "nickname", 80)?;
+    ensure_assignable_roles(&state, &principal, &payload.role_ids, &request_id, locale).await?;
+    let audit = audit(
+        &principal,
+        "system.user.update",
+        format!("user:{id}"),
+        json!({
+            "nickname": nickname.clone(),
+            "deptId": payload.dept_id,
+            "roleIds": payload.role_ids.clone(),
+            "positionIds": payload.position_ids.clone(),
+            "status": payload.status.clone(),
+            "isSuperAdmin": payload.is_super_admin,
+        }),
+    );
+    let result = repo
+        .update(
+            id,
+            payload.version,
+            SysUserUpdate {
+                nickname,
+                email: payload.email,
+                dept_id: payload.dept_id,
+                role_ids: payload.role_ids,
+                position_ids: payload.position_ids,
+                status: payload.status.clone(),
+                is_super_admin: payload.is_super_admin,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(_) => {}
+        WriteResult::NotFound => return Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => return Err(conflict(&request_id, locale)),
+    }
+    if payload.status == "disabled" {
+        revoke_user_sessions(&state, &principal, id).await;
+    }
+    let detail = repo
+        .detail(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    Ok(Json(user_detail_dto(detail)))
+}
+
+/// 更新用户状态。
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/users/{id}/status",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "用户 ID")),
+    request_body = UserStatusPayload,
+    responses((status = 200, description = "更新成功"))
+)]
+pub async fn update_user_status(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    Json(payload): Json<UserStatusPayload>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_STATUS)?;
+    validate_status(&request_id, locale, &payload.status)?;
+    let repo = SysUserRepository::new(&state.database, &scope(&principal));
+    let target = repo
+        .find(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    ensure_target_mutable(&principal, &target, &request_id, locale)?;
+    let audit = audit(
+        &principal,
+        "system.user.status",
+        format!("user:{id}"),
+        json!({ "status": payload.status.clone() }),
+    );
+    let result = repo
+        .update_status(id, payload.version, &payload.status, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(_) => {}
+        WriteResult::NotFound => return Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => return Err(conflict(&request_id, locale)),
+    }
+    if payload.status == "disabled" {
+        revoke_user_sessions(&state, &principal, id).await;
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// 重置用户密码；留空使用参数初始密码。
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/users/{id}/password",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "用户 ID")),
+    request_body = ResetPasswordPayload,
+    responses((status = 200, description = "密码已重置"))
+)]
+pub async fn reset_user_password(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    Json(payload): Json<ResetPasswordPayload>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(
+        &request_id,
+        locale,
+        &principal,
+        ToolCode::SYS_USER_RESET_PASSWORD,
+    )?;
+    let repo = SysUserRepository::new(&state.database, &scope(&principal));
+    let target = repo
+        .find(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    ensure_target_mutable(&principal, &target, &request_id, locale)?;
+    let password_hash = resolve_password(
+        &state,
+        &principal,
+        payload.password.as_deref(),
+        &request_id,
+        locale,
+    )
+    .await?;
+    let audit = audit(
+        &principal,
+        "system.user.reset_password",
+        format!("user:{id}"),
+        json!({ "reset": true }),
+    );
+    let result = repo
+        .update_password(id, payload.version, &password_hash, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(()) => {}
+        WriteResult::NotFound => return Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => return Err(conflict(&request_id, locale)),
+    }
+    revoke_user_sessions(&state, &principal, id).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// 删除用户。
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/users/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "用户 ID")),
+    responses((status = 200, description = "删除成功"))
+)]
+pub async fn delete_user(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_DELETE)?;
+    if principal.subject().id() == Some(id) {
+        return Err(conflict(&request_id, locale));
+    }
+    let repo = SysUserRepository::new(&state.database, &scope(&principal));
+    let target = repo
+        .find(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    ensure_target_mutable(&principal, &target, &request_id, locale)?;
+    let audit = audit(
+        &principal,
+        "system.user.delete",
+        format!("user:{id}"),
+        json!({ "username": target.username }),
+    );
+    let result = repo
+        .delete(id, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(()) => {}
+        WriteResult::NotFound => return Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => return Err(conflict(&request_id, locale)),
+    }
+    revoke_user_sessions(&state, &principal, id).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+fn ensure_target_mutable(
+    principal: &Principal,
+    target: &lingsense_store::SysUser,
+    request_id: &RequestId,
+    locale: Locale,
+) -> Result<(), ApiError> {
+    if target.is_super_admin && !principal.is_super_admin() {
+        return Err(forbidden(
+            request_id,
+            locale,
+            "super administrator protection",
+        ));
+    }
+    Ok(())
+}
+
+async fn ensure_assignable_roles(
+    state: &AppState,
+    principal: &Principal,
+    role_ids: &[SnowflakeId],
+    request_id: &RequestId,
+    locale: Locale,
+) -> Result<(), ApiError> {
+    if principal.is_super_admin() || role_ids.is_empty() {
+        return Ok(());
+    }
+    let repo = SysRoleRepository::new(&state.database, &scope(principal));
+    let mut codes = repo
+        .permission_codes_for_roles(role_ids)
+        .await
+        .map_err(|error| map_store(request_id, locale, error))?;
+    codes.extend(
+        repo.tool_codes_for_roles(role_ids)
+            .await
+            .map_err(|error| map_store(request_id, locale, error))?,
+    );
+    for code in codes {
+        if code == "*" {
+            return Err(forbidden(request_id, locale, "wildcard role"));
+        }
+        let Ok(tool) = ToolCode::parse(code) else {
+            continue;
+        };
+        if !principal.has_tool(&tool) {
+            return Err(forbidden(
+                request_id,
+                locale,
+                "role exceeds actor permissions",
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn resolve_password(
+    state: &AppState,
+    principal: &Principal,
+    password: Option<&str>,
+    request_id: &RequestId,
+    locale: Locale,
+) -> Result<String, ApiError> {
+    let password = match password {
+        Some(value) if !value.is_empty() => value.to_owned(),
+        _ => {
+            let repo = SysParameterRepository::new(&state.database, &scope(principal));
+            let parameter = repo
+                .get_by_key("sys.user.init_password")
+                .await
+                .map_err(|error| map_store(request_id, locale, error))?
+                .ok_or_else(|| {
+                    ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                        .with_details(json!({ "field": "sys.user.init_password" }))
+                })?;
+            parameter.value
+        }
+    };
+    lingsense_auth::validate_password(&password).map_err(|_| {
+        ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+            .with_details(json!({ "field": "password" }))
+    })?;
+    lingsense_auth::hash_password(&password)
+        .map_err(|_| ApiError::new(request_id, ErrorCode::Internal, locale))
+}
+
+async fn revoke_user_sessions(state: &AppState, principal: &Principal, user_id: SnowflakeId) {
+    if let Err(error) = state
+        .auth
+        .kick_out(
+            principal,
+            lingsense_auth::KickOutRequest {
+                subject_id: user_id,
+                session_id: None,
+                reason: Some("account changed".to_owned()),
+            },
+        )
+        .await
+    {
+        tracing::warn!(error = %error, %user_id, "failed to revoke user sessions");
+    }
+}
+
+fn department_dto(item: lingsense_store::SysDepartment) -> DepartmentDto {
+    DepartmentDto {
+        id: item.id,
+        parent_id: item.parent_id,
+        ancestors: item.ancestors,
+        dept_type: item.dept_type,
+        name: item.name,
+        name_en: item.name_en,
+        sort: item.sort,
+        status: item.status,
+        is_system: item.is_system,
+        version: item.version,
+        created_at: ms(item.created_at),
+        updated_at: ms(item.updated_at),
+    }
+}
+
+/// 部门列表（扁平，前端组树）。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/departments",
+    tag = "system",
+    responses((status = 200, description = "部门列表", body = Vec<DepartmentDto>))
+)]
+pub async fn list_departments(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+) -> Result<Json<Vec<DepartmentDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DEPT_READ)?;
+    let repo = SysDepartmentRepository::new(&state.database, &scope(&principal));
+    let items = repo
+        .list_all()
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(items.into_iter().map(department_dto).collect()))
+}
+
+/// 新增部门。
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/departments",
+    tag = "system",
+    request_body = DepartmentPayload,
+    responses((status = 200, description = "创建成功", body = DepartmentDto))
+)]
+pub async fn create_department(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Json(payload): Json<DepartmentPayload>,
+) -> Result<Json<DepartmentDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DEPT_CREATE)?;
+    validate_status(&request_id, locale, &payload.status)?;
+    let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
+    let audit = audit(
+        &principal,
+        "system.dept.create",
+        format!("department:{}", payload.name),
+        json!({
+            "name": name.clone(),
+            "deptType": payload.dept_type.clone(),
+            "parentId": payload.parent_id,
+        }),
+    );
+    let repo = SysDepartmentRepository::new(&state.database, &scope(&principal));
+    let created = repo
+        .create(
+            SysDepartmentInput {
+                parent_id: payload.parent_id,
+                dept_type: payload.dept_type,
+                name,
+                name_en: payload.name_en,
+                sort: payload.sort,
+                status: payload.status,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(department_dto(created)))
+}
+
+/// 更新部门。
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/departments/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "部门 ID")),
+    request_body = DepartmentPayload,
+    responses((status = 200, description = "更新成功", body = DepartmentDto))
+)]
+pub async fn update_department(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    Json(payload): Json<DepartmentPayload>,
+) -> Result<Json<DepartmentDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DEPT_UPDATE)?;
+    validate_status(&request_id, locale, &payload.status)?;
+    let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
+    let audit = audit(
+        &principal,
+        "system.dept.update",
+        format!("department:{id}"),
+        json!({
+            "name": name.clone(),
+            "deptType": payload.dept_type.clone(),
+            "parentId": payload.parent_id,
+            "status": payload.status.clone(),
+        }),
+    );
+    let repo = SysDepartmentRepository::new(&state.database, &scope(&principal));
+    let result = repo
+        .update(
+            id,
+            payload.version,
+            SysDepartmentInput {
+                parent_id: payload.parent_id,
+                dept_type: payload.dept_type,
+                name,
+                name_en: payload.name_en,
+                sort: payload.sort,
+                status: payload.status,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(item) => Ok(Json(department_dto(item))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+/// 删除部门。
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/departments/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "部门 ID")),
+    responses((status = 200, description = "删除成功"))
+)]
+pub async fn delete_department(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DEPT_DELETE)?;
+    let audit = audit(
+        &principal,
+        "system.dept.delete",
+        format!("department:{id}"),
+        json!({}),
+    );
+    let repo = SysDepartmentRepository::new(&state.database, &scope(&principal));
+    let result = repo
+        .delete(id, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(()) => Ok(Json(json!({ "ok": true }))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+fn position_dto(item: lingsense_store::SysPosition) -> PositionDto {
+    PositionDto {
+        id: item.id,
+        code: item.code,
+        name: item.name,
+        name_en: item.name_en,
+        responsibility: item.responsibility,
+        sort: item.sort,
+        status: item.status,
+        version: item.version,
+        created_at: ms(item.created_at),
+        updated_at: ms(item.updated_at),
+    }
+}
+
+/// 岗位列表。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/positions",
+    tag = "system",
+    responses((status = 200, description = "岗位列表", body = PageResponse<PositionDto>))
+)]
+pub async fn list_positions(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Query(query): Query<PageQuery>,
+) -> Result<Json<PageResponse<PositionDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_POSITION_READ)?;
+    let (page, page_size) = page_numbers(&query);
+    let repo = SysPositionRepository::new(&state.database, &scope(&principal));
+    let (items, total) = repo
+        .list(
+            query.keyword.as_deref(),
+            query.status.as_deref(),
+            page,
+            page_size,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(PageResponse {
+        items: items.into_iter().map(position_dto).collect(),
+        total,
+        page,
+        page_size,
+    }))
+}
+
+/// 新增岗位。
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/positions",
+    tag = "system",
+    request_body = PositionPayload,
+    responses((status = 200, description = "创建成功", body = PositionDto))
+)]
+pub async fn create_position(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Json(payload): Json<PositionPayload>,
+) -> Result<Json<PositionDto>, ApiError> {
+    require_permission(
+        &request_id,
+        locale,
+        &principal,
+        ToolCode::SYS_POSITION_CREATE,
+    )?;
+    validate_status(&request_id, locale, &payload.status)?;
+    validate_code(&request_id, locale, &payload.code, "code", 32, false)?;
+    let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
+    let responsibility = validate_multiline(
+        &request_id,
+        locale,
+        &payload.responsibility,
+        "responsibility",
+        2000,
+    )?;
+    let audit = audit(
+        &principal,
+        "system.position.create",
+        format!("position:{}", payload.code),
+        json!({
+            "code": payload.code.clone(),
+            "name": name.clone(),
+            "responsibility": responsibility.clone(),
+        }),
+    );
+    let repo = SysPositionRepository::new(&state.database, &scope(&principal));
+    let created = repo
+        .create(
+            SysPositionInput {
+                code: payload.code,
+                name,
+                name_en: payload.name_en,
+                responsibility,
+                sort: payload.sort,
+                status: payload.status,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(position_dto(created)))
+}
+
+/// 更新岗位。
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/positions/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "岗位 ID")),
+    request_body = PositionPayload,
+    responses((status = 200, description = "更新成功", body = PositionDto))
+)]
+pub async fn update_position(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    Json(payload): Json<PositionPayload>,
+) -> Result<Json<PositionDto>, ApiError> {
+    require_permission(
+        &request_id,
+        locale,
+        &principal,
+        ToolCode::SYS_POSITION_UPDATE,
+    )?;
+    validate_status(&request_id, locale, &payload.status)?;
+    validate_code(&request_id, locale, &payload.code, "code", 32, false)?;
+    let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
+    let responsibility = validate_multiline(
+        &request_id,
+        locale,
+        &payload.responsibility,
+        "responsibility",
+        2000,
+    )?;
+    let audit = audit(
+        &principal,
+        "system.position.update",
+        format!("position:{id}"),
+        json!({
+            "code": payload.code.clone(),
+            "name": name.clone(),
+            "responsibility": responsibility.clone(),
+            "status": payload.status.clone(),
+        }),
+    );
+    let repo = SysPositionRepository::new(&state.database, &scope(&principal));
+    let result = repo
+        .update(
+            id,
+            payload.version,
+            SysPositionInput {
+                code: payload.code,
+                name,
+                name_en: payload.name_en,
+                responsibility,
+                sort: payload.sort,
+                status: payload.status,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(item) => Ok(Json(position_dto(item))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+/// 删除岗位。
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/positions/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "岗位 ID")),
+    responses((status = 200, description = "删除成功"))
+)]
+pub async fn delete_position(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(
+        &request_id,
+        locale,
+        &principal,
+        ToolCode::SYS_POSITION_DELETE,
+    )?;
+    let audit = audit(
+        &principal,
+        "system.position.delete",
+        format!("position:{id}"),
+        json!({}),
+    );
+    let repo = SysPositionRepository::new(&state.database, &scope(&principal));
+    let result = repo
+        .delete(id, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(()) => Ok(Json(json!({ "ok": true }))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+fn role_dto(item: lingsense_store::SysRole) -> RoleDto {
+    RoleDto {
+        id: item.id,
+        code: item.code,
+        name: item.name,
+        name_en: item.name_en,
+        sort: item.sort,
+        data_scope: item.data_scope,
+        status: item.status,
+        is_system: item.is_system,
+        version: item.version,
+        created_at: ms(item.created_at),
+        updated_at: ms(item.updated_at),
+    }
+}
+
+fn role_detail_dto(item: lingsense_store::SysRoleDetail) -> RoleDetailDto {
+    RoleDetailDto {
+        role: role_dto(item.role),
+        menu_ids: item.menu_ids,
+        dept_ids: item.dept_ids,
+    }
+}
+
+/// 角色列表。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/roles",
+    tag = "system",
+    responses((status = 200, description = "角色列表", body = PageResponse<RoleDto>))
+)]
+pub async fn list_roles(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Query(query): Query<PageQuery>,
+) -> Result<Json<PageResponse<RoleDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_READ)?;
+    let (page, page_size) = page_numbers(&query);
+    let repo = SysRoleRepository::new(&state.database, &scope(&principal));
+    let (items, total) = repo
+        .list(
+            query.keyword.as_deref(),
+            query.status.as_deref(),
+            page,
+            page_size,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(PageResponse {
+        items: items.into_iter().map(role_dto).collect(),
+        total,
+        page,
+        page_size,
+    }))
+}
+
+/// 全部角色，供选择器使用。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/roles/all",
+    tag = "system",
+    responses((status = 200, description = "角色选项", body = Vec<RoleDto>))
+)]
+pub async fn list_all_roles(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+) -> Result<Json<Vec<RoleDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_READ)?;
+    let repo = SysRoleRepository::new(&state.database, &scope(&principal));
+    let items = repo
+        .list_all()
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(items.into_iter().map(role_dto).collect()))
+}
+
+/// 角色详情。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/roles/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "角色 ID")),
+    responses((status = 200, description = "角色详情", body = RoleDetailDto))
+)]
+pub async fn get_role(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<RoleDetailDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_READ)?;
+    let repo = SysRoleRepository::new(&state.database, &scope(&principal));
+    let detail = repo
+        .detail(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    Ok(Json(role_detail_dto(detail)))
+}
+
+/// 新增角色。
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/roles",
+    tag = "system",
+    request_body = RolePayload,
+    responses((status = 200, description = "创建成功", body = RoleDto))
+)]
+pub async fn create_role(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Json(payload): Json<RolePayload>,
+) -> Result<Json<RoleDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_CREATE)?;
+    validate_code(&request_id, locale, &payload.code, "code", 32, false)?;
+    validate_status(&request_id, locale, &payload.status)?;
+    validate_data_scope(&request_id, locale, &payload.data_scope)?;
+    ensure_data_scope_allowed(&principal, &payload.data_scope, &[], &request_id, locale)?;
+    let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
+    let audit = audit(
+        &principal,
+        "system.role.create",
+        format!("role:{}", payload.code),
+        json!({
+            "code": payload.code.clone(),
+            "name": name.clone(),
+            "dataScope": payload.data_scope.clone(),
+        }),
+    );
+    let repo = SysRoleRepository::new(&state.database, &scope(&principal));
+    let created = repo
+        .create(
+            SysRoleInput {
+                code: payload.code,
+                name,
+                name_en: payload.name_en,
+                sort: payload.sort,
+                data_scope: payload.data_scope,
+                status: payload.status,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(role_dto(created)))
+}
+
+/// 更新角色。
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/roles/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "角色 ID")),
+    request_body = RolePayload,
+    responses((status = 200, description = "更新成功", body = RoleDto))
+)]
+pub async fn update_role(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    Json(payload): Json<RolePayload>,
+) -> Result<Json<RoleDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_UPDATE)?;
+    let repo = SysRoleRepository::new(&state.database, &scope(&principal));
+    let role = repo
+        .find(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    ensure_role_mutable(&principal, &role, &request_id, locale)?;
+    validate_code(&request_id, locale, &payload.code, "code", 32, false)?;
+    validate_status(&request_id, locale, &payload.status)?;
+    validate_data_scope(&request_id, locale, &payload.data_scope)?;
+    ensure_data_scope_allowed(&principal, &payload.data_scope, &[], &request_id, locale)?;
+    let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
+    let audit = audit(
+        &principal,
+        "system.role.update",
+        format!("role:{id}"),
+        json!({
+            "name": name.clone(),
+            "dataScope": payload.data_scope.clone(),
+            "status": payload.status.clone(),
+        }),
+    );
+    let result = repo
+        .update(
+            id,
+            payload.version,
+            SysRoleInput {
+                code: payload.code,
+                name,
+                name_en: payload.name_en,
+                sort: payload.sort,
+                data_scope: payload.data_scope,
+                status: payload.status,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(role) => Ok(Json(role_dto(role))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+/// 角色授权：菜单、数据范围与自定义部门。
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/roles/{id}/permissions",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "角色 ID")),
+    request_body = RoleGrantPayload,
+    responses((status = 200, description = "授权成功", body = RoleDetailDto))
+)]
+pub async fn grant_role(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    Json(payload): Json<RoleGrantPayload>,
+) -> Result<Json<RoleDetailDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_GRANT)?;
+    validate_data_scope(&request_id, locale, &payload.data_scope)?;
+    ensure_data_scope_allowed(
+        &principal,
+        &payload.data_scope,
+        &payload.dept_ids,
+        &request_id,
+        locale,
+    )?;
+    let repo = SysRoleRepository::new(&state.database, &scope(&principal));
+    let role = repo
+        .find(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    ensure_role_mutable(&principal, &role, &request_id, locale)?;
+    ensure_grant_subset(&state, &principal, &payload.menu_ids, &request_id, locale).await?;
+    let audit = audit(
+        &principal,
+        "system.role.grant",
+        format!("role:{id}"),
+        json!({
+            "menuIds": payload.menu_ids.clone(),
+            "deptIds": payload.dept_ids.clone(),
+            "dataScope": payload.data_scope.clone(),
+        }),
+    );
+    let result = repo
+        .grant(
+            id,
+            payload.version,
+            SysRoleGrant {
+                menu_ids: payload.menu_ids,
+                data_scope: payload.data_scope,
+                dept_ids: payload.dept_ids,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(detail) => Ok(Json(role_detail_dto(detail))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+/// 删除角色。
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/roles/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "角色 ID")),
+    responses((status = 200, description = "删除成功"))
+)]
+pub async fn delete_role(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_DELETE)?;
+    let repo = SysRoleRepository::new(&state.database, &scope(&principal));
+    let role = repo
+        .find(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    ensure_role_mutable(&principal, &role, &request_id, locale)?;
+    let audit = audit(
+        &principal,
+        "system.role.delete",
+        format!("role:{id}"),
+        json!({ "code": role.code }),
+    );
+    let result = repo
+        .delete(id, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(()) => Ok(Json(json!({ "ok": true }))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+fn ensure_role_mutable(
+    principal: &Principal,
+    role: &lingsense_store::SysRole,
+    request_id: &RequestId,
+    locale: Locale,
+) -> Result<(), ApiError> {
+    if role.is_system && !principal.is_super_admin() {
+        return Err(forbidden(request_id, locale, "system role protection"));
+    }
+    Ok(())
+}
+
+/// 非超级管理员不能授予超出自身可见范围的数据范围。
+fn ensure_data_scope_allowed(
+    principal: &Principal,
+    data_scope: &str,
+    dept_ids: &[SnowflakeId],
+    request_id: &RequestId,
+    locale: Locale,
+) -> Result<(), ApiError> {
+    if principal.is_super_admin() {
+        return Ok(());
+    }
+    let visibility = principal.visibility();
+    if data_scope == "all" && !visibility.all {
+        return Err(forbidden(request_id, locale, "data scope exceeds actor"));
+    }
+    if data_scope == "custom" && !visibility.all {
+        let allowed: std::collections::HashSet<_> = visibility.dept_ids.iter().copied().collect();
+        if dept_ids.iter().any(|dept| !allowed.contains(dept)) {
+            return Err(forbidden(
+                request_id,
+                locale,
+                "custom departments exceed actor",
+            ));
+        }
+    }
+    if matches!(data_scope, "dept" | "dept_and_children")
+        && !visibility.all
+        && visibility.dept_ids.is_empty()
+        && visibility.self_id.is_some()
+    {
+        return Err(forbidden(
+            request_id,
+            locale,
+            "department scope exceeds actor",
+        ));
+    }
+    Ok(())
+}
+
+async fn ensure_grant_subset(
+    state: &AppState,
+    principal: &Principal,
+    menu_ids: &[SnowflakeId],
+    request_id: &RequestId,
+    locale: Locale,
+) -> Result<(), ApiError> {
+    if principal.is_super_admin() || menu_ids.is_empty() {
+        return Ok(());
+    }
+    let repo = SysRoleRepository::new(&state.database, &scope(principal));
+    let codes = repo
+        .menu_permission_codes(menu_ids)
+        .await
+        .map_err(|error| map_store(request_id, locale, error))?;
+    for code in codes {
+        let Ok(tool) = ToolCode::parse(code) else {
+            continue;
+        };
+        if !principal.has_tool(&tool) {
+            return Err(forbidden(
+                request_id,
+                locale,
+                "grant exceeds actor permissions",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn dict_type_dto(item: lingsense_store::SysDictType) -> DictTypeDto {
+    DictTypeDto {
+        id: item.id,
+        code: item.code,
+        name: item.name,
+        status: item.status,
+        is_system: item.is_system,
+        remark: item.remark,
+        version: item.version,
+        created_at: ms(item.created_at),
+        updated_at: ms(item.updated_at),
+    }
+}
+
+fn dict_item_dto(item: lingsense_store::SysDictItem) -> DictItemDto {
+    DictItemDto {
+        id: item.id,
+        type_id: item.type_id,
+        label: item.label,
+        value: item.value,
+        tag_type: item.tag_type,
+        sort: item.sort,
+        status: item.status,
+        is_system: item.is_system,
+        version: item.version,
+        created_at: ms(item.created_at),
+        updated_at: ms(item.updated_at),
+    }
+}
+
+/// 字典类型列表。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/dict/types",
+    tag = "system",
+    responses((status = 200, description = "字典类型列表", body = PageResponse<DictTypeDto>))
+)]
+pub async fn list_dict_types(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Query(query): Query<PageQuery>,
+) -> Result<Json<PageResponse<DictTypeDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_READ)?;
+    let (page, page_size) = page_numbers(&query);
+    let repo = SysDictRepository::new(&state.database, &scope(&principal));
+    let (items, total) = repo
+        .list_types(
+            query.keyword.as_deref(),
+            query.status.as_deref(),
+            page,
+            page_size,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(PageResponse {
+        items: items.into_iter().map(dict_type_dto).collect(),
+        total,
+        page,
+        page_size,
+    }))
+}
+
+/// 新增字典类型。
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/dict/types",
+    tag = "system",
+    request_body = DictTypePayload,
+    responses((status = 200, description = "创建成功", body = DictTypeDto))
+)]
+pub async fn create_dict_type(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Json(payload): Json<DictTypePayload>,
+) -> Result<Json<DictTypeDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_CREATE)?;
+    validate_code(&request_id, locale, &payload.code, "code", 64, true)?;
+    validate_status(&request_id, locale, &payload.status)?;
+    let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
+    let audit = audit(
+        &principal,
+        "system.dict.create",
+        format!("dict:{}", payload.code),
+        json!({ "code": payload.code.clone(), "name": name.clone() }),
+    );
+    let repo = SysDictRepository::new(&state.database, &scope(&principal));
+    let created = repo
+        .create_type(
+            SysDictTypeInput {
+                code: payload.code,
+                name,
+                status: payload.status,
+                remark: payload.remark,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(dict_type_dto(created)))
+}
+
+/// 更新字典类型。
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/dict/types/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "字典类型 ID")),
+    request_body = DictTypePayload,
+    responses((status = 200, description = "更新成功", body = DictTypeDto))
+)]
+pub async fn update_dict_type(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    Json(payload): Json<DictTypePayload>,
+) -> Result<Json<DictTypeDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_UPDATE)?;
+    validate_code(&request_id, locale, &payload.code, "code", 64, true)?;
+    validate_status(&request_id, locale, &payload.status)?;
+    let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
+    let audit = audit(
+        &principal,
+        "system.dict.update",
+        format!("dict:{id}"),
+        json!({ "name": name.clone(), "status": payload.status.clone() }),
+    );
+    let repo = SysDictRepository::new(&state.database, &scope(&principal));
+    let result = repo
+        .update_type(
+            id,
+            payload.version,
+            SysDictTypeInput {
+                code: payload.code,
+                name,
+                status: payload.status,
+                remark: payload.remark,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(item) => Ok(Json(dict_type_dto(item))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+/// 删除字典类型。
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/dict/types/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "字典类型 ID")),
+    responses((status = 200, description = "删除成功"))
+)]
+pub async fn delete_dict_type(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_DELETE)?;
+    let audit = audit(
+        &principal,
+        "system.dict.delete",
+        format!("dict:{id}"),
+        json!({}),
+    );
+    let repo = SysDictRepository::new(&state.database, &scope(&principal));
+    let result = repo
+        .delete_type(id, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(()) => Ok(Json(json!({ "ok": true }))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+/// 字典项查询。
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DictItemQuery {
+    /// 关键字。
+    pub keyword: Option<String>,
+    /// 状态。
+    pub status: Option<String>,
+}
+
+/// 按字典编码读取字典项。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/dict/types/{code}/items",
+    tag = "system",
+    params(("code" = String, Path, description = "字典编码")),
+    responses((status = 200, description = "字典项", body = Vec<DictItemDto>))
+)]
+pub async fn list_dict_items(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(code): Path<String>,
+    Query(query): Query<DictItemQuery>,
+) -> Result<Json<Vec<DictItemDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_READ)?;
+    let repo = SysDictRepository::new(&state.database, &scope(&principal));
+    let dict_type = repo
+        .find_type_by_code(&code)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    let items = repo
+        .list_items(
+            dict_type.id,
+            query.keyword.as_deref(),
+            query.status.as_deref(),
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(items.into_iter().map(dict_item_dto).collect()))
+}
+
+/// 新增字典项。
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/dict/items",
+    tag = "system",
+    request_body = DictItemPayload,
+    responses((status = 200, description = "创建成功", body = DictItemDto))
+)]
+pub async fn create_dict_item(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Json(payload): Json<DictItemPayload>,
+) -> Result<Json<DictItemDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_CREATE)?;
+    validate_dict_item(&request_id, locale, &payload)?;
+    let audit = audit(
+        &principal,
+        "system.dict.item.create",
+        format!("dictItem:{}", payload.value),
+        json!({ "typeId": payload.type_id, "label": payload.label.clone(), "value": payload.value.clone() }),
+    );
+    let repo = SysDictRepository::new(&state.database, &scope(&principal));
+    let created = repo
+        .create_item(
+            SysDictItemInput {
+                type_id: payload.type_id,
+                label: payload.label,
+                value: payload.value,
+                tag_type: payload.tag_type,
+                sort: payload.sort,
+                status: payload.status,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(dict_item_dto(created)))
+}
+
+/// 更新字典项。
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/dict/items/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "字典项 ID")),
+    request_body = DictItemPayload,
+    responses((status = 200, description = "更新成功", body = DictItemDto))
+)]
+pub async fn update_dict_item(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    Json(payload): Json<DictItemPayload>,
+) -> Result<Json<DictItemDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_UPDATE)?;
+    validate_dict_item(&request_id, locale, &payload)?;
+    let audit = audit(
+        &principal,
+        "system.dict.item.update",
+        format!("dictItem:{id}"),
+        json!({ "label": payload.label.clone(), "value": payload.value.clone(), "status": payload.status.clone() }),
+    );
+    let repo = SysDictRepository::new(&state.database, &scope(&principal));
+    let result = repo
+        .update_item(
+            id,
+            payload.version,
+            SysDictItemInput {
+                type_id: payload.type_id,
+                label: payload.label,
+                value: payload.value,
+                tag_type: payload.tag_type,
+                sort: payload.sort,
+                status: payload.status,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(item) => Ok(Json(dict_item_dto(item))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+/// 删除字典项。
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/dict/items/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "字典项 ID")),
+    responses((status = 200, description = "删除成功"))
+)]
+pub async fn delete_dict_item(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_DELETE)?;
+    let audit = audit(
+        &principal,
+        "system.dict.item.delete",
+        format!("dictItem:{id}"),
+        json!({}),
+    );
+    let repo = SysDictRepository::new(&state.database, &scope(&principal));
+    let result = repo
+        .delete_item(id, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(()) => Ok(Json(json!({ "ok": true }))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+fn validate_dict_item(
+    request_id: &RequestId,
+    locale: Locale,
+    payload: &DictItemPayload,
+) -> Result<(), ApiError> {
+    validate_status(request_id, locale, &payload.status)?;
+    if !matches!(
+        payload.tag_type.as_str(),
+        "default" | "info" | "success" | "warning" | "error"
+    ) {
+        return Err(
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": "tagType" })),
+        );
+    }
+    validate_name(request_id, locale, &payload.label, "label", 64)?;
+    validate_name(request_id, locale, &payload.value, "value", 64)?;
+    Ok(())
+}
+
+fn parameter_dto(item: lingsense_store::SysParameter) -> ParameterDto {
+    ParameterDto {
+        id: item.id,
+        key: item.key,
+        name: item.name,
+        value: if item.is_secret {
+            "******".to_owned()
+        } else {
+            item.value
+        },
+        value_type: item.value_type,
+        is_system: item.is_system,
+        is_secret: item.is_secret,
+        remark: item.remark,
+        version: item.version,
+        created_at: ms(item.created_at),
+        updated_at: ms(item.updated_at),
+    }
+}
+
+/// 参数列表。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/parameters",
+    tag = "system",
+    responses((status = 200, description = "参数列表", body = PageResponse<ParameterDto>))
+)]
+pub async fn list_parameters(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Query(query): Query<PageQuery>,
+) -> Result<Json<PageResponse<ParameterDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_PARAM_READ)?;
+    let (page, page_size) = page_numbers(&query);
+    let repo = SysParameterRepository::new(&state.database, &scope(&principal));
+    let (items, total) = repo
+        .list(query.keyword.as_deref(), page, page_size)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(PageResponse {
+        items: items.into_iter().map(parameter_dto).collect(),
+        total,
+        page,
+        page_size,
+    }))
+}
+
+/// 新增参数。
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/parameters",
+    tag = "system",
+    request_body = ParameterPayload,
+    responses((status = 200, description = "创建成功", body = ParameterDto))
+)]
+pub async fn create_parameter(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Json(payload): Json<ParameterPayload>,
+) -> Result<Json<ParameterDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_PARAM_CREATE)?;
+    validate_code(&request_id, locale, &payload.key, "key", 64, true)?;
+    validate_value_type(&request_id, locale, &payload.value_type)?;
+    if payload.key.starts_with("sys_") && !principal.is_super_admin() {
+        return Err(forbidden(&request_id, locale, "system parameter"));
+    }
+    let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
+    let value = payload.value.unwrap_or_default();
+    let audit = audit(
+        &principal,
+        "system.param.create",
+        format!("parameter:{}", payload.key),
+        json!({ "key": payload.key.clone(), "name": name.clone(), "isSecret": payload.is_secret }),
+    );
+    let repo = SysParameterRepository::new(&state.database, &scope(&principal));
+    let created = repo
+        .create(
+            SysParameterInput {
+                key: payload.key,
+                name,
+                value,
+                value_type: payload.value_type,
+                is_secret: payload.is_secret,
+                remark: payload.remark,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(parameter_dto(created)))
+}
+
+/// 更新参数。
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/parameters/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "参数 ID")),
+    request_body = ParameterPayload,
+    responses((status = 200, description = "更新成功", body = ParameterDto))
+)]
+pub async fn update_parameter(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    Json(payload): Json<ParameterPayload>,
+) -> Result<Json<ParameterDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_PARAM_UPDATE)?;
+    validate_code(&request_id, locale, &payload.key, "key", 64, true)?;
+    validate_value_type(&request_id, locale, &payload.value_type)?;
+    let repo = SysParameterRepository::new(&state.database, &scope(&principal));
+    let current = repo
+        .find(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    if current.is_system && !principal.is_super_admin() {
+        return Err(forbidden(
+            &request_id,
+            locale,
+            "system parameter protection",
+        ));
+    }
+    if payload.key.starts_with("sys_") && !principal.is_super_admin() {
+        return Err(forbidden(&request_id, locale, "system parameter"));
+    }
+    let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
+    let value = payload.value.unwrap_or(current.value);
+    let audit = audit(
+        &principal,
+        "system.param.update",
+        format!("parameter:{id}"),
+        json!({ "key": payload.key.clone(), "name": name.clone(), "valueChanged": true }),
+    );
+    let result = repo
+        .update(
+            id,
+            payload.version,
+            SysParameterInput {
+                key: payload.key,
+                name,
+                value,
+                value_type: payload.value_type,
+                is_secret: payload.is_secret,
+                remark: payload.remark,
+            },
+            &audit,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(item) => Ok(Json(parameter_dto(item))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+/// 删除参数。
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/parameters/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "参数 ID")),
+    responses((status = 200, description = "删除成功"))
+)]
+pub async fn delete_parameter(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_PARAM_DELETE)?;
+    let repo = SysParameterRepository::new(&state.database, &scope(&principal));
+    let current = repo
+        .find(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    if current.is_system && !principal.is_super_admin() {
+        return Err(forbidden(
+            &request_id,
+            locale,
+            "system parameter protection",
+        ));
+    }
+    let audit = audit(
+        &principal,
+        "system.param.delete",
+        format!("parameter:{id}"),
+        json!({ "key": current.key }),
+    );
+    let result = repo
+        .delete(id, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(()) => Ok(Json(json!({ "ok": true }))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+fn validate_value_type(
+    request_id: &RequestId,
+    locale: Locale,
+    value: &str,
+) -> Result<(), ApiError> {
+    if matches!(value, "string" | "number" | "boolean" | "json") {
+        Ok(())
+    } else {
+        Err(
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": "valueType" })),
+        )
+    }
+}
+
+fn menu_dto(item: lingsense_store::SysMenu) -> MenuDto {
+    MenuDto {
+        id: item.id,
+        parent_id: item.parent_id,
+        menu_type: item.menu_type,
+        name: item.name,
+        name_en: item.name_en,
+        path: item.path,
+        component: item.component,
+        permission: item.permission,
+        icon: item.icon,
+        sort: item.sort,
+        visible: item.visible,
+        status: item.status,
+        keep_alive: item.keep_alive,
+        is_system: item.is_system,
+        version: item.version,
+        created_at: ms(item.created_at),
+        updated_at: ms(item.updated_at),
+    }
+}
+
+/// 菜单树（扁平）。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/menus",
+    tag = "system",
+    responses((status = 200, description = "菜单列表", body = Vec<MenuDto>))
+)]
+pub async fn list_menus(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+) -> Result<Json<Vec<MenuDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_MENU_READ)?;
+    let repo = SysMenuRepository::new(&state.database, &scope(&principal));
+    let items = repo
+        .list_all()
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(items.into_iter().map(menu_dto).collect()))
+}
+
+/// 新增菜单。
+#[utoipa::path(
+    post,
+    path = "/api/v1/system/menus",
+    tag = "system",
+    request_body = MenuPayload,
+    responses((status = 200, description = "创建成功", body = MenuDto))
+)]
+pub async fn create_menu(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Json(payload): Json<MenuPayload>,
+) -> Result<Json<MenuDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_MENU_CREATE)?;
+    validate_menu(&request_id, locale, &payload)?;
+    let audit = audit(
+        &principal,
+        "system.menu.create",
+        format!("menu:{}", payload.name),
+        json!({ "name": payload.name.clone(), "type": payload.menu_type.clone(), "permission": payload.permission.clone() }),
+    );
+    let repo = SysMenuRepository::new(&state.database, &scope(&principal));
+    let created = repo
+        .create(menu_input(payload), &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(menu_dto(created)))
+}
+
+/// 更新菜单。
+#[utoipa::path(
+    put,
+    path = "/api/v1/system/menus/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "菜单 ID")),
+    request_body = MenuPayload,
+    responses((status = 200, description = "更新成功", body = MenuDto))
+)]
+pub async fn update_menu(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    Json(payload): Json<MenuPayload>,
+) -> Result<Json<MenuDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_MENU_UPDATE)?;
+    let repo = SysMenuRepository::new(&state.database, &scope(&principal));
+    let current = repo
+        .find(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    if current.is_system && !principal.is_super_admin() {
+        return Err(forbidden(&request_id, locale, "system menu protection"));
+    }
+    validate_menu(&request_id, locale, &payload)?;
+    let audit = audit(
+        &principal,
+        "system.menu.update",
+        format!("menu:{id}"),
+        json!({ "name": payload.name.clone(), "type": payload.menu_type.clone(), "permission": payload.permission.clone() }),
+    );
+    let result = repo
+        .update(id, payload.version, menu_input(payload), &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(item) => Ok(Json(menu_dto(item))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+/// 删除菜单。
+#[utoipa::path(
+    delete,
+    path = "/api/v1/system/menus/{id}",
+    tag = "system",
+    params(("id" = SnowflakeId, Path, description = "菜单 ID")),
+    responses((status = 200, description = "删除成功"))
+)]
+pub async fn delete_menu(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_MENU_DELETE)?;
+    let repo = SysMenuRepository::new(&state.database, &scope(&principal));
+    let current = repo
+        .find(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    if current.is_system && !principal.is_super_admin() {
+        return Err(forbidden(&request_id, locale, "system menu protection"));
+    }
+    let audit = audit(
+        &principal,
+        "system.menu.delete",
+        format!("menu:{id}"),
+        json!({ "name": current.name }),
+    );
+    let result = repo
+        .delete(id, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(()) => Ok(Json(json!({ "ok": true }))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+fn validate_menu(
+    request_id: &RequestId,
+    locale: Locale,
+    payload: &MenuPayload,
+) -> Result<(), ApiError> {
+    validate_status(request_id, locale, &payload.status)?;
+    validate_name(request_id, locale, &payload.name, "name", 80)?;
+    if let Some(path) = &payload.path
+        && (!path.starts_with('/')
+            || path
+                .chars()
+                .any(|ch| ch.is_whitespace() || matches!(ch, '?' | '#' | '\\')))
+    {
+        return Err(
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": "path" })),
+        );
+    }
+    if matches!(payload.menu_type.as_str(), "page" | "button") {
+        let permission = payload.permission.as_deref().unwrap_or_default();
+        if ToolCode::parse(permission.to_owned()).is_err() {
+            return Err(
+                ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                    .with_details(json!({ "field": "permission" })),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn menu_input(payload: MenuPayload) -> SysMenuInput {
+    SysMenuInput {
+        parent_id: payload.parent_id,
+        menu_type: payload.menu_type,
+        name: payload.name,
+        name_en: payload.name_en,
+        path: payload.path,
+        component: payload.component,
+        permission: payload.permission,
+        icon: payload.icon,
+        sort: payload.sort,
+        visible: payload.visible,
+        status: payload.status,
+        keep_alive: payload.keep_alive,
+    }
+}

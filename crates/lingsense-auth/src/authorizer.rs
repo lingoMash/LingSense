@@ -1,9 +1,9 @@
-//! 单次授权判定与 P1 的 RBAC 实现。
+//! 单次授权判定与 RBAC 实现。
 
 use std::fmt;
 
+use lingsense_core::id::SnowflakeId;
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::error::AuthError;
 use crate::principal::{Principal, ToolCode};
@@ -14,7 +14,7 @@ pub enum ResourceRef<'a> {
     /// 仅做工具码判定，不绑定具体资源。
     None,
     /// 工作区。
-    Workspace(Uuid),
+    Workspace(SnowflakeId),
     /// 脚本包。
     Package {
         /// 包 ID。
@@ -23,9 +23,9 @@ pub enum ResourceRef<'a> {
         version: Option<&'a str>,
     },
     /// 用户。
-    User(Uuid),
+    User(SnowflakeId),
     /// 会话。
-    Session(Uuid),
+    Session(SnowflakeId),
 }
 
 impl fmt::Display for ResourceRef<'_> {
@@ -125,7 +125,7 @@ pub trait Authorizer: Send + Sync {
     }
 }
 
-/// P1 的 RBAC 实现：工具码授权 + 工作区一致性。
+/// RBAC 实现：超级管理员放行 + 权限码 + 工作区一致性。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RbacAuthorizer;
 
@@ -146,42 +146,56 @@ impl Authorizer for RbacAuthorizer {
 #[cfg(test)]
 mod tests {
     use lingsense_core::error::ErrorCode;
-    use uuid::Uuid;
+    use lingsense_core::id::{IdGenerator, SnowflakeId};
 
     use super::*;
-    use crate::principal::{Role, Subject, ToolCodeSet};
+    use crate::principal::{Subject, ToolCodeSet, UserVisibility};
 
-    fn principal(tools: ToolCodeSet, workspace_id: Uuid) -> Principal {
+    fn ids() -> IdGenerator {
+        use std::sync::OnceLock;
+
+        static IDS: OnceLock<IdGenerator> = OnceLock::new();
+        IDS.get_or_init(|| IdGenerator::new(0).expect("valid node id"))
+            .clone()
+    }
+
+    fn principal(tools: ToolCodeSet, workspace_id: SnowflakeId, is_super_admin: bool) -> Principal {
+        let ids = ids();
         Principal::new(
             Subject::User {
-                id: Uuid::now_v7(),
+                id: ids.next_id(),
                 username: "张三".to_owned(),
-                display_name: "张三".to_owned(),
+                nickname: "老张".to_owned(),
                 email: None,
             },
             workspace_id,
-            vec![Role::Member],
+            Vec::new(),
+            Vec::new(),
             tools,
+            UserVisibility::default(),
+            is_super_admin,
+            None,
             1,
-            Uuid::now_v7(),
+            ids.next_id(),
+            "token-hash".to_owned(),
             i64::MAX,
         )
     }
 
     #[test]
     fn rbac_allows_granted_tool() {
-        let workspace_id = Uuid::now_v7();
+        let workspace_id = ids().next_id();
         let tool = ToolCode::parse("demo_form_submit").expect("valid tool code");
-        let principal = principal(ToolCodeSet::from_tools([tool.clone()]), workspace_id);
+        let principal = principal(ToolCodeSet::from_tools([tool.clone()]), workspace_id, false);
         let request = AccessRequest::new(tool, ResourceRef::None);
         assert_eq!(RbacAuthorizer.decide(&principal, &request), Decision::Allow);
     }
 
     #[test]
     fn rbac_denies_missing_tool() {
-        let workspace_id = Uuid::now_v7();
-        let principal = principal(ToolCodeSet::empty(), workspace_id);
-        let request = AccessRequest::new(ToolCode::SYS_USER_MANAGE, ResourceRef::None);
+        let workspace_id = ids().next_id();
+        let principal = principal(ToolCodeSet::empty(), workspace_id, false);
+        let request = AccessRequest::new(ToolCode::SYS_USER_UPDATE, ResourceRef::None);
         assert_eq!(
             RbacAuthorizer.decide(&principal, &request),
             Decision::Deny(DenyReason::MissingTool)
@@ -189,23 +203,24 @@ mod tests {
     }
 
     #[test]
-    fn rbac_wildcard_allows_any_tool() {
-        let workspace_id = Uuid::now_v7();
-        let principal = principal(ToolCodeSet::from_tools([ToolCode::ALL]), workspace_id);
+    fn super_admin_bypasses_permission_codes() {
+        let workspace_id = ids().next_id();
+        let principal = principal(ToolCodeSet::empty(), workspace_id, true);
         let tool = ToolCode::parse("demo_form_submit").expect("valid tool code");
         assert!(RbacAuthorizer.can(&principal, &tool));
     }
 
     #[test]
     fn rbac_denies_foreign_workspace() {
-        let workspace_id = Uuid::now_v7();
+        let workspace_id = ids().next_id();
         let principal = principal(
             ToolCodeSet::from_tools([ToolCode::SYS_WORKSPACE_READ]),
             workspace_id,
+            false,
         );
         let request = AccessRequest::new(
             ToolCode::SYS_WORKSPACE_READ,
-            ResourceRef::Workspace(Uuid::now_v7()),
+            ResourceRef::Workspace(ids().next_id()),
         );
         assert_eq!(
             RbacAuthorizer.decide(&principal, &request),
@@ -215,9 +230,9 @@ mod tests {
 
     #[test]
     fn authorize_returns_forbidden_with_tool_code() {
-        let workspace_id = Uuid::now_v7();
-        let principal = principal(ToolCodeSet::empty(), workspace_id);
-        let request = AccessRequest::new(ToolCode::SYS_USER_MANAGE, ResourceRef::None);
+        let workspace_id = ids().next_id();
+        let principal = principal(ToolCodeSet::empty(), workspace_id, false);
+        let request = AccessRequest::new(ToolCode::SYS_USER_UPDATE, ResourceRef::None);
         let error = RbacAuthorizer
             .authorize(&principal, &request)
             .expect_err("tool is not granted");

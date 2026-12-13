@@ -7,13 +7,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lingsense_core::i18n::Locale;
+use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
 use lingsense_rhai::{
     InvocationChannel, ScriptError, ScriptLimits, ScriptRuntime, ScriptRuntimeConfig,
 };
 use serde_json::json;
 use support::MemoryKv;
-use uuid::Uuid;
+
+/// 进程内共享的生成器，保证同一测试进程内 ID 不重复。
+fn ids() -> IdGenerator {
+    use std::sync::OnceLock;
+
+    static IDS: OnceLock<IdGenerator> = OnceLock::new();
+    IDS.get_or_init(|| IdGenerator::new(0).expect("valid node id"))
+        .clone()
+}
 
 /// 临时脚本根目录，测试结束时清理。
 struct TempRoot {
@@ -22,7 +31,7 @@ struct TempRoot {
 
 impl TempRoot {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("lingsense-rhai-{}", Uuid::now_v7()));
+        let path = std::env::temp_dir().join(format!("lingsense-rhai-{}", ids().next_id()));
         fs::create_dir_all(&path).expect("create temp root");
         Self { path }
     }
@@ -45,8 +54,8 @@ impl Drop for TempRoot {
     }
 }
 
-fn workspace() -> Uuid {
-    Uuid::now_v7()
+fn workspace() -> SnowflakeId {
+    ids().next_id()
 }
 
 fn write_standard_packages(root: &TempRoot) {
@@ -102,7 +111,7 @@ fn run(ctx, args) {
         script: ctx.script,
         channel: ctx.channel,
         now_ms: time.now_ms(),
-        trace_id: uuid.v7()
+        trace_id: id.next()
     }
 }
 "#,
@@ -150,7 +159,7 @@ fn run(ctx, args) {
 }
 
 fn config(root: &TempRoot, kv: Arc<dyn KvStore>) -> ScriptRuntimeConfig {
-    ScriptRuntimeConfig::new(root.path(), workspace(), ScriptLimits::default()).with_kv(kv)
+    ScriptRuntimeConfig::new(root.path(), workspace(), ids(), ScriptLimits::default()).with_kv(kv)
 }
 
 #[test]
@@ -352,7 +361,7 @@ fn run(ctx, args) {
         ..ScriptLimits::default()
     };
     let runtime = ScriptRuntime::load(
-        ScriptRuntimeConfig::new(root.path(), workspace(), limits)
+        ScriptRuntimeConfig::new(root.path(), workspace(), ids(), limits)
             .with_kv(Arc::new(MemoryKv::default())),
     )
     .expect("load scripts");

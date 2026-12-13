@@ -1,0 +1,2150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LingSense 后台权限管控 · UI 草图</title>
+<style>
+  :root {
+    --primary: #18a058;
+    --primary-hover: #36ad6a;
+    --primary-weak: #e8f5ee;
+    --primary-border: #b7e2c8;
+    --info: #2080f0;
+    --warning: #f0a020;
+    --error: #d03050;
+    --text-1: #1f2225;
+    --text-2: #5c6066;
+    --text-3: #8b9097;
+    --border: #efeff5;
+    --border-strong: #e0e0e6;
+    --bg: #f5f7fa;
+    --card: #ffffff;
+    --hover: #f7f9f8;
+    --radius: 6px;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 4px 14px rgba(0, 0, 0, .03);
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    color: var(--text-1);
+    background: var(--bg);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, textarea, select { font-family: inherit; font-size: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--primary); text-decoration: none; cursor: pointer; }
+  .hidden { display: none !important; }
+
+  /* ============ 登录页 ============ */
+  .login-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background:
+      radial-gradient(circle at 12% 18%, rgba(24, 160, 88, .12), transparent 36%),
+      radial-gradient(circle at 86% 82%, rgba(32, 128, 240, .10), transparent 38%),
+      var(--bg);
+  }
+  .login-screen.active { display: flex; }
+  .login-tools {
+    position: absolute;
+    top: 22px;
+    right: 30px;
+    display: flex;
+    gap: 14px;
+    color: var(--text-3);
+    font-size: 13px;
+    align-items: center;
+  }
+  .login-card {
+    width: 420px;
+    padding: 38px 42px 30px;
+    background: var(--card);
+    border-radius: 10px;
+    box-shadow: 0 18px 50px rgba(31, 34, 37, .10), 0 2px 8px rgba(31, 34, 37, .04);
+  }
+  .login-logo {
+    width: 52px;
+    height: 52px;
+    margin: 0 auto 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-weight: 700;
+    letter-spacing: .5px;
+    background: linear-gradient(135deg, #18a058, #36ad6a 55%, #2080f0);
+    border-radius: 14px;
+    box-shadow: 0 8px 18px rgba(24, 160, 88, .25);
+  }
+  .login-card h1 { margin: 0; text-align: center; font-size: 22px; letter-spacing: .4px; }
+  .login-sub { margin: 6px 0 26px; text-align: center; color: var(--text-3); font-size: 12px; }
+  .login-field { margin-bottom: 16px; }
+  .login-field label { display: block; margin-bottom: 7px; color: var(--text-2); font-size: 13px; }
+  .login-input {
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    color: var(--text-1);
+    background: #fff;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    outline: none;
+    transition: border-color .2s, box-shadow .2s;
+  }
+  .login-input:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(24, 160, 88, .12); }
+  .login-row { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 20px; font-size: 13px; color: var(--text-2); }
+  .checkbox { display: inline-flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 13px; }
+  .checkbox i { width: 15px; height: 15px; border: 1px solid var(--border-strong); border-radius: 3px; display: inline-block; background: #fff; }
+  .checkbox.checked i { background: var(--primary); border-color: var(--primary); position: relative; }
+  .checkbox.checked i::after { content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .btn-block { width: 100%; height: 40px; justify-content: center; font-size: 14px; }
+  .login-hint { margin: 18px 0 0; color: var(--text-3); font-size: 12px; text-align: center; line-height: 1.7; }
+  .login-footer { position: absolute; bottom: 22px; left: 0; right: 0; text-align: center; color: var(--text-3); font-size: 12px; }
+
+  /* ============ 应用框架 ============ */
+  .app-shell { display: flex; min-height: 100vh; }
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: 240px;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    background: var(--card);
+    border-right: 1px solid var(--border);
+  }
+  .brand {
+    height: 60px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    background: linear-gradient(135deg, #18a058, #36ad6a 60%, #2080f0);
+    border-radius: 8px;
+  }
+  .brand-name { font-size: 16px; font-weight: 650; letter-spacing: .3px; }
+  .brand-env { margin-left: auto; padding: 1px 6px; color: var(--primary); background: var(--primary-weak); border-radius: 3px; font-size: 10px; }
+  .side-scroll { flex: 1; overflow: auto; padding: 10px 10px 16px; }
+  .nav-title { padding: 14px 12px 6px; color: var(--text-3); font-size: 11px; letter-spacing: .4px; }
+  .nav-item {
+    position: relative;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px;
+    margin: 2px 0;
+    color: var(--text-2);
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .nav-item:hover { background: var(--hover); color: var(--text-1); }
+  .nav-item.active { color: var(--primary); background: var(--primary-weak); font-weight: 550; }
+  .nav-item.active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 9px;
+    bottom: 9px;
+    width: 3px;
+    background: var(--primary);
+    border-radius: 0 3px 3px 0;
+  }
+  .nav-item.is-static { color: #a8abb0; cursor: default; }
+  .nav-item.is-static:hover { background: transparent; color: #a8abb0; }
+  .nav-icon { width: 18px; text-align: center; color: inherit; opacity: .85; font-size: 14px; }
+  .nav-caret { margin-left: auto; color: var(--text-3); font-size: 10px; }
+  .nav-child { padding-left: 40px; }
+  .side-footer { padding: 12px 16px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 11px; line-height: 1.6; }
+  .side-footer b { color: var(--text-2); font-weight: 500; }
+
+  .main { margin-left: 240px; width: calc(100% - 240px); min-height: 100vh; display: flex; flex-direction: column; }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 8;
+    height: 60px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 20px;
+    background: rgba(255, 255, 255, .96);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(6px);
+  }
+  .icon-btn {
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-2);
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    font-size: 15px;
+  }
+  .icon-btn:hover { background: var(--hover); color: var(--text-1); }
+  .crumb { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 13px; }
+  .crumb b { color: var(--text-1); font-weight: 500; }
+  .crumb-sep { color: #c9ccd1; }
+  .top-right { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+  .top-divider { width: 1px; height: 20px; margin: 0 8px; background: var(--border); }
+  .user-chip { display: flex; align-items: center; gap: 9px; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+  .user-chip:hover { background: var(--hover); }
+  .avatar {
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    background: linear-gradient(135deg, #18a058, #2080f0);
+    border-radius: 50%;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .user-name { font-size: 13px; color: var(--text-1); }
+  .user-role { display: block; margin-top: -2px; color: var(--warning); font-size: 10px; }
+  .dot { position: absolute; margin: -14px 0 0 12px; width: 6px; height: 6px; background: var(--error); border-radius: 50%; border: 1px solid #fff; }
+
+  .tabbar {
+    position: sticky;
+    top: 60px;
+    z-index: 7;
+    height: 45px;
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+    padding: 0 14px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .tab {
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 12px;
+    color: var(--text-2);
+    background: #fff;
+    border: 1px solid var(--border);
+    border-bottom: none;
+    border-radius: 5px 5px 0 0;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .tab.active { color: var(--primary); background: var(--primary-weak); border-color: var(--primary-border); font-weight: 500; }
+  .tab-close { color: var(--text-3); font-size: 12px; }
+  .tab-add { margin-left: 4px; color: var(--text-3); font-size: 15px; padding: 0 8px 6px; }
+
+  .content { flex: 1; padding: 16px; min-width: 1060px; }
+  .sketch-banner {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    color: #7a5a12;
+    background: #fffaf0;
+    border: 1px dashed #f0c36b;
+    border-radius: var(--radius);
+    font-size: 12px;
+  }
+  .sketch-chip {
+    padding: 2px 7px;
+    color: #fff;
+    background: #f0a020;
+    border-radius: 3px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .sketch-banner .banner-tail { margin-left: auto; display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  .screen { display: none; }
+  .screen.active { display: block; }
+
+  /* ============ 通用组件 ============ */
+  .card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+  .card + .card { margin-top: 16px; }
+  .card-head {
+    min-height: 52px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  .card-title { font-size: 15px; font-weight: 600; }
+  .card-title small { margin-left: 8px; color: var(--text-3); font-size: 12px; font-weight: 400; }
+  .card-extra { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .card-body { padding: 16px 18px; }
+  .filter-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 16px; align-items: end; }
+  .field label { display: block; margin-bottom: 6px; color: var(--text-2); font-size: 12px; }
+  .field .required::before { content: "*"; margin-right: 3px; color: var(--error); }
+  .input, .select, .textarea {
+    width: 100%;
+    min-height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 10px;
+    color: var(--text-1);
+    background: #fff;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    font-size: 13px;
+    outline: none;
+  }
+  .input::placeholder, .textarea::placeholder { color: #a8abb0; }
+  .input:focus, .select:focus, .textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(24, 160, 88, .10); }
+  .select .caret { color: #b6b9bf; font-size: 10px; }
+  .textarea { min-height: 78px; padding: 8px 10px; align-items: flex-start; resize: vertical; }
+  .filter-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+  .btn {
+    min-height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 14px;
+    color: var(--text-1);
+    background: #fff;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    font-size: 13px;
+    white-space: nowrap;
+    transition: all .15s;
+  }
+  .btn:hover { color: var(--primary); border-color: var(--primary-border); }
+  .btn-primary { color: #fff; background: var(--primary); border-color: var(--primary); }
+  .btn-primary:hover { color: #fff; background: var(--primary-hover); border-color: var(--primary-hover); }
+  .btn-sm { min-height: 28px; padding: 0 10px; font-size: 12px; }
+  .btn-ghost { color: var(--primary); background: var(--primary-weak); border-color: var(--primary-border); }
+  .btn-danger { color: var(--error); border-color: #f0b7c2; }
+  .btn[disabled] { color: #b8bbc0; background: #f7f7f9; border-color: var(--border); cursor: not-allowed; }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .tag-green { color: #0f7a42; background: #e8f5ee; border-color: var(--primary-border); }
+  .tag-blue { color: #1060c9; background: #eaf3fe; border-color: #c2dcfb; }
+  .tag-gray { color: var(--text-2); background: #f2f3f5; border-color: #e4e5e8; }
+  .tag-orange { color: #b36b0a; background: #fdf4e6; border-color: #f5d9a8; }
+  .tag-red { color: #b82543; background: #fdecef; border-color: #f5c2cd; }
+  .tag-purple { color: #6b45c9; background: #f1edfd; border-color: #d7cdf7; }
+  .tag-mini { height: 20px; padding: 0 6px; font-size: 11px; }
+
+  .switch { position: relative; width: 34px; height: 18px; display: inline-block; vertical-align: middle; background: var(--primary); border-radius: 9px; }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 18px; width: 14px; height: 14px; background: #fff; border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+  .switch.off { background: #d9d9de; }
+  .switch.off::after { left: 2px; }
+  .switch-label { margin-left: 6px; color: var(--text-2); font-size: 12px; }
+
+  .table-wrap { width: 100%; overflow: auto; }
+  .table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .table th {
+    padding: 10px 12px;
+    color: var(--text-3);
+    background: #fafafc;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 500;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .table td { padding: 11px 12px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .table tbody tr:hover td { background: #fbfdfb; }
+  .table tbody tr:last-child td { border-bottom: none; }
+  .cell-user { display: flex; align-items: center; gap: 10px; min-width: 170px; }
+  .cell-user .avatar { width: 28px; height: 28px; font-size: 11px; }
+  .cell-user strong { display: block; font-weight: 550; font-size: 13px; }
+  .cell-user span { color: var(--text-3); font-size: 11px; }
+  .cell-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+  .cell-muted { color: var(--text-3); }
+  .cell-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  .cell-ellipsis { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-actions { display: flex; align-items: center; gap: 2px; white-space: nowrap; }
+  .link-btn { padding: 0 5px; color: var(--primary); background: none; border: none; font-size: 12px; }
+  .link-btn:hover { text-decoration: underline; }
+  .link-btn.muted { color: #b8bbc0; cursor: not-allowed; text-decoration: none; }
+  .link-btn.danger { color: var(--error); }
+  .table-toolbar { display: flex; align-items: center; gap: 8px; }
+  .table-toolbar .toolbar-hint { margin-left: auto; color: var(--text-3); font-size: 12px; }
+  .pagination { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 18px 4px; color: var(--text-2); font-size: 12px; }
+  .page-size { height: 28px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 3px; display: inline-flex; align-items: center; gap: 8px; background: #fff; }
+  .page { min-width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border); border-radius: 3px; background: #fff; }
+  .page.active { color: var(--primary); border-color: var(--primary); background: var(--primary-weak); }
+  .tree-toggle { display: inline-block; width: 16px; color: var(--text-3); font-size: 10px; cursor: pointer; }
+  .tree-indent-1 { padding-left: 28px; }
+  .tree-indent-2 { padding-left: 56px; }
+  .tree-indent-3 { padding-left: 84px; }
+
+  .split-grid { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .dict-type-list { padding: 6px 10px 12px; }
+  .dict-type {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .dict-type:hover { background: var(--hover); }
+  .dict-type.active { background: var(--primary-weak); }
+  .dict-type.active .dict-name { color: var(--primary); }
+  .dict-type .dict-name { font-size: 13px; font-weight: 500; }
+  .dict-type .dict-code { color: var(--text-3); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .dict-type .dict-meta { margin-left: auto; }
+
+  /* ============ 抽屉与弹窗 ============ */
+  .overlay { position: fixed; inset: 0; z-index: 60; display: none; background: rgba(17, 20, 24, .42); }
+  .overlay.open { display: block; }
+  .drawer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 540px;
+    display: flex;
+    flex-direction: column;
+    background: #fff;
+    box-shadow: -10px 0 30px rgba(0, 0, 0, .12);
+    animation: drawerIn .18s ease-out;
+  }
+  @keyframes drawerIn { from { transform: translateX(30px); opacity: .6; } to { transform: translateX(0); opacity: 1; } }
+  .drawer-head { display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+  .drawer-title { font-size: 15px; font-weight: 600; }
+  .drawer-close { margin-left: auto; }
+  .drawer-body { flex: 1; overflow: auto; padding: 18px 20px; }
+  .drawer-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); }
+  .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .form-grid .span-2 { grid-column: 1 / -1; }
+  .form-tip { margin-top: -4px; color: var(--text-3); font-size: 11px; line-height: 1.6; }
+  .readonly-value { min-height: 32px; display: flex; align-items: center; padding: 0 10px; color: var(--text-2); background: #f7f7f9; border: 1px solid var(--border); border-radius: 3px; font-size: 13px; }
+  .secret-row { display: flex; gap: 8px; }
+  .secret-row .input { flex: 1; letter-spacing: 2px; }
+
+  .modal {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 880px;
+    max-height: 88vh;
+    display: flex;
+    flex-direction: column;
+    background: #fff;
+    border-radius: 8px;
+    box-shadow: 0 22px 70px rgba(0, 0, 0, .20);
+    transform: translate(-50%, -50%);
+    animation: modalIn .18s ease-out;
+  }
+  @keyframes modalIn { from { transform: translate(-50%, -47%); opacity: .6; } to { transform: translate(-50%, -50%); opacity: 1; } }
+  .modal-head { display: flex; align-items: center; gap: 10px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+  .modal-body { flex: 1; overflow: auto; padding: 16px 20px; }
+  .modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); }
+  .grant-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, .85fr); gap: 16px; }
+  .grant-panel { border: 1px solid var(--border); border-radius: 5px; overflow: hidden; }
+  .grant-panel-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #fafafc; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-2); }
+  .grant-panel-body {max-height: 420px; overflow: auto; padding: 8px 10px; }
+  .perm-row { display: flex; align-items: center; gap: 8px; padding: 6px 6px; border-radius: 4px; font-size: 13px; }
+  .perm-row:hover { background: var(--hover); }
+  .perm-row .perm-name { flex: 1; }
+  .perm-row .perm-code { color: var(--text-3); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .perm-indent-1 { padding-left: 26px; }
+  .perm-indent-2 { padding-left: 52px; }
+  .perm-indent-3 { padding-left: 78px; }
+  .check-box { width: 15px; height: 15px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border-strong); border-radius: 3px; background: #fff; color: transparent; font-size: 10px; }
+  .check-box.checked, .check-box.half { border-color: var(--primary); background: var(--primary); color: #fff; }
+  .check-box.half::after { content: ""; width: 7px; height: 2px; background: #fff; }
+  .check-box.half { color: transparent; }
+  .selected-summary { padding: 12px; border: 1px solid var(--border); border-radius: 5px; background: #fbfdfb; }
+  .selected-summary h4 { margin: 0 0 7px; font-size: 12px; color: var(--text-2); font-weight: 500; }
+  .code-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 14px; }
+  .code-chip { padding: 2px 7px; color: #0f7a42; background: var(--primary-weak); border: 1px solid var(--primary-border); border-radius: 3px; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+
+  /* ============ 标注 ============ */
+  .anno {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    margin-left: 6px;
+    color: #b36b0a;
+    background: #fff3d6;
+    border: 1px solid #f0c36b;
+    border-radius: 50%;
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 600;
+    vertical-align: 1px;
+    cursor: help;
+  }
+  body.hide-anno .anno { display: none; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; color: var(--text-3); font-size: 11px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); display: inline-block; }
+  .legend i.blue { background: var(--info); }
+  .legend i.orange { background: var(--warning); }
+  .legend i.red { background: var(--error); }
+
+  /* 小屏兜底：草图以 PC 为主，窄屏允许横向滚动 */
+  @media (max-width: 1280px) {
+    .content { min-width: 980px; }
+    .filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+
+<!-- ==================== 登录页 ==================== -->
+<div class="login-screen" id="loginScreen">
+  <div class="login-tools">
+    <span>中 / EN</span>
+    <span>◐</span>
+    <span>☾</span>
+  </div>
+  <div class="login-card">
+    <div class="login-logo">LS</div>
+    <h1>LingSense</h1>
+    <p class="login-sub">企业 AI 业务扩展平台 · 管理台</p>
+
+    <div class="login-field">
+      <label>账号 <i class="anno" title="用户名支持中文（NFC，1–64 字符），也支持邮箱登录；禁止 @ 与空白。">1</i></label>
+      <input class="login-input" placeholder="用户名 / 邮箱，如：张伟">
+    </div>
+    <div class="login-field">
+      <label>密码 <i class="anno" title="新用户初始密码从参数管理 sys.user.init_password 读取；连续失败 5 次将限流 15 分钟。">2</i></label>
+      <input class="login-input" type="password" placeholder="请输入密码">
+    </div>
+    <div class="login-row">
+      <span class="checkbox checked"><i></i>记住我</span>
+      <span style="color:var(--text-3);font-size:12px;">首次登录使用初始密码</span>
+    </div>
+    <button class="btn btn-primary btn-block" onclick="enterApp()">登录</button>
+    <p class="login-hint">
+      初始密码由「参数管理 → <b>sys.user.init_password</b>」提供<br>
+      首次登录后请尽快修改密码
+    </p>
+  </div>
+  <div class="login-footer">Copyright © 2026 LingSense</div>
+</div>
+
+<!-- ==================== 应用框架 ==================== -->
+<div class="app-shell" id="appShell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">LS</div>
+      <div class="brand-name">LingSense</div>
+      <div class="brand-env">DEV</div>
+    </div>
+    <div class="side-scroll">
+      <div class="nav-title">平台</div>
+      <div class="nav-item is-static" title="现有页面，不在本次草图范围"><span class="nav-icon">◫</span>平台状态</div>
+      <div class="nav-item is-static" title="现有页面，不在本次草图范围"><span class="nav-icon">◌</span>Spike 对话</div>
+      <div class="nav-item is-static" title="现有脚本页面，由脚本注册"><span class="nav-icon">⌁</span>扩展脚本<span class="nav-caret">›</span></div>
+
+      <div class="nav-title">系统管理 <i class="anno" title="目录、页面、按钮全部来自 sys_menus；无权限节点不会下发，前端不写死菜单。">3</i></div>
+      <div class="nav-item active" data-nav="user" onclick="showScreen('user')"><span class="nav-icon">◉</span>用户管理</div>
+      <div class="nav-item" data-nav="dept" onclick="showScreen('dept')"><span class="nav-icon">⌂</span>部门管理</div>
+      <div class="nav-item" data-nav="role" onclick="showScreen('role')"><span class="nav-icon">◈</span>角色管理</div>
+      <div class="nav-item" data-nav="position" onclick="showScreen('position')"><span class="nav-icon">▤</span>岗位管理</div>
+      <div class="nav-item" data-nav="dict" onclick="showScreen('dict')"><span class="nav-icon">▥</span>字典管理</div>
+      <div class="nav-item" data-nav="param" onclick="showScreen('param')"><span class="nav-icon">⚙</span>参数管理</div>
+      <div class="nav-item" data-nav="menu" onclick="showScreen('menu')"><span class="nav-icon">☰</span>菜单管理</div>
+
+      <div class="nav-title">草图入口</div>
+      <div class="nav-item" onclick="showLogin()"><span class="nav-icon">↪</span>登录页</div>
+    </div>
+    <div class="side-footer">
+      <b>UI 草图 v0.1</b><br>
+      用于评审信息结构与交互，最终以 Naive UI 实现为准。
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn" title="折叠侧边栏">☰</button>
+      <div class="crumb">
+        <span>系统管理</span>
+        <span class="crumb-sep">/</span>
+        <b id="crumbCurrent">用户管理</b>
+      </div>
+      <div class="top-right">
+        <button class="icon-btn" title="搜索">⌕</button>
+        <button class="icon-btn" title="通知">♧<span class="dot"></span></button>
+        <button class="icon-btn" title="全屏">⛶</button>
+        <button class="icon-btn" title="语言">中</button>
+        <button class="icon-btn" title="主题">◐</button>
+        <button class="icon-btn" title="设置">⚙</button>
+        <span class="top-divider"></span>
+        <div class="user-chip" onclick="showLogin()" title="点击查看登录页">
+          <div class="avatar">张</div>
+          <div>
+            <span class="user-name">张伟</span>
+            <span class="user-role">超级管理员</span>
+          </div>
+          <span style="color:#b6b9bf;font-size:10px;">▾</span>
+        </div>
+      </div>
+    </header>
+
+    <div class="tabbar">
+      <div class="tab">平台状态 <span class="tab-close">×</span></div>
+      <div class="tab active"><span id="currentTab">用户管理</span> <span class="tab-close">×</span></div>
+      <div class="tab-add">＋</div>
+    </div>
+
+    <main class="content">
+      <div class="sketch-banner">
+        <span class="sketch-chip">UI 草图</span>
+        <span>后台权限管控 · 登录 + 7 个管理模块 · 悬停带序号的标注查看说明</span>
+        <span class="banner-tail">
+          <span class="legend">
+            <span><i></i>权限码</span>
+            <span><i class="blue"></i>动态数据</span>
+            <span><i class="orange"></i>保护规则</span>
+            <span><i class="red"></i>会话安全</span>
+          </span>
+          <button class="btn btn-sm" onclick="toggleAnno(this)">隐藏标注</button>
+        </span>
+      </div>
+
+      <!-- ==================== 用户管理 ==================== -->
+      <section class="screen active" data-screen="user">
+        <div class="card">
+          <div class="card-body">
+            <div class="filter-grid">
+              <div class="field">
+                <label>用户名 / 昵称</label>
+                <input class="input" placeholder="请输入用户名或昵称">
+              </div>
+              <div class="field">
+                <label>状态</label>
+                <div class="select">全部状态 <span class="caret">▾</span></div>
+              </div>
+              <div class="field">
+                <label>部门</label>
+                <div class="select">全部部门 <span class="caret">▾</span></div>
+              </div>
+              <div class="field">
+                <label>角色</label>
+                <div class="select">全部角色 <span class="caret">▾</span></div>
+              </div>
+              <div class="filter-actions" style="grid-column: 3 / -1;">
+                <button class="btn">重置</button>
+                <button class="btn btn-primary">搜索</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">用户列表 <small>共 42 个用户</small></div>
+            <div class="card-extra">
+              <button class="btn btn-sm">刷新</button>
+              <button class="btn btn-sm btn-primary" onclick="openOverlay('userDrawer')">＋ 新增用户 <i class="anno" title="按钮受 sys_user_create 控制；无此权限码时按钮不渲染，直接调用 API 返回 403。">4</i></button>
+            </div>
+          </div>
+          <div class="card-body" style="padding-top:0;">
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>用户</th>
+                    <th>部门</th>
+                    <th>角色</th>
+                    <th>岗位</th>
+                    <th>状态</th>
+                    <th>超级管理员</th>
+                    <th>创建时间</th>
+                    <th style="width:180px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>
+                      <div class="cell-user">
+                        <div class="avatar">张</div>
+                        <div><strong>张伟 <i class="anno" title="用户名支持中文，唯一且大小写不敏感；昵称单独存储、允许空格。">5</i></strong><span>老张</span></div>
+                      </div>
+                    </td>
+                    <td>平台研发部</td>
+                    <td><span class="tag tag-blue">系统管理员</span></td>
+                    <td><span class="tag tag-gray">平台架构师</span></td>
+                    <td><span class="switch"></span><span class="switch-label">启用</span></td>
+                    <td><span class="tag tag-orange">超级管理员</span></td>
+                    <td class="cell-muted">2026-12-13 09:30</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn muted" title="非超级管理员不可编辑超级管理员">编辑</button>
+                        <button class="link-btn muted" title="非超级管理员不可重置超级管理员密码">重置密码</button>
+                        <button class="link-btn muted" title="必须保留至少一个启用的超级管理员">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <div class="cell-user">
+                        <div class="avatar" style="background:linear-gradient(135deg,#f0a020,#d03050);">李</div>
+                        <div><strong>李娜</strong><span>娜娜</span></div>
+                      </div>
+                    </td>
+                    <td>产品设计部</td>
+                    <td><span class="tag tag-green">业务成员</span></td>
+                    <td><span class="tag tag-gray">产品经理</span></td>
+                    <td><span class="switch"></span><span class="switch-label">启用</span></td>
+                    <td><span class="cell-muted">—</span></td>
+                    <td class="cell-muted">2026-12-13 10:12</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn">重置密码</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <div class="cell-user">
+                        <div class="avatar" style="background:linear-gradient(135deg,#2080f0,#6b45c9);">王</div>
+                        <div><strong>王强</strong><span>强子</span></div>
+                      </div>
+                    </td>
+                    <td>平台研发部</td>
+                    <td><span class="tag tag-green">业务成员</span></td>
+                    <td><span class="tag tag-gray">后端工程师</span></td>
+                    <td><span class="switch"></span><span class="switch-label">启用</span></td>
+                    <td><span class="cell-muted">—</span></td>
+                    <td class="cell-muted">2026-12-13 10:40</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn">重置密码</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <div class="cell-user">
+                        <div class="avatar" style="background:linear-gradient(135deg,#8b9097,#5c6066);">赵</div>
+                        <div><strong>赵敏</strong><span>敏姐</span></div>
+                      </div>
+                    </td>
+                    <td>市场运营部</td>
+                    <td><span class="tag tag-gray">只读访客</span></td>
+                    <td><span class="tag tag-gray">运营专员</span></td>
+                    <td><span class="switch off"></span><span class="switch-label">停用</span> <i class="anno" title="停用会立即撤销该用户全部会话；状态变更受 sys_user_status 控制。">6</i></td>
+                    <td><span class="cell-muted">—</span></td>
+                    <td class="cell-muted">2026-12-12 16:08</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn">重置密码</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <div class="cell-user">
+                        <div class="avatar" style="background:linear-gradient(135deg,#18a058,#2080f0);">陈</div>
+                        <div><strong>陈晨</strong><span>晨晨</span></div>
+                      </div>
+                    </td>
+                    <td>平台研发部</td>
+                    <td><span class="tag tag-blue">用户只读</span></td>
+                    <td><span class="tag tag-gray">前端工程师</span></td>
+                    <td><span class="switch"></span><span class="switch-label">启用</span></td>
+                    <td><span class="cell-muted">—</span></td>
+                    <td class="cell-muted">2026-12-12 14:22</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn">重置密码</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="pagination">
+              <span>共 42 条</span>
+              <span class="page-size">10 条/页 <span class="caret">▾</span></span>
+              <span class="page">‹</span>
+              <span class="page active">1</span>
+              <span class="page">2</span>
+              <span class="page">3</span>
+              <span class="page">4</span>
+              <span class="page">5</span>
+              <span class="page">›</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 部门管理 ==================== -->
+      <section class="screen" data-screen="dept">
+        <div class="card">
+          <div class="card-body">
+            <div class="filter-grid">
+              <div class="field">
+                <label>部门名称</label>
+                <input class="input" placeholder="请输入部门名称">
+              </div>
+              <div class="field">
+                <label>部门类型 <i class="anno" title="部门类型从字典 sys_dept_type 取值：集团 / 子公司 / 部门 / 项目组。">8</i></label>
+                <div class="select">全部类型 <span class="caret">▾</span></div>
+              </div>
+              <div class="field">
+                <label>状态</label>
+                <div class="select">全部状态 <span class="caret">▾</span></div>
+              </div>
+              <div class="filter-actions" style="grid-column: 4 / -1;">
+                <button class="btn">重置</button>
+                <button class="btn btn-primary">搜索</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">组织架构 <small>树形表格</small></div>
+            <div class="card-extra">
+              <button class="btn btn-sm">展开全部</button>
+              <button class="btn btn-sm btn-primary" onclick="openOverlay('deptDrawer')">＋ 新增部门</button>
+            </div>
+          </div>
+          <div class="card-body" style="padding-top:0;">
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>部门名称</th>
+                    <th>类型</th>
+                    <th>英文名</th>
+                    <th>排序</th>
+                    <th>状态</th>
+                    <th>创建时间</th>
+                    <th style="width:210px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><span class="tree-toggle">▾</span><b>总部</b> <span class="tag tag-orange tag-mini">系统</span></td>
+                    <td><span class="tag tag-purple tag-mini">集团</span></td>
+                    <td class="cell-muted">Headquarters</td>
+                    <td>1</td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:00</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">新增子部门</button>
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn muted" title="根部门不可删除">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-1"><span class="tree-toggle">▾</span>技术中心</td>
+                    <td><span class="tag tag-green tag-mini">部门</span></td>
+                    <td class="cell-muted">Technology</td>
+                    <td>10</td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:10</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">新增子部门</button>
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-2"><span class="tree-toggle">▾</span>平台研发部 <i class="anno" title="用户归属部门；角色数据范围「本部门/本部门及下级」基于该树计算。">7</i></td>
+                    <td><span class="tag tag-green tag-mini">部门</span></td>
+                    <td class="cell-muted">Platform R&amp;D</td>
+                    <td>11</td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:12</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">新增子部门</button>
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-3">AI 平台项目组</td>
+                    <td><span class="tag tag-gray tag-mini">项目组</span></td>
+                    <td class="cell-muted">AI Platform Team</td>
+                    <td>12</td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:14</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">新增子部门</button>
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-2">基础架构部</td>
+                    <td><span class="tag tag-green tag-mini">部门</span></td>
+                    <td class="cell-muted">Infrastructure</td>
+                    <td>13</td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:15</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">新增子部门</button>
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-1"><span class="tree-toggle">▾</span>产品设计部</td>
+                    <td><span class="tag tag-green tag-mini">部门</span></td>
+                    <td class="cell-muted">Product &amp; Design</td>
+                    <td>20</td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:20</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">新增子部门</button>
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-1">华东子公司</td>
+                    <td><span class="tag tag-blue tag-mini">子公司</span></td>
+                    <td class="cell-muted">East China Subsidiary</td>
+                    <td>25</td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:22</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">新增子部门</button>
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-1"><span class="tree-toggle">▸</span>市场运营部</td>
+                    <td><span class="tag tag-green tag-mini">部门</span></td>
+                    <td class="cell-muted">Marketing</td>
+                    <td>30</td>
+                    <td><span class="tag tag-gray tag-mini">停用</span></td>
+                    <td class="cell-muted">2026-12-13 09:25</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">新增子部门</button>
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <div class="legend">
+          <span><i class="blue"></i>部门类型来自字典 sys_dept_type：集团 / 子公司 / 部门 / 项目组</span>
+          <span><i class="orange"></i>删除前校验：无子部门、无用户引用；被引用的类型项不可停用/删除</span>
+          <span><i></i>移动部门时事务内进行环检测</span>
+        </div>
+      </section>
+
+      <!-- ==================== 角色管理 ==================== -->
+      <section class="screen" data-screen="role">
+        <div class="card">
+          <div class="card-body">
+            <div class="filter-grid">
+              <div class="field">
+                <label>角色名称 / 编码</label>
+                <input class="input" placeholder="请输入角色名称或编码">
+              </div>
+              <div class="field">
+                <label>状态</label>
+                <div class="select">全部状态 <span class="caret">▾</span></div>
+              </div>
+              <div class="filter-actions" style="grid-column: 3 / -1;">
+                <button class="btn">重置</button>
+                <button class="btn btn-primary">搜索</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">角色列表 <small>多角色权限取并集</small></div>
+            <div class="card-extra">
+              <button class="btn btn-sm">刷新</button>
+              <button class="btn btn-sm btn-primary" onclick="openOverlay('roleDrawer')">＋ 新增角色</button>
+            </div>
+          </div>
+          <div class="card-body" style="padding-top:0;">
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>角色名称</th>
+                    <th>编码</th>
+                    <th>数据范围</th>
+                    <th>状态</th>
+                    <th>创建时间</th>
+                    <th style="width:200px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><b>系统管理员</b> <span class="tag tag-gray tag-mini">内置</span></td>
+                    <td class="cell-mono">admin</td>
+                    <td><span class="tag tag-blue tag-mini">全部数据</span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:00</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn">菜单权限</button>
+                        <button class="link-btn muted" title="内置角色不可删除">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>运维</b> <span class="tag tag-gray tag-mini">内置</span></td>
+                    <td class="cell-mono">operator</td>
+                    <td><span class="tag tag-blue tag-mini">全部数据</span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:00</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn">菜单权限</button>
+                        <button class="link-btn muted" title="内置角色不可删除">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>业务成员</b> <span class="tag tag-gray tag-mini">内置</span></td>
+                    <td class="cell-mono">member</td>
+                    <td><span class="tag tag-orange tag-mini">本部门及下级</span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:00</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn" onclick="openOverlay('grantModal')">菜单权限</button>
+                        <button class="link-btn muted" title="内置角色不可删除">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>只读访客</b> <span class="tag tag-gray tag-mini">内置</span></td>
+                    <td class="cell-mono">viewer</td>
+                    <td><span class="tag tag-purple tag-mini">仅本人</span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:00</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn">菜单权限</button>
+                        <button class="link-btn muted" title="内置角色不可删除">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td><b>用户只读</b></td>
+                    <td class="cell-mono">user_readonly</td>
+                    <td><span class="tag tag-orange tag-mini">本部门</span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 11:08</td>
+                    <td>
+                      <div class="row-actions">
+                        <button class="link-btn">编辑</button>
+                        <button class="link-btn" onclick="openOverlay('grantModal')">菜单权限</button>
+                        <button class="link-btn danger">删除</button>
+                      </div>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="pagination">
+              <span>共 5 条</span>
+              <span class="page-size">10 条/页 <span class="caret">▾</span></span>
+              <span class="page active">1</span>
+            </div>
+          </div>
+        </div>
+        <div class="legend">
+          <span><i></i>非超级管理员不能授予自己没有的权限码</span>
+          <span><i class="orange"></i>内置角色不可删除，编码不可修改</span>
+          <span><i class="blue"></i>多角色数据范围取并集</span>
+          <span><i></i>部门树「父子联动 / 展开折叠」仅控制交互，不落库</span>
+        </div>
+      </section>
+
+      <!-- ==================== 岗位管理 ==================== -->
+      <section class="screen" data-screen="position">
+        <div class="card">
+          <div class="card-body">
+            <div class="filter-grid">
+              <div class="field">
+                <label>岗位编码 / 名称</label>
+                <input class="input" placeholder="请输入岗位编码或名称">
+              </div>
+              <div class="field">
+                <label>状态</label>
+                <div class="select">全部状态 <span class="caret">▾</span></div>
+              </div>
+              <div class="filter-actions" style="grid-column: 3 / -1;">
+                <button class="btn">重置</button>
+                <button class="btn btn-primary">搜索</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">岗位列表 <small>岗位不承载权限；职责说明供后续提示词匹配</small></div>
+            <div class="card-extra">
+              <button class="btn btn-sm">刷新</button>
+              <button class="btn btn-sm btn-primary" onclick="openOverlay('positionDrawer')">＋ 新增岗位</button>
+            </div>
+          </div>
+          <div class="card-body" style="padding-top:0;">
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>岗位编码</th>
+                    <th>岗位名称</th>
+                    <th>英文名</th>
+                    <th>职责说明 <i class="anno" title="必填，1–2000 字符；本期存储与展示，下一阶段用于提示词匹配。">14</i></th>
+                    <th>排序</th>
+                    <th>状态</th>
+                    <th>创建时间</th>
+                    <th style="width:140px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="cell-mono">platform_architect</td>
+                    <td>平台架构师</td>
+                    <td class="cell-muted">Platform Architect</td>
+                    <td class="cell-ellipsis" title="负责平台整体架构、技术选型与跨团队技术决策，保障系统可扩展性与稳定性。">负责平台整体架构、技术选型与跨团队技术决策，保障系统可扩展性与稳定性。</td>
+                    <td>10</td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:30</td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn danger">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="cell-mono">backend_engineer</td>
+                    <td>后端工程师</td>
+                    <td class="cell-muted">Backend Engineer</td>
+                    <td class="cell-ellipsis" title="负责服务端模块设计、接口开发与性能优化，参与数据模型与故障排查。">负责服务端模块设计、接口开发与性能优化，参与数据模型与故障排查。</td>
+                    <td>20</td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:32</td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn danger">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="cell-mono">frontend_engineer</td>
+                    <td>前端工程师</td>
+                    <td class="cell-muted">Frontend Engineer</td>
+                    <td class="cell-ellipsis" title="负责管理台页面与交互实现，维护组件库、动态菜单与前端工程质量。">负责管理台页面与交互实现，维护组件库、动态菜单与前端工程质量。</td>
+                    <td>30</td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:34</td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn danger">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="cell-mono">product_manager</td>
+                    <td>产品经理</td>
+                    <td class="cell-muted">Product Manager</td>
+                    <td class="cell-ellipsis" title="负责需求调研、产品规划与验收，协调设计与研发推进版本交付。">负责需求调研、产品规划与验收，协调设计与研发推进版本交付。</td>
+                    <td>40</td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td class="cell-muted">2026-12-13 09:36</td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn danger">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="cell-mono">operation_specialist</td>
+                    <td>运营专员</td>
+                    <td class="cell-muted">Operation Specialist</td>
+                    <td class="cell-ellipsis" title="负责客户运营、活动配置与数据复盘，输出运营策略与问题反馈。">负责客户运营、活动配置与数据复盘，输出运营策略与问题反馈。</td>
+                    <td>50</td>
+                    <td><span class="tag tag-gray tag-mini">停用</span></td>
+                    <td class="cell-muted">2026-12-13 09:38</td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn danger">删除</button></div></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="pagination">
+              <span>共 5 条</span>
+              <span class="page-size">10 条/页 <span class="caret">▾</span></span>
+              <span class="page active">1</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 字典管理 ==================== -->
+      <section class="screen" data-screen="dict">
+        <div class="split-grid">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">字典类型</div>
+              <div class="card-extra"><button class="btn btn-sm btn-primary" onclick="openOverlay('dictTypeDrawer')">＋ 新增</button></div>
+            </div>
+            <div class="card-body" style="padding:12px;">
+              <input class="input" placeholder="搜索字典名称 / 编码" style="margin-bottom:10px;">
+            </div>
+            <div class="dict-type-list">
+              <div class="dict-type active">
+                <div>
+                  <div class="dict-name">用户状态 <i class="anno" title="字典项用于状态下拉与标签渲染；运行时代码 GET /ui/dicts/{code}，任意登录用户可读。">8</i></div>
+                  <div class="dict-code">sys_user_status</div>
+                </div>
+                <div class="dict-meta"><span class="tag tag-green tag-mini">启用</span></div>
+              </div>
+              <div class="dict-type">
+                <div>
+                  <div class="dict-name">部门类型</div>
+                  <div class="dict-code">sys_dept_type</div>
+                </div>
+                <div class="dict-meta"><span class="tag tag-orange tag-mini">系统</span></div>
+              </div>
+              <div class="dict-type">
+                <div>
+                  <div class="dict-name">菜单类型</div>
+                  <div class="dict-code">sys_menu_type</div>
+                </div>
+                <div class="dict-meta"><span class="tag tag-green tag-mini">启用</span></div>
+              </div>
+              <div class="dict-type">
+                <div>
+                  <div class="dict-name">数据范围</div>
+                  <div class="dict-code">sys_data_scope</div>
+                </div>
+                <div class="dict-meta"><span class="tag tag-green tag-mini">启用</span></div>
+              </div>
+              <div class="dict-type">
+                <div>
+                  <div class="dict-name">岗位状态</div>
+                  <div class="dict-code">sys_position_status</div>
+                </div>
+                <div class="dict-meta"><span class="tag tag-orange tag-mini">系统</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:0;">
+            <div class="card-head">
+              <div class="card-title">字典项 <small>用户状态 · sys_user_status</small></div>
+              <div class="card-extra">
+                <button class="btn btn-sm">刷新缓存</button>
+                <button class="btn btn-sm btn-primary" onclick="openOverlay('dictItemDrawer')">＋ 新增字典项</button>
+              </div>
+            </div>
+            <div class="card-body" style="padding-top:0;">
+              <div class="table-wrap">
+                <table class="table">
+                  <thead>
+                    <tr>
+                      <th>标签</th>
+                      <th>键值</th>
+                      <th>标签样式</th>
+                      <th>排序</th>
+                      <th>状态</th>
+                      <th style="width:140px;">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>启用</td>
+                      <td class="cell-mono">active</td>
+                      <td><span class="tag tag-green tag-mini">success</span></td>
+                      <td>10</td>
+                      <td><span class="tag tag-green tag-mini">启用</span></td>
+                      <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn danger">删除</button></div></td>
+                    </tr>
+                    <tr>
+                      <td>停用</td>
+                      <td class="cell-mono">disabled</td>
+                      <td><span class="tag tag-gray tag-mini">default</span></td>
+                      <td>20</td>
+                      <td><span class="tag tag-green tag-mini">启用</span></td>
+                      <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn danger">删除</button></div></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="legend">
+                <span><i class="blue"></i>字典 label 本期单语言；多语言字典为 P2</span>
+                <span><i></i>标签样式映射 n-tag：default / info / success / warning / error</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 参数管理 ==================== -->
+      <section class="screen" data-screen="param">
+        <div class="card">
+          <div class="card-body">
+            <div class="filter-grid">
+              <div class="field">
+                <label>参数名称 / 键名</label>
+                <input class="input" placeholder="请输入参数名称或键名">
+              </div>
+              <div class="field">
+                <label>系统内置</label>
+                <div class="select">全部 <span class="caret">▾</span></div>
+              </div>
+              <div class="filter-actions" style="grid-column: 3 / -1;">
+                <button class="btn">重置</button>
+                <button class="btn btn-primary">搜索</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">参数列表 <small>密钥值默认脱敏</small></div>
+            <div class="card-extra">
+              <button class="btn btn-sm">刷新</button>
+              <button class="btn btn-sm btn-primary" onclick="openOverlay('paramDrawer')">＋ 新增参数</button>
+            </div>
+          </div>
+          <div class="card-body" style="padding-top:0;">
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>参数名称</th>
+                    <th>参数键名</th>
+                    <th>参数值</th>
+                    <th>类型</th>
+                    <th>系统内置</th>
+                    <th>备注</th>
+                    <th>更新时间</th>
+                    <th style="width:140px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><b>用户初始密码</b> <i class="anno" title="新建用户或重置密码时留空，则读取该参数；参数值必须满足密码策略，否则返回 400。">9</i></td>
+                    <td class="cell-mono">sys.user.init_password</td>
+                    <td class="cell-mono">••••••••</td>
+                    <td><span class="tag tag-gray tag-mini">string</span></td>
+                    <td><span class="tag tag-orange tag-mini">是</span></td>
+                    <td class="cell-muted">新建用户默认密码</td>
+                    <td class="cell-muted">2026-12-13 09:00</td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn muted" title="系统参数不可删除">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td><b>会话有效期</b></td>
+                    <td class="cell-mono">auth.session_ttl_minutes</td>
+                    <td class="cell-mono">720</td>
+                    <td><span class="tag tag-gray tag-mini">number</span></td>
+                    <td><span class="tag tag-gray tag-mini">否</span></td>
+                    <td class="cell-muted">普通登录会话时长（分钟）</td>
+                    <td class="cell-muted">2026-12-13 09:20</td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn danger">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td><b>登录失败上限</b></td>
+                    <td class="cell-mono">auth.login_max_failures</td>
+                    <td class="cell-mono">5</td>
+                    <td><span class="tag tag-gray tag-mini">number</span></td>
+                    <td><span class="tag tag-gray tag-mini">否</span></td>
+                    <td class="cell-muted">窗口内失败次数上限</td>
+                    <td class="cell-muted">2026-12-13 09:20</td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn danger">删除</button></div></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="legend">
+              <span><i class="orange"></i>系统参数仅超级管理员可修改，键名不可改、不可删除</span>
+              <span><i class="red"></i>密钥参数列表返回 ******，更新时省略值表示保持不变</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 菜单管理 ==================== -->
+      <section class="screen" data-screen="menu">
+        <div class="card">
+          <div class="card-body">
+            <div class="filter-grid">
+              <div class="field">
+                <label>菜单名称</label>
+                <input class="input" placeholder="请输入菜单名称">
+              </div>
+              <div class="field">
+                <label>状态</label>
+                <div class="select">全部状态 <span class="caret">▾</span></div>
+              </div>
+              <div class="filter-actions" style="grid-column: 3 / -1;">
+                <button class="btn">重置</button>
+                <button class="btn btn-primary">搜索</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">菜单树 <small>目录 / 页面 / 按钮</small></div>
+            <div class="card-extra">
+              <button class="btn btn-sm">展开全部</button>
+              <button class="btn btn-sm btn-primary" onclick="openOverlay('menuDrawer')">＋ 新增菜单</button>
+            </div>
+          </div>
+          <div class="card-body" style="padding-top:0;">
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>菜单名称</th>
+                    <th>类型</th>
+                    <th>路由</th>
+                    <th>组件</th>
+                    <th>权限码</th>
+                    <th>排序</th>
+                    <th>可见</th>
+                    <th>状态</th>
+                    <th style="width:190px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><span class="tree-toggle">▾</span><b>系统管理</b> <span class="tag tag-gray tag-mini">系统</span></td>
+                    <td><span class="tag tag-blue tag-mini">目录</span></td>
+                    <td class="cell-mono">/system</td>
+                    <td class="cell-muted">—</td>
+                    <td class="cell-muted">—</td>
+                    <td>10</td>
+                    <td><span class="switch"></span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td><div class="row-actions"><button class="link-btn">新增子项</button><button class="link-btn">编辑</button><button class="link-btn muted" title="系统菜单不可删除">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-1"><span class="tree-toggle">▾</span>用户管理</td>
+                    <td><span class="tag tag-green tag-mini">页面</span></td>
+                    <td class="cell-mono">/system/user</td>
+                    <td class="cell-mono">/system/user/index.vue</td>
+                    <td><span class="code-chip">sys_user_read</span></td>
+                    <td>1</td>
+                    <td><span class="switch"></span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td><div class="row-actions"><button class="link-btn">新增子项</button><button class="link-btn">编辑</button><button class="link-btn muted" title="系统菜单不可删除">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-2">新增用户 <i class="anno" title="按钮节点只承载权限码，不生成路由；前端 v-permission 与后端 API 共用同一码。">10</i></td>
+                    <td><span class="tag tag-orange tag-mini">按钮</span></td>
+                    <td class="cell-muted">—</td>
+                    <td class="cell-muted">—</td>
+                    <td><span class="code-chip">sys_user_create</span></td>
+                    <td>1</td>
+                    <td><span class="switch"></span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn muted" title="系统菜单不可删除">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-2">编辑用户</td>
+                    <td><span class="tag tag-orange tag-mini">按钮</span></td>
+                    <td class="cell-muted">—</td>
+                    <td class="cell-muted">—</td>
+                    <td><span class="code-chip">sys_user_update</span></td>
+                    <td>2</td>
+                    <td><span class="switch"></span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn muted" title="系统菜单不可删除">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-2">删除用户</td>
+                    <td><span class="tag tag-orange tag-mini">按钮</span></td>
+                    <td class="cell-muted">—</td>
+                    <td class="cell-muted">—</td>
+                    <td><span class="code-chip">sys_user_delete</span></td>
+                    <td>3</td>
+                    <td><span class="switch"></span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn muted" title="系统菜单不可删除">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-2">重置密码</td>
+                    <td><span class="tag tag-orange tag-mini">按钮</span></td>
+                    <td class="cell-muted">—</td>
+                    <td class="cell-muted">—</td>
+                    <td><span class="code-chip">sys_user_reset_password</span></td>
+                    <td>4</td>
+                    <td><span class="switch"></span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td><div class="row-actions"><button class="link-btn">编辑</button><button class="link-btn muted" title="系统菜单不可删除">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-1"><span class="tree-toggle">▸</span>角色管理</td>
+                    <td><span class="tag tag-green tag-mini">页面</span></td>
+                    <td class="cell-mono">/system/role</td>
+                    <td class="cell-mono">/system/role/index.vue</td>
+                    <td><span class="code-chip">sys_role_read</span></td>
+                    <td>2</td>
+                    <td><span class="switch"></span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td><div class="row-actions"><button class="link-btn">新增子项</button><button class="link-btn">编辑</button><button class="link-btn muted" title="系统菜单不可删除">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-1"><span class="tree-toggle">▸</span>菜单管理</td>
+                    <td><span class="tag tag-green tag-mini">页面</span></td>
+                    <td class="cell-mono">/system/menu</td>
+                    <td class="cell-mono">/system/menu/index.vue</td>
+                    <td><span class="code-chip">sys_menu_read</span></td>
+                    <td>7</td>
+                    <td><span class="switch"></span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td><div class="row-actions"><button class="link-btn">新增子项</button><button class="link-btn">编辑</button><button class="link-btn muted" title="系统菜单不可删除">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td><span class="tree-toggle">▾</span><b>LingSense</b></td>
+                    <td><span class="tag tag-blue tag-mini">目录</span></td>
+                    <td class="cell-mono">/lingsense</td>
+                    <td class="cell-muted">—</td>
+                    <td class="cell-muted">—</td>
+                    <td>100</td>
+                    <td><span class="switch"></span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td><div class="row-actions"><button class="link-btn">新增子项</button><button class="link-btn">编辑</button><button class="link-btn muted" title="系统菜单不可删除">删除</button></div></td>
+                  </tr>
+                  <tr>
+                    <td class="tree-indent-1">平台状态</td>
+                    <td><span class="tag tag-green tag-mini">页面</span></td>
+                    <td class="cell-mono">/lingsense/status</td>
+                    <td class="cell-mono">/lingsense/status/index.vue</td>
+                    <td><span class="code-chip">sys_status_read</span></td>
+                    <td>1</td>
+                    <td><span class="switch"></span></td>
+                    <td><span class="tag tag-green tag-mini">启用</span></td>
+                    <td><div class="row-actions"><button class="link-btn">新增子项</button><button class="link-btn">编辑</button><button class="link-btn muted" title="系统菜单不可删除">删除</button></div></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="legend">
+              <span><i></i>页面与按钮都必须有权限码；目录无权限码</span>
+              <span><i class="blue"></i>脚本页面由系统脚本注册，以虚拟节点合并，不在本表维护</span>
+              <span><i class="orange"></i>系统菜单的权限码不可修改</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer style="height:40px;display:flex;align-items:center;justify-content:center;color:#a8abb0;font-size:12px;border-top:1px solid var(--border);background:#fff;">
+      Copyright © 2026 LingSense
+    </footer>
+  </div>
+</div>
+
+<!-- ==================== 用户抽屉 ==================== -->
+<div class="overlay" id="userDrawer" onclick="maskClose(event, 'userDrawer')">
+  <div class="drawer" onclick="event.stopPropagation()">
+    <div class="drawer-head">
+      <div class="drawer-title">新增用户</div>
+      <button class="icon-btn drawer-close" onclick="closeOverlay('userDrawer')">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-grid">
+        <div class="field">
+          <label class="required">用户名</label>
+          <input class="input" placeholder="支持中文，如：张伟">
+          <div class="form-tip">1–64 字符，禁止 @、空白与控制字符</div>
+        </div>
+        <div class="field">
+          <label class="required">昵称</label>
+          <input class="input" placeholder="如：老张">
+          <div class="form-tip">1–80 字符，允许中文与空格</div>
+        </div>
+        <div class="field">
+          <label>邮箱</label>
+          <input class="input" placeholder="可选，用于邮箱登录">
+        </div>
+        <div class="field">
+          <label>部门</label>
+          <div class="select">请选择部门 <span class="caret">▾</span></div>
+        </div>
+        <div class="field">
+          <label>角色</label>
+          <div class="select">请选择角色（可多选） <span class="caret">▾</span></div>
+          <div class="form-tip">多角色权限取并集；非超级管理员不能授予高于自己的角色</div>
+        </div>
+        <div class="field">
+          <label>岗位</label>
+          <div class="select">请选择岗位（可多选） <span class="caret">▾</span></div>
+        </div>
+        <div class="field">
+          <label>状态</label>
+          <div class="select">启用 <span class="caret">▾</span></div>
+        </div>
+        <div class="field">
+          <label>初始密码</label>
+          <div class="secret-row">
+            <input class="input" placeholder="留空使用参数中的初始密码">
+            <button class="btn btn-sm">生成</button>
+          </div>
+          <div class="form-tip">来自参数 sys.user.init_password，必须满足密码策略</div>
+        </div>
+        <div class="field span-2">
+          <label>超级管理员 <span class="tag tag-orange tag-mini">仅超级管理员可设置</span></label>
+          <div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:#fffaf0;border:1px dashed #f0c36b;border-radius:4px;">
+            <span class="switch off"></span>
+            <span style="font-size:12px;color:#7a5a12;">开启后该账号跳过角色授权，拥有全部权限与全部数据范围</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="drawer-foot">
+      <button class="btn" onclick="closeOverlay('userDrawer')">取消</button>
+      <button class="btn btn-primary" onclick="closeOverlay('userDrawer')">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 部门抽屉 ==================== -->
+<div class="overlay" id="deptDrawer" onclick="maskClose(event, 'deptDrawer')">
+  <div class="drawer" style="width:480px;" onclick="event.stopPropagation()">
+    <div class="drawer-head">
+      <div class="drawer-title">新增部门</div>
+      <button class="icon-btn drawer-close" onclick="closeOverlay('deptDrawer')">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-grid">
+        <div class="field span-2">
+          <label>上级部门</label>
+          <div class="select">总部 <span class="caret">▾</span></div>
+        </div>
+        <div class="field">
+          <label class="required">部门类型</label>
+          <div class="select">部门 <span class="caret">▾</span></div>
+          <div class="form-tip">来自字典 sys_dept_type</div>
+        </div>
+        <div class="field">
+          <label class="required">部门名称</label>
+          <input class="input" placeholder="如：平台研发部">
+        </div>
+        <div class="field">
+          <label>英文名</label>
+          <input class="input" placeholder="Platform R&amp;D">
+        </div>
+        <div class="field">
+          <label>排序</label>
+          <input class="input" value="10">
+        </div>
+        <div class="field">
+          <label>状态</label>
+          <div class="select">启用 <span class="caret">▾</span></div>
+        </div>
+      </div>
+      <div class="legend">
+        <span><i class="orange"></i>禁止把部门移动到自己的子部门下</span>
+      </div>
+    </div>
+    <div class="drawer-foot">
+      <button class="btn" onclick="closeOverlay('deptDrawer')">取消</button>
+      <button class="btn btn-primary" onclick="closeOverlay('deptDrawer')">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 角色抽屉 ==================== -->
+<div class="overlay" id="roleDrawer" onclick="maskClose(event, 'roleDrawer')">
+  <div class="drawer" style="width:520px;" onclick="event.stopPropagation()">
+    <div class="drawer-head">
+      <div class="drawer-title">新增角色</div>
+      <button class="icon-btn drawer-close" onclick="closeOverlay('roleDrawer')">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-grid">
+        <div class="field">
+          <label class="required">角色名称</label>
+          <input class="input" placeholder="如：用户只读">
+        </div>
+        <div class="field">
+          <label class="required">角色编码</label>
+          <input class="input" placeholder="如：user_readonly">
+          <div class="form-tip">小写字母开头，仅字母/数字/_/-，建后不可改</div>
+        </div>
+        <div class="field">
+          <label>排序</label>
+          <input class="input" value="10">
+        </div>
+        <div class="field">
+          <label>状态</label>
+          <div class="select">启用 <span class="caret">▾</span></div>
+        </div>
+        <div class="field span-2">
+          <label>数据范围 <i class="anno" title="多角色取并集；任一角色为「全部数据」时不附加行级条件。">11</i></label>
+          <div class="select">自定义部门 <span class="caret">▾</span></div>
+          <div class="form-tip">全部数据 / 自定义部门 / 本部门 / 本部门及下级 / 仅本人</div>
+        </div>
+        <div class="field span-2">
+          <label>自定义部门</label>
+          <div style="display:flex;align-items:center;gap:20px;margin-bottom:8px;">
+            <span style="display:inline-flex;align-items:center;">
+              <span class="switch"></span><span class="switch-label">父子联动</span>
+              <i class="anno" title="开启后勾选父部门自动勾选其子部门；关闭时各节点独立勾选。">12</i>
+            </span>
+            <span style="display:inline-flex;align-items:center;">
+              <span class="switch"></span><span class="switch-label">展开/折叠</span>
+              <i class="anno" title="仅控制部门树的展开与折叠，不影响已选部门；两个开关都不写入数据库。">13</i>
+            </span>
+            <span class="cell-muted" style="margin-left:auto;font-size:11px;">仅控制树交互，不落库</span>
+          </div>
+          <div style="padding:10px 12px;border:1px solid var(--border);border-radius:4px;background:#fafafc;">
+            <div class="perm-row"><span class="check-box checked">✓</span><span class="perm-name">总部</span><span class="tag tag-purple tag-mini">集团</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box checked">✓</span><span class="perm-name">技术中心</span><span class="tag tag-green tag-mini">部门</span></div>
+            <div class="perm-row perm-indent-2"><span class="check-box">✓</span><span class="perm-name">平台研发部</span><span class="tag tag-green tag-mini">部门</span></div>
+            <div class="perm-row perm-indent-3"><span class="check-box">✓</span><span class="perm-name">AI 平台项目组</span><span class="tag tag-gray tag-mini">项目组</span></div>
+            <div class="perm-row perm-indent-2"><span class="check-box">✓</span><span class="perm-name">基础架构部</span><span class="tag tag-green tag-mini">部门</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box">✓</span><span class="perm-name">产品设计部</span><span class="tag tag-green tag-mini">部门</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box">✓</span><span class="perm-name">华东子公司</span><span class="tag tag-blue tag-mini">子公司</span></div>
+          </div>
+          <div class="form-tip">仅「自定义」数据范围时生效</div>
+        </div>
+      </div>
+    </div>
+    <div class="drawer-foot">
+      <button class="btn" onclick="closeOverlay('roleDrawer')">取消</button>
+      <button class="btn btn-primary" onclick="closeOverlay('roleDrawer')">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 菜单授权弹窗 ==================== -->
+<div class="overlay" id="grantModal" onclick="maskClose(event, 'grantModal')">
+  <div class="modal" onclick="event.stopPropagation()">
+    <div class="modal-head">
+      <div class="drawer-title">菜单权限 <span class="tag tag-green tag-mini" style="margin-left:6px;">业务成员</span></div>
+      <span class="cell-mono" style="color:var(--text-3);">member</span>
+      <button class="icon-btn" style="margin-left:auto;" onclick="closeOverlay('grantModal')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="grant-grid">
+        <div class="grant-panel">
+          <div class="grant-panel-head">
+            <span class="check-box half"></span>
+            <span>菜单与按钮</span>
+            <span style="margin-left:auto;color:var(--text-3);">父子联动</span>
+            <span class="switch" style="transform:scale(.9);"></span>
+          </div>
+          <div class="grant-panel-body">
+            <div class="perm-row"><span class="check-box checked">✓</span><span class="perm-name">系统管理</span><span class="tag tag-gray tag-mini">目录</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box checked">✓</span><span class="perm-name">用户管理</span><span class="tag tag-green tag-mini">页面</span><span class="perm-code">sys_user_read</span></div>
+            <div class="perm-row perm-indent-2"><span class="check-box">✓</span><span class="perm-name">新增用户</span><span class="tag tag-orange tag-mini">按钮</span><span class="perm-code">sys_user_create</span></div>
+            <div class="perm-row perm-indent-2"><span class="check-box checked">✓</span><span class="perm-name">编辑用户</span><span class="tag tag-orange tag-mini">按钮</span><span class="perm-code">sys_user_update</span></div>
+            <div class="perm-row perm-indent-2"><span class="check-box">✓</span><span class="perm-name">删除用户</span><span class="tag tag-orange tag-mini">按钮</span><span class="perm-code">sys_user_delete</span></div>
+            <div class="perm-row perm-indent-2"><span class="check-box">✓</span><span class="perm-name">重置密码</span><span class="tag tag-orange tag-mini">按钮</span><span class="perm-code">sys_user_reset_password</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box checked">✓</span><span class="perm-name">部门管理</span><span class="tag tag-green tag-mini">页面</span><span class="perm-code">sys_dept_read</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box">✓</span><span class="perm-name">角色管理</span><span class="tag tag-green tag-mini">页面</span><span class="perm-code">sys_role_read</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box">✓</span><span class="perm-name">岗位管理</span><span class="tag tag-green tag-mini">页面</span><span class="perm-code">sys_position_read</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box">✓</span><span class="perm-name">字典管理</span><span class="tag tag-green tag-mini">页面</span><span class="perm-code">sys_dict_read</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box">✓</span><span class="perm-name">参数管理</span><span class="tag tag-green tag-mini">页面</span><span class="perm-code">sys_param_read</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box">✓</span><span class="perm-name">菜单管理</span><span class="tag tag-green tag-mini">页面</span><span class="perm-code">sys_menu_read</span></div>
+            <div class="perm-row"><span class="check-box checked">✓</span><span class="perm-name">LingSense</span><span class="tag tag-gray tag-mini">目录</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box checked">✓</span><span class="perm-name">平台状态</span><span class="tag tag-green tag-mini">页面</span><span class="perm-code">sys_status_read</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box">✓</span><span class="perm-name">Spike 对话</span><span class="tag tag-green tag-mini">页面</span><span class="perm-code">sys_chat_use</span></div>
+            <div class="perm-row"><span class="check-box">✓</span><span class="perm-name">扩展脚本</span><span class="tag tag-gray tag-mini">脚本</span></div>
+            <div class="perm-row perm-indent-1"><span class="check-box">✓</span><span class="perm-name">demo_form 页面</span><span class="tag tag-purple tag-mini">脚本码</span><span class="perm-code">demo_form</span></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="selected-summary">
+            <h4>已选权限</h4>
+            <div class="code-chips">
+              <span class="code-chip">sys_user_read</span>
+              <span class="code-chip">sys_user_update</span>
+              <span class="code-chip">sys_dept_read</span>
+              <span class="code-chip">sys_status_read</span>
+            </div>
+            <h4>数据范围</h4>
+            <div class="select" style="background:#fff;">本部门及下级 <span class="caret">▾</span></div>
+            <div class="form-tip" style="margin-top:6px;">多角色并集；任一「全部数据」则不加行级条件</div>
+          </div>
+          <div style="margin-top:12px;padding:10px 12px;background:#fffaf0;border:1px dashed #f0c36b;border-radius:4px;color:#7a5a12;font-size:12px;line-height:1.7;">
+            非超级管理员只能授予自己拥有的权限码；<br>
+            admin 内置角色的授权仅超级管理员可修改。
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span style="margin-right:auto;color:var(--text-3);font-size:12px;">保存后授权版本递增，相关会话下次请求自动刷新</span>
+      <button class="btn" onclick="closeOverlay('grantModal')">取消</button>
+      <button class="btn btn-primary" onclick="closeOverlay('grantModal')">保存授权</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 岗位抽屉 ==================== -->
+<div class="overlay" id="positionDrawer" onclick="maskClose(event, 'positionDrawer')">
+  <div class="drawer" style="width:460px;" onclick="event.stopPropagation()">
+    <div class="drawer-head">
+      <div class="drawer-title">新增岗位</div>
+      <button class="icon-btn drawer-close" onclick="closeOverlay('positionDrawer')">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-grid">
+        <div class="field">
+          <label class="required">岗位编码</label>
+          <input class="input" placeholder="如：backend_engineer">
+        </div>
+        <div class="field">
+          <label class="required">岗位名称</label>
+          <input class="input" placeholder="如：后端工程师">
+        </div>
+        <div class="field">
+          <label>英文名</label>
+          <input class="input" placeholder="Backend Engineer">
+        </div>
+        <div class="field">
+          <label>排序</label>
+          <input class="input" value="10">
+        </div>
+        <div class="field span-2">
+          <label class="required">职责说明</label>
+          <textarea class="textarea" placeholder="描述该岗位的职责范围、能力要求与协作场景">负责服务端模块设计、接口开发与性能优化，参与数据模型与故障排查。</textarea>
+          <div class="form-tip">必填，1–2000 字符；下一阶段用于提示词匹配</div>
+        </div>
+        <div class="field span-2">
+          <label>状态</label>
+          <div class="select">启用 <span class="caret">▾</span></div>
+        </div>
+      </div>
+      <div class="legend">
+        <span><i class="blue"></i>岗位不承载权限，仅用于组织展示与筛选</span>
+        <span><i class="orange"></i>职责说明为必填项，缺失时接口返回 400</span>
+      </div>
+    </div>
+    <div class="drawer-foot">
+      <button class="btn" onclick="closeOverlay('positionDrawer')">取消</button>
+      <button class="btn btn-primary" onclick="closeOverlay('positionDrawer')">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 字典类型抽屉 ==================== -->
+<div class="overlay" id="dictTypeDrawer" onclick="maskClose(event, 'dictTypeDrawer')">
+  <div class="drawer" style="width:460px;" onclick="event.stopPropagation()">
+    <div class="drawer-head">
+      <div class="drawer-title">新增字典类型</div>
+      <button class="icon-btn drawer-close" onclick="closeOverlay('dictTypeDrawer')">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-grid">
+        <div class="field">
+          <label class="required">字典编码</label>
+          <input class="input" placeholder="如：sys_user_status">
+          <div class="form-tip">建后不可修改</div>
+        </div>
+        <div class="field">
+          <label class="required">字典名称</label>
+          <input class="input" placeholder="如：用户状态">
+        </div>
+        <div class="field">
+          <label>状态</label>
+          <div class="select">启用 <span class="caret">▾</span></div>
+        </div>
+        <div class="field">
+          <label>备注</label>
+          <input class="input" placeholder="可选">
+        </div>
+      </div>
+    </div>
+    <div class="drawer-foot">
+      <button class="btn" onclick="closeOverlay('dictTypeDrawer')">取消</button>
+      <button class="btn btn-primary" onclick="closeOverlay('dictTypeDrawer')">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 字典项抽屉 ==================== -->
+<div class="overlay" id="dictItemDrawer" onclick="maskClose(event, 'dictItemDrawer')">
+  <div class="drawer" style="width:460px;" onclick="event.stopPropagation()">
+    <div class="drawer-head">
+      <div class="drawer-title">新增字典项 <span class="cell-mono" style="color:var(--text-3);font-size:12px;">sys_user_status</span></div>
+      <button class="icon-btn drawer-close" onclick="closeOverlay('dictItemDrawer')">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-grid">
+        <div class="field">
+          <label class="required">标签</label>
+          <input class="input" placeholder="如：启用">
+        </div>
+        <div class="field">
+          <label class="required">键值</label>
+          <input class="input" placeholder="如：active">
+        </div>
+        <div class="field">
+          <label>标签样式</label>
+          <div class="select">success <span class="caret">▾</span></div>
+        </div>
+        <div class="field">
+          <label>排序</label>
+          <input class="input" value="10">
+        </div>
+        <div class="field span-2">
+          <label>状态</label>
+          <div class="select">启用 <span class="caret">▾</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="drawer-foot">
+      <button class="btn" onclick="closeOverlay('dictItemDrawer')">取消</button>
+      <button class="btn btn-primary" onclick="closeOverlay('dictItemDrawer')">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 参数抽屉 ==================== -->
+<div class="overlay" id="paramDrawer" onclick="maskClose(event, 'paramDrawer')">
+  <div class="drawer" style="width:520px;" onclick="event.stopPropagation()">
+    <div class="drawer-head">
+      <div class="drawer-title">编辑参数</div>
+      <button class="icon-btn drawer-close" onclick="closeOverlay('paramDrawer')">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-grid">
+        <div class="field">
+          <label class="required">参数名称</label>
+          <input class="input" value="用户初始密码">
+        </div>
+        <div class="field">
+          <label class="required">参数键名</label>
+          <div class="readonly-value cell-mono">sys.user.init_password</div>
+        </div>
+        <div class="field span-2">
+          <label class="required">参数值</label>
+          <div class="secret-row">
+            <input class="input" type="password" value="LingSense@2026">
+            <button class="btn btn-sm">显示</button>
+          </div>
+          <div class="form-tip">8–64 字符，至少一个字母和一个数字；密钥参数列表返回 ******</div>
+        </div>
+        <div class="field">
+          <label>类型</label>
+          <div class="select">string <span class="caret">▾</span></div>
+        </div>
+        <div class="field">
+          <label>系统内置</label>
+          <div class="readonly-value">是（仅超级管理员可修改）</div>
+        </div>
+        <div class="field span-2">
+          <label>备注</label>
+          <textarea class="textarea">新建用户或重置密码时，未填写密码则使用该值。</textarea>
+        </div>
+      </div>
+    </div>
+    <div class="drawer-foot">
+      <button class="btn" onclick="closeOverlay('paramDrawer')">取消</button>
+      <button class="btn btn-primary" onclick="closeOverlay('paramDrawer')">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== 菜单抽屉 ==================== -->
+<div class="overlay" id="menuDrawer" onclick="maskClose(event, 'menuDrawer')">
+  <div class="drawer" style="width:560px;" onclick="event.stopPropagation()">
+    <div class="drawer-head">
+      <div class="drawer-title">新增菜单</div>
+      <button class="icon-btn drawer-close" onclick="closeOverlay('menuDrawer')">×</button>
+    </div>
+    <div class="drawer-body">
+      <div class="form-grid">
+        <div class="field span-2">
+          <label>上级菜单</label>
+          <div class="select">系统管理 <span class="caret">▾</span></div>
+        </div>
+        <div class="field span-2">
+          <label class="required">菜单类型</label>
+          <div style="display:flex;gap:18px;padding:6px 0;">
+            <span class="checkbox"><i></i>目录</span>
+            <span class="checkbox checked"><i></i>页面</span>
+            <span class="checkbox"><i></i>按钮</span>
+          </div>
+        </div>
+        <div class="field">
+          <label class="required">菜单名称</label>
+          <input class="input" placeholder="如：用户管理">
+        </div>
+        <div class="field">
+          <label>英文名</label>
+          <input class="input" placeholder="Users">
+        </div>
+        <div class="field">
+          <label class="required">路由</label>
+          <input class="input" placeholder="/system/user">
+        </div>
+        <div class="field">
+          <label class="required">组件</label>
+          <input class="input" placeholder="/system/user/index.vue">
+          <div class="form-tip">必须来自前端已注册组件</div>
+        </div>
+        <div class="field">
+          <label class="required">权限码</label>
+          <input class="input cell-mono" placeholder="sys_user_read">
+        </div>
+        <div class="field">
+          <label>图标</label>
+          <div class="select">icon-park-outline:user <span class="caret">▾</span></div>
+        </div>
+        <div class="field">
+          <label>排序</label>
+          <input class="input" value="10">
+        </div>
+        <div class="field">
+          <label>状态</label>
+          <div class="select">启用 <span class="caret">▾</span></div>
+        </div>
+        <div class="field">
+          <label>菜单可见</label>
+          <div style="padding-top:6px;"><span class="switch"></span><span class="switch-label">显示</span></div>
+        </div>
+        <div class="field">
+          <label>页面缓存</label>
+          <div style="padding-top:6px;"><span class="switch off"></span><span class="switch-label">关闭</span></div>
+        </div>
+      </div>
+      <div class="legend">
+        <span><i class="orange"></i>按钮类型隐藏路由/组件/图标字段，只保留权限码</span>
+      </div>
+    </div>
+    <div class="drawer-foot">
+      <button class="btn" onclick="closeOverlay('menuDrawer')">取消</button>
+      <button class="btn btn-primary" onclick="closeOverlay('menuDrawer')">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const titles = {
+    user: '用户管理',
+    dept: '部门管理',
+    role: '角色管理',
+    position: '岗位管理',
+    dict: '字典管理',
+    param: '参数管理',
+    menu: '菜单管理'
+  };
+
+  function showScreen(name) {
+    document.querySelectorAll('.screen').forEach(function (screen) {
+      screen.classList.toggle('active', screen.dataset.screen === name);
+    });
+    document.querySelectorAll('.nav-item[data-nav]').forEach(function (item) {
+      item.classList.toggle('active', item.dataset.nav === name);
+    });
+    var title = titles[name] || '用户管理';
+    var crumb = document.getElementById('crumbCurrent');
+    var tab = document.getElementById('currentTab');
+    if (crumb) crumb.textContent = title;
+    if (tab) tab.textContent = title;
+    closeAllOverlays();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function enterApp() {
+    document.getElementById('loginScreen').classList.remove('active');
+    document.getElementById('appShell').classList.remove('hidden');
+    showScreen('user');
+  }
+
+  function showLogin() {
+    closeAllOverlays();
+    document.getElementById('appShell').classList.add('hidden');
+    document.getElementById('loginScreen').classList.add('active');
+  }
+
+  function openOverlay(id) {
+    var el = document.getElementById(id);
+    if (el) el.classList.add('open');
+  }
+
+  function closeOverlay(id) {
+    var el = document.getElementById(id);
+    if (el) el.classList.remove('open');
+  }
+
+  function closeAllOverlays() {
+    document.querySelectorAll('.overlay.open').forEach(function (el) {
+      el.classList.remove('open');
+    });
+  }
+
+  function maskClose(event, id) {
+    if (event.target && event.target.id === id) closeOverlay(id);
+  }
+
+  function toggleAnno(button) {
+    var hidden = document.body.classList.toggle('hide-anno');
+    if (button) button.textContent = hidden ? '显示标注' : '隐藏标注';
+  }
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') closeAllOverlays();
+  });
+</script>
+</body>
+</html>

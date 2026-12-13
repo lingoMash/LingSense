@@ -1,8 +1,8 @@
 //! 审计日志写入与按范围读取。
 
 use chrono::{DateTime, Utc};
+use lingsense_core::id::SnowflakeId;
 use serde_json::Value;
-use uuid::Uuid;
 
 use super::Repository;
 use crate::db::Database;
@@ -50,7 +50,7 @@ impl SysAuditEntry {
 #[derive(Debug, Clone)]
 pub struct SysAuditLog {
     /// 审计记录 ID。
-    pub id: Uuid,
+    pub id: SnowflakeId,
     /// 操作者。
     pub actor: String,
     /// 动作标识。
@@ -84,14 +84,14 @@ impl<'a> SysAuditRepository<'a> {
     }
 
     /// 追加一条审计事件，返回记录 ID。
-    pub async fn record(&self, entry: SysAuditEntry) -> Result<Uuid, StoreError> {
-        let id = Uuid::now_v7();
+    pub async fn record(&self, entry: SysAuditEntry) -> Result<SnowflakeId, StoreError> {
+        let id = self.inner.ids().next_id();
         sqlx::query(
             "INSERT INTO sys_audit_logs (id, workspace_id, actor, action, target, detail_json)
              VALUES ($1, $2, $3, $4, $5, $6)",
         )
-        .bind(id)
-        .bind(self.inner.scope().workspace_id())
+        .bind(id.as_i64())
+        .bind(self.inner.scope().workspace_id().as_i64())
         .bind(&entry.actor)
         .bind(&entry.action)
         .bind(entry.target.as_deref())
@@ -110,7 +110,7 @@ impl<'a> SysAuditRepository<'a> {
              ORDER BY created_at DESC, id DESC
              LIMIT $2",
         )
-        .bind(self.inner.scope().workspace_id())
+        .bind(self.inner.scope().workspace_id().as_i64())
         .bind(limit.clamp(1, 500))
         .fetch_all(self.inner.pool())
         .await?;
@@ -121,7 +121,7 @@ impl<'a> SysAuditRepository<'a> {
 /// `sys_audit_logs` 行映射。
 #[derive(sqlx::FromRow)]
 struct SysAuditLogRow {
-    id: Uuid,
+    id: i64,
     actor: String,
     action: String,
     target: Option<String>,
@@ -132,7 +132,7 @@ struct SysAuditLogRow {
 impl From<SysAuditLogRow> for SysAuditLog {
     fn from(row: SysAuditLogRow) -> Self {
         Self {
-            id: row.id,
+            id: SnowflakeId::from(row.id),
             actor: row.actor,
             action: row.action,
             target: row.target,

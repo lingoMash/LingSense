@@ -3,20 +3,20 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use lingsense_core::id::SnowflakeId;
 use lingsense_core::kv::{KvError, KvStore};
 use serde_json::Value;
-use uuid::Uuid;
 
 /// 内存 KV。
 #[derive(Default)]
 pub struct MemoryKv {
-    values: Mutex<HashMap<(Uuid, String, String), Value>>,
+    values: Mutex<HashMap<(SnowflakeId, String, String), Value>>,
 }
 
 impl KvStore for MemoryKv {
     fn get(
         &self,
-        workspace_id: Uuid,
+        workspace_id: SnowflakeId,
         package_id: &str,
         key: &str,
     ) -> Result<Option<Value>, KvError> {
@@ -30,7 +30,7 @@ impl KvStore for MemoryKv {
 
     fn set(
         &self,
-        workspace_id: Uuid,
+        workspace_id: SnowflakeId,
         package_id: &str,
         key: &str,
         value: Value,
@@ -42,7 +42,12 @@ impl KvStore for MemoryKv {
         Ok(())
     }
 
-    fn delete(&self, workspace_id: Uuid, package_id: &str, key: &str) -> Result<bool, KvError> {
+    fn delete(
+        &self,
+        workspace_id: SnowflakeId,
+        package_id: &str,
+        key: &str,
+    ) -> Result<bool, KvError> {
         Ok(self
             .values
             .lock()
@@ -53,7 +58,7 @@ impl KvStore for MemoryKv {
 
     fn list(
         &self,
-        workspace_id: Uuid,
+        workspace_id: SnowflakeId,
         package_id: &str,
         prefix: Option<&str>,
     ) -> Result<Vec<String>, KvError> {

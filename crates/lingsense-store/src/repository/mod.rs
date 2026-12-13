@@ -4,21 +4,53 @@
 //! [`WorkspaceScope`] 的 Repository 发起（PLAN §6、AGENTS 02-permissions）。
 
 mod audit;
+mod dept;
+mod dict;
 mod kv;
+mod menu;
+mod param;
+mod position;
+mod role;
 mod usage;
+mod user;
 mod workspace;
 
 pub use audit::{SysAuditEntry, SysAuditLog, SysAuditRepository};
+pub use dept::{SysDepartment, SysDepartmentInput, SysDepartmentRepository};
+pub use dict::{SysDictItem, SysDictItemInput, SysDictRepository, SysDictType, SysDictTypeInput};
 pub use kv::SysToolKvRepository;
+pub use menu::{SysMenu, SysMenuInput, SysMenuRepository};
+pub use param::{SysParameter, SysParameterInput, SysParameterRepository};
+pub use position::{SysPosition, SysPositionInput, SysPositionRepository};
+pub use role::{SysRole, SysRoleDetail, SysRoleGrant, SysRoleInput, SysRoleRef, SysRoleRepository};
 pub use usage::{SysUsageRecordInput, SysUsageRepository};
+pub use user::{
+    SysPositionSummary, SysUser, SysUserDetail, SysUserInput, SysUserListFilter, SysUserListItem,
+    SysUserRepository, SysUserUpdate,
+};
 pub use workspace::{SysWorkspace, SysWorkspaceRepository};
 
+use lingsense_core::id::IdGenerator;
 use sqlx::PgPool;
 
+use crate::cache::Cache;
 use crate::db::Database;
 use crate::scope::WorkspaceScope;
 
+/// 条件写结果：调用方据此映射 404 与 409。
+#[derive(Debug, PartialEq, Eq)]
+pub enum WriteResult<T> {
+    /// 写入成功。
+    Ok(T),
+    /// 目标不存在或不属于当前工作区。
+    NotFound,
+    /// 版本冲突或状态不允许。
+    Conflict,
+}
+
 /// Repository 公共状态：一个连接池加一个不可变范围条件。
+///
+/// 业务缓存挂在 [`Database`] 上，装配根一次性接入后所有 Repository 自动生效。
 pub(crate) struct Repository<'a> {
     database: &'a Database,
     scope: WorkspaceScope,
@@ -32,11 +64,41 @@ impl<'a> Repository<'a> {
         }
     }
 
+    pub(crate) fn cache(&self) -> Option<&Cache> {
+        self.database.cache()
+    }
+
     pub(crate) fn pool(&self) -> &PgPool {
         self.database.pool()
+    }
+
+    pub(crate) fn ids(&self) -> &IdGenerator {
+        self.database.ids()
     }
 
     pub(crate) fn scope(&self) -> WorkspaceScope {
         self.scope
     }
+}
+
+/// 在业务事务内追加审计；密码、令牌与密钥值不得出现在 detail。
+pub(crate) async fn insert_audit(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    workspace_id: lingsense_core::id::SnowflakeId,
+    id: lingsense_core::id::SnowflakeId,
+    entry: &SysAuditEntry,
+) -> Result<(), crate::error::StoreError> {
+    sqlx::query(
+        "INSERT INTO sys_audit_logs (id, workspace_id, actor, action, target, detail_json)
+         VALUES ($1, $2, $3, $4, $5, $6)",
+    )
+    .bind(id.as_i64())
+    .bind(workspace_id.as_i64())
+    .bind(&entry.actor)
+    .bind(&entry.action)
+    .bind(entry.target.as_deref())
+    .bind(&entry.detail)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }

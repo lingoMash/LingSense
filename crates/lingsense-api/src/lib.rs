@@ -2,6 +2,7 @@
 //!
 //! 前端直调与 run 通道共用同一套 Schema、权限、限额与审计（PLAN §3.3）。
 
+pub mod auth;
 pub mod error;
 pub mod health;
 pub mod locale;
@@ -9,6 +10,8 @@ pub mod metrics;
 pub mod openapi;
 pub mod request_id;
 pub mod scripts;
+pub mod system;
+pub mod ui;
 
 use std::sync::Arc;
 
@@ -16,6 +19,7 @@ use axum::Router;
 use axum::extract::Extension;
 use axum::middleware;
 use axum::routing::{get, post};
+use lingsense_auth::AuthService;
 use lingsense_core::error::ErrorCode;
 use lingsense_mq::Nats;
 use lingsense_rhai::ScriptRuntime;
@@ -39,6 +43,8 @@ pub struct AppState {
     pub blob: BlobClient,
     /// 脚本运行时。
     pub scripts: Arc<ScriptRuntime>,
+    /// 认证服务。
+    pub auth: Arc<dyn AuthService>,
     /// 单个就绪探针的超时时间。
     pub probe_timeout: std::time::Duration,
     /// Prometheus 渲染句柄。
@@ -47,16 +53,23 @@ pub struct AppState {
 
 /// 组装全部路由：所有响应都带 `x-request-id`，未匹配路由返回统一错误信封。
 pub fn router(state: AppState) -> Router {
+    let ids = state.database.id_generator();
     Router::new()
         .route("/healthz", get(health::healthz))
         .route("/readyz", get(health::readyz))
         .route("/metrics", get(metrics::export))
         .route("/api-docs/openapi.json", get(openapi::openapi_json))
-        .route("/api/v1/ui/navigation", get(scripts::navigation))
+        .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/logout", post(auth::logout))
+        .route("/api/v1/auth/change-password", post(auth::change_password))
+        .route("/api/v1/me", get(auth::me))
+        .route("/api/v1/ui/navigation", get(ui::navigation))
+        .route("/api/v1/ui/dicts/{code}", get(ui::dict_items))
+        .merge(system::router())
         .route("/api/v1/scripts", get(scripts::list))
         .route("/api/v1/scripts/{id}/invoke", post(scripts::invoke))
         .fallback(not_found)
-        .layer(middleware::from_fn(request_id::layer))
+        .layer(middleware::from_fn_with_state(ids, request_id::layer))
         .with_state(state)
 }
 

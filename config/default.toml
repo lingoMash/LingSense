@@ -5,12 +5,18 @@
 bind = "0.0.0.0:8080"
 probe_timeout_ms = 2000
 
+[id]
+# 雪花 ID 节点号：部署内必须唯一，取值 0..=1023。
+node_id = 0
+
 [database]
 url = "postgres://lemon:lemon@wslpc:5432/lingsense"
 max_connections = 10
 
 [redis]
 url = "redis://:123123@wslpc:6379"
+# 业务缓存统一过期时间（秒）；会话等强一致数据不受此值影响。
+cache_ttl_seconds = 300
 
 [nats]
 url = "nats://lemon:lemon@wslpc:4222"
@@ -36,3 +42,11 @@ api_key = ""
 dir = "scripts"
 timeout_ms = 5000
 max_operations = 200000
+
+[auth]
+# 普通登录会话有效期（分钟）与「记住我」有效期（天）。
+session_ttl_minutes = 720
+remember_ttl_days = 30
+# 登录失败限流：窗口内失败次数上限与窗口长度（分钟）。
+login_max_failures = 5
+login_failure_window_minutes = 15

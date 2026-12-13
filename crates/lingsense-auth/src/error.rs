@@ -100,7 +100,7 @@ mod tests {
             ),
             (
                 AuthError::Forbidden {
-                    tool: ToolCode::SYS_USER_MANAGE,
+                    tool: ToolCode::SYS_USER_UPDATE,
                     resource: "user:1".to_owned(),
                     reason: DenyReason::MissingTool,
                 },

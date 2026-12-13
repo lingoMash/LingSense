@@ -30,7 +30,7 @@ impl<'a> SysToolKvRepository<'a> {
              FROM sys_tool_kv
              WHERE workspace_id = $1 AND package_id = $2 AND key = $3",
         )
-        .bind(self.inner.scope().workspace_id())
+        .bind(self.inner.scope().workspace_id().as_i64())
         .bind(package_id)
         .bind(key)
         .fetch_optional(self.inner.pool())
@@ -46,7 +46,7 @@ impl<'a> SysToolKvRepository<'a> {
              ON CONFLICT (workspace_id, package_id, key)
              DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = now()",
         )
-        .bind(self.inner.scope().workspace_id())
+        .bind(self.inner.scope().workspace_id().as_i64())
         .bind(package_id)
         .bind(key)
         .bind(value)
@@ -61,7 +61,7 @@ impl<'a> SysToolKvRepository<'a> {
             "DELETE FROM sys_tool_kv
              WHERE workspace_id = $1 AND package_id = $2 AND key = $3",
         )
-        .bind(self.inner.scope().workspace_id())
+        .bind(self.inner.scope().workspace_id().as_i64())
         .bind(package_id)
         .bind(key)
         .execute(self.inner.pool())
@@ -85,7 +85,7 @@ impl<'a> SysToolKvRepository<'a> {
              ORDER BY key
              LIMIT $4",
         )
-        .bind(self.inner.scope().workspace_id())
+        .bind(self.inner.scope().workspace_id().as_i64())
         .bind(package_id)
         .bind(prefix)
         .bind(MAX_LIST_KEYS)

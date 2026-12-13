@@ -21,6 +21,7 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 lingsense-api.workspace = true
+lingsense-auth.workspace = true
 lingsense-core.workspace = true
 lingsense-llm.workspace = true
 lingsense-mq.workspace = true

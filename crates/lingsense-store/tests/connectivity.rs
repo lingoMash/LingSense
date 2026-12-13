@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use lingsense_core::id::IdGenerator;
 use lingsense_store::{BlobClient, Database};
 use sqlx::Connection;
 
@@ -25,7 +26,9 @@ async fn connects_to_postgres() {
         .expect("直连查询失败");
     drop(connection);
 
-    let database = Database::connect(&url, 2).await.expect("创建连接池失败");
+    let database = Database::connect(&url, 2, IdGenerator::new(0).expect("valid node id"))
+        .await
+        .expect("创建连接池失败");
     let status = database.migrate().await.expect("执行迁移失败");
     assert!(status.applied >= 1, "至少应应用首个迁移");
     assert!(status.latest_version > 0, "迁移版本应大于 0");

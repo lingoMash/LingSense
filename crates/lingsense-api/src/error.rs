@@ -34,6 +34,27 @@ impl ApiError {
         self.0 = self.0.with_retryable(retryable);
         self
     }
+
+    /// 把数据访问层错误映射为对外错误。
+    pub fn from_store(
+        request_id: &RequestId,
+        locale: Locale,
+        error: lingsense_store::StoreError,
+    ) -> Self {
+        use lingsense_store::StoreError;
+        match error {
+            StoreError::Invalid(message) => {
+                Self::new(request_id, ErrorCode::InvalidArguments, locale)
+                    .with_details(serde_json::json!({ "reason": message }))
+            }
+            StoreError::Conflict(message) => Self::new(request_id, ErrorCode::Conflict, locale)
+                .with_details(serde_json::json!({ "reason": message })),
+            other => {
+                tracing::error!(error = %other, "data access failed");
+                Self::new(request_id, ErrorCode::Internal, locale)
+            }
+        }
+    }
 }
 
 impl IntoResponse for ApiError {

@@ -4,6 +4,7 @@
 //! `DATABASE_URL=postgres://lemon:lemon@localhost:5432/lingsense \
 //!  cargo test -p lingsense-store --test repository -- --ignored`
 
+use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
 use lingsense_store::{
     Database, PgScriptKv, SysAuditEntry, SysAuditRepository, SysToolKvRepository,
@@ -11,7 +12,6 @@ use lingsense_store::{
 };
 use serde_json::json;
 use sqlx::Connection;
-use uuid::Uuid;
 
 const DEFAULT_URL: &str = "postgres://lemon:lemon@localhost:5432/lingsense";
 
@@ -19,10 +19,23 @@ fn database_url() -> String {
     std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_URL.to_owned())
 }
 
+/// 进程内共享的生成器，保证同一测试进程内 ID 不重复。
+fn ids() -> IdGenerator {
+    use std::sync::OnceLock;
+
+    static IDS: OnceLock<IdGenerator> = OnceLock::new();
+    IDS.get_or_init(|| IdGenerator::new(0).expect("valid node id"))
+        .clone()
+}
+
+fn next_id() -> SnowflakeId {
+    ids().next_id()
+}
+
 #[tokio::test]
 #[ignore = "需要本地 PostgreSQL"]
 async fn migrations_are_idempotent() {
-    let database = Database::connect(&database_url(), 5)
+    let database = Database::connect(&database_url(), 5, ids())
         .await
         .expect("创建连接池失败");
 
@@ -38,10 +51,10 @@ async fn migrations_are_idempotent() {
 #[ignore = "需要本地 PostgreSQL"]
 async fn concurrent_migrations_apply_each_version_once() {
     let url = database_url();
-    let first = Database::connect(&url, 2)
+    let first = Database::connect(&url, 2, ids())
         .await
         .expect("创建首个连接池失败");
-    let second = Database::connect(&url, 2)
+    let second = Database::connect(&url, 2, ids())
         .await
         .expect("创建第二个连接池失败");
 
@@ -68,15 +81,17 @@ async fn concurrent_migrations_apply_each_version_once() {
 #[ignore = "需要本地 PostgreSQL"]
 async fn workspace_scope_isolates_reads_and_writes() {
     let url = database_url();
-    let database = Database::connect(&url, 5).await.expect("创建连接池失败");
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
     database.migrate().await.expect("迁移失败");
 
-    let other_workspace = Uuid::now_v7();
+    let other_workspace = next_id();
     let mut connection = sqlx::PgConnection::connect(&url)
         .await
         .expect("直连 PostgreSQL 失败");
     sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, $2)")
-        .bind(other_workspace)
+        .bind(other_workspace.as_i64())
         .bind("scope-test")
         .execute(&mut connection)
         .await
@@ -136,12 +151,12 @@ async fn workspace_scope_isolates_reads_and_writes() {
 
     // sys_audit_logs 对 workspace 是 RESTRICT，先清审计再删测试工作区。
     sqlx::query("DELETE FROM sys_audit_logs WHERE workspace_id = $1")
-        .bind(other_workspace)
+        .bind(other_workspace.as_i64())
         .execute(&mut connection)
         .await
         .expect("清理测试审计失败");
     sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
-        .bind(other_workspace)
+        .bind(other_workspace.as_i64())
         .execute(&mut connection)
         .await
         .expect("清理测试工作区失败");
@@ -151,15 +166,17 @@ async fn workspace_scope_isolates_reads_and_writes() {
 #[ignore = "需要本地 PostgreSQL"]
 async fn kv_roundtrip_and_blocking_bridge_are_scoped() {
     let url = database_url();
-    let database = Database::connect(&url, 5).await.expect("创建连接池失败");
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
     database.migrate().await.expect("迁移失败");
 
-    let other_workspace = Uuid::now_v7();
+    let other_workspace = next_id();
     let mut connection = sqlx::PgConnection::connect(&url)
         .await
         .expect("直连 PostgreSQL 失败");
     sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, $2)")
-        .bind(other_workspace)
+        .bind(other_workspace.as_i64())
         .bind("kv-test")
         .execute(&mut connection)
         .await
@@ -169,7 +186,7 @@ async fn kv_roundtrip_and_blocking_bridge_are_scoped() {
     let other_scope = WorkspaceScope::new(other_workspace);
     let default_kv = SysToolKvRepository::new(&database, &default_scope);
     let other_kv = SysToolKvRepository::new(&database, &other_scope);
-    let package = format!("test.kv.{}", Uuid::now_v7());
+    let package = format!("test.kv.{}", next_id());
 
     default_kv
         .set(&package, "alpha", &json!({ "value": 1 }))
@@ -233,13 +250,13 @@ async fn kv_roundtrip_and_blocking_bridge_are_scoped() {
             .expect("删除 KV 失败")
     );
     sqlx::query("DELETE FROM sys_tool_kv WHERE workspace_id IN ($1, $2)")
-        .bind(default_scope.workspace_id())
-        .bind(other_workspace)
+        .bind(default_scope.workspace_id().as_i64())
+        .bind(other_workspace.as_i64())
         .execute(&mut connection)
         .await
         .expect("清理 KV 失败");
     sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
-        .bind(other_workspace)
+        .bind(other_workspace.as_i64())
         .execute(&mut connection)
         .await
         .expect("清理测试工作区失败");
@@ -249,7 +266,9 @@ async fn kv_roundtrip_and_blocking_bridge_are_scoped() {
 #[ignore = "需要本地 PostgreSQL"]
 async fn authz_base_migration_supports_chinese_username_and_multi_roles() {
     let url = database_url();
-    let database = Database::connect(&url, 5).await.expect("创建连接池失败");
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
     database.migrate().await.expect("迁移失败");
 
     let mut connection = sqlx::PgConnection::connect(&url)
@@ -278,19 +297,24 @@ async fn authz_base_migration_supports_chinese_username_and_multi_roles() {
     assert_eq!(email_nullable, "YES", "邮箱应为可选");
 
     let admin_tools: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM sys_role_tools
-         WHERE workspace_id = $1 AND role = 'admin' AND tool_code = '*'",
+        "SELECT count(*) FROM sys_role_tools AS role_tool
+         JOIN sys_roles AS role
+           ON role.workspace_id = role_tool.workspace_id AND role.id = role_tool.role_id
+         WHERE role_tool.workspace_id = $1 AND role.code = 'admin' AND role_tool.tool_code = '*'",
     )
-    .bind(workspace_id)
+    .bind(workspace_id.as_i64())
     .fetch_one(&mut connection)
     .await
     .expect("查询 admin 授权失败");
     assert_eq!(admin_tools, 1, "admin 应拥有通配授权");
 
     let member_tools: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM sys_role_tools WHERE workspace_id = $1 AND role = 'member'",
+        "SELECT count(*) FROM sys_role_tools AS role_tool
+         JOIN sys_roles AS role
+           ON role.workspace_id = role_tool.workspace_id AND role.id = role_tool.role_id
+         WHERE role_tool.workspace_id = $1 AND role.code = 'member'",
     )
-    .bind(workspace_id)
+    .bind(workspace_id.as_i64())
     .fetch_one(&mut connection)
     .await
     .expect("查询 member 授权失败");
@@ -299,74 +323,88 @@ async fn authz_base_migration_supports_chinese_username_and_multi_roles() {
     let triggers: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_trigger
          WHERE NOT tgisinternal
-           AND tgname IN ('sys_member_roles_bump_authz', 'sys_role_tools_bump_authz')",
+           AND tgname IN (
+               'sys_member_roles_bump_authz',
+               'sys_role_tools_bump_authz',
+               'sys_role_menus_bump_authz',
+               'sys_role_depts_bump_authz',
+               'sys_roles_bump_authz'
+           )",
     )
     .fetch_one(&mut connection)
     .await
     .expect("查询授权版本触发器失败");
-    assert_eq!(triggers, 2, "角色与工具授权变更应递增 authz_version");
+    assert_eq!(triggers, 5, "授权相关变更应递增 authz_version");
 
-    let user_id = Uuid::now_v7();
+    let user_id = next_id();
     let username = format!("测试用户{user_id}");
     sqlx::query(
-        "INSERT INTO sys_users (id, username, display_name, email, password_hash)
+        "INSERT INTO sys_users (id, username, nickname, email, password_hash)
          VALUES ($1, $2, '测试用户', NULL, 'test')",
     )
-    .bind(user_id)
+    .bind(user_id.as_i64())
     .bind(&username)
     .execute(&mut connection)
     .await
     .expect("中文用户名应可写入");
 
     let before: i64 = sqlx::query_scalar("SELECT authz_version FROM sys_workspaces WHERE id = $1")
-        .bind(workspace_id)
+        .bind(workspace_id.as_i64())
         .fetch_one(&mut connection)
         .await
         .expect("读取授权版本失败");
 
     sqlx::query(
-        "INSERT INTO sys_member_roles (workspace_id, user_id, role) VALUES ($1, $2, 'member')",
+        "INSERT INTO sys_member_roles (workspace_id, user_id, role_id)
+         SELECT $1, $2, id FROM sys_roles
+         WHERE workspace_id = $1 AND code = 'member'",
     )
-    .bind(workspace_id)
-    .bind(user_id)
+    .bind(workspace_id.as_i64())
+    .bind(user_id.as_i64())
     .execute(&mut connection)
     .await
     .expect("写入角色失败");
     sqlx::query(
-        "INSERT INTO sys_member_roles (workspace_id, user_id, role) VALUES ($1, $2, 'viewer')",
+        "INSERT INTO sys_member_roles (workspace_id, user_id, role_id)
+         SELECT $1, $2, id FROM sys_roles
+         WHERE workspace_id = $1 AND code = 'viewer'",
     )
-    .bind(workspace_id)
-    .bind(user_id)
+    .bind(workspace_id.as_i64())
+    .bind(user_id.as_i64())
     .execute(&mut connection)
     .await
     .expect("写入第二个角色失败");
 
     let after: i64 = sqlx::query_scalar("SELECT authz_version FROM sys_workspaces WHERE id = $1")
-        .bind(workspace_id)
+        .bind(workspace_id.as_i64())
         .fetch_one(&mut connection)
         .await
         .expect("读取授权版本失败");
     assert_eq!(after, before + 2, "每个角色变更都应递增授权版本");
 
     let roles: Vec<String> = sqlx::query_scalar(
-        "SELECT role FROM sys_member_roles
-         WHERE workspace_id = $1 AND user_id = $2 ORDER BY role",
+        "SELECT role.code
+         FROM sys_member_roles AS member_role
+         JOIN sys_roles AS role
+           ON role.workspace_id = member_role.workspace_id AND role.id = member_role.role_id
+         WHERE member_role.workspace_id = $1 AND member_role.user_id = $2
+         ORDER BY role.code",
     )
-    .bind(workspace_id)
-    .bind(user_id)
+    .bind(workspace_id.as_i64())
+    .bind(user_id.as_i64())
     .fetch_all(&mut connection)
     .await
     .expect("读取多角色失败");
     assert_eq!(roles, vec!["member".to_owned(), "viewer".to_owned()]);
 
     sqlx::query("DELETE FROM sys_member_roles WHERE workspace_id = $1 AND user_id = $2")
-        .bind(workspace_id)
-        .bind(user_id)
+        .bind(workspace_id.as_i64())
+        .bind(user_id.as_i64())
         .execute(&mut connection)
         .await
         .expect("清理角色失败");
     sqlx::query("DELETE FROM sys_users WHERE id = $1")
-        .bind(user_id)
+        .bind(user_id.as_i64())
         .execute(&mut connection)
         .await
         .expect("清理用户失败");

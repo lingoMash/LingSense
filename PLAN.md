@@ -63,14 +63,15 @@
 ### 3.1 已落地
 
 - **基础设施**：11 个 crate 的 workspace；配置三层覆盖；PG 迁移 `sys_*`；Redis / NATS JetStream / MinIO；`/healthz` `/readyz` `/metrics`；request_id 与双语错误信封；OpenAPI JSON。
-- **脚本平台**：manifest 校验、依赖排序、限额 / 超时、Host API（log / json / time / uuid / platform / kv / script / ui）、跨脚本调用、系统脚本注册菜单与页面、UI Schema。
+- **脚本平台**：manifest 校验、依赖排序、限额 / 超时、Host API（log / json / time / id / platform / kv / script / ui）、跨脚本调用、系统脚本注册菜单与页面、UI Schema。
 - **HTTP**：`/api/v1/ui/navigation`、`/api/v1/scripts`、`/api/v1/scripts/{id}/invoke`、`/spike/chat`。
 - **前端**：动态导航、通用脚本页（form / json）、Schema 渲染、showcase、状态页、spike 对话、中英双语。
+- **身份与权限（P1）**：登录 / opaque token + Redis 会话；动态角色、部门、岗位、字典、参数、菜单；菜单/按钮权限码；超级管理员；数据范围；用户/部门/角色/岗位/字典/参数/菜单管理台；写操作审计。
 - **示例**：6 个脚本包，前端表单 → 脚本 → 跨脚本 → KV 全链路已通。
 
 ### 3.2 缺口
 
-- **身份与权限**：有表无代码；无登录 / 会话 / 工具授权判定；审计未接业务；开发期免登录。
+- **身份与权限**：P1 已完成登录、会话、动态角色、部门、岗位、字典、参数、菜单、按钮权限与超级管理员；剩余：审计查询页面、强制改密、SSO（后置）。
 - **包治理**：脚本从文件系统直接加载；无版本、发布、回滚、测试命令。
 - **AI 入口**：无 MCP / 工具 API；`/spike/chat` 只是模型流式验证。
 - **交付**：前端未内嵌；`web/`、`scripts/` 未提交；CI 只覆盖 Rust。
