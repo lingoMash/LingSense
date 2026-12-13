@@ -244,3 +244,130 @@ async fn kv_roundtrip_and_blocking_bridge_are_scoped() {
         .await
         .expect("清理测试工作区失败");
 }
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn authz_base_migration_supports_chinese_username_and_multi_roles() {
+    let url = database_url();
+    let database = Database::connect(&url, 5).await.expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    let workspace_id = WorkspaceScope::bootstrap().workspace_id();
+
+    let role_column: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'sys_memberships'
+           AND column_name = 'role'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询 memberships.role 失败");
+    assert_eq!(role_column, 0, "角色应迁移到 sys_member_roles");
+
+    let email_nullable: String = sqlx::query_scalar(
+        "SELECT is_nullable FROM information_schema.columns
+         WHERE table_name = 'sys_users' AND column_name = 'email'",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询 email 可空性失败");
+    assert_eq!(email_nullable, "YES", "邮箱应为可选");
+
+    let admin_tools: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_role_tools
+         WHERE workspace_id = $1 AND role = 'admin' AND tool_code = '*'",
+    )
+    .bind(workspace_id)
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询 admin 授权失败");
+    assert_eq!(admin_tools, 1, "admin 应拥有通配授权");
+
+    let member_tools: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_role_tools WHERE workspace_id = $1 AND role = 'member'",
+    )
+    .bind(workspace_id)
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询 member 授权失败");
+    assert!(member_tools > 0, "member 应有默认工具授权");
+
+    let triggers: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_trigger
+         WHERE NOT tgisinternal
+           AND tgname IN ('sys_member_roles_bump_authz', 'sys_role_tools_bump_authz')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询授权版本触发器失败");
+    assert_eq!(triggers, 2, "角色与工具授权变更应递增 authz_version");
+
+    let user_id = Uuid::now_v7();
+    let username = format!("测试用户{user_id}");
+    sqlx::query(
+        "INSERT INTO sys_users (id, username, display_name, email, password_hash)
+         VALUES ($1, $2, '测试用户', NULL, 'test')",
+    )
+    .bind(user_id)
+    .bind(&username)
+    .execute(&mut connection)
+    .await
+    .expect("中文用户名应可写入");
+
+    let before: i64 = sqlx::query_scalar("SELECT authz_version FROM sys_workspaces WHERE id = $1")
+        .bind(workspace_id)
+        .fetch_one(&mut connection)
+        .await
+        .expect("读取授权版本失败");
+
+    sqlx::query(
+        "INSERT INTO sys_member_roles (workspace_id, user_id, role) VALUES ($1, $2, 'member')",
+    )
+    .bind(workspace_id)
+    .bind(user_id)
+    .execute(&mut connection)
+    .await
+    .expect("写入角色失败");
+    sqlx::query(
+        "INSERT INTO sys_member_roles (workspace_id, user_id, role) VALUES ($1, $2, 'viewer')",
+    )
+    .bind(workspace_id)
+    .bind(user_id)
+    .execute(&mut connection)
+    .await
+    .expect("写入第二个角色失败");
+
+    let after: i64 = sqlx::query_scalar("SELECT authz_version FROM sys_workspaces WHERE id = $1")
+        .bind(workspace_id)
+        .fetch_one(&mut connection)
+        .await
+        .expect("读取授权版本失败");
+    assert_eq!(after, before + 2, "每个角色变更都应递增授权版本");
+
+    let roles: Vec<String> = sqlx::query_scalar(
+        "SELECT role FROM sys_member_roles
+         WHERE workspace_id = $1 AND user_id = $2 ORDER BY role",
+    )
+    .bind(workspace_id)
+    .bind(user_id)
+    .fetch_all(&mut connection)
+    .await
+    .expect("读取多角色失败");
+    assert_eq!(roles, vec!["member".to_owned(), "viewer".to_owned()]);
+
+    sqlx::query("DELETE FROM sys_member_roles WHERE workspace_id = $1 AND user_id = $2")
+        .bind(workspace_id)
+        .bind(user_id)
+        .execute(&mut connection)
+        .await
+        .expect("清理角色失败");
+    sqlx::query("DELETE FROM sys_users WHERE id = $1")
+        .bind(user_id)
+        .execute(&mut connection)
+        .await
+        .expect("清理用户失败");
+}
