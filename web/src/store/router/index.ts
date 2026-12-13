@@ -17,6 +17,8 @@ interface RoutesStatus {
   scriptPages: Record<string, NavigationPage>
   /** 导航快照版本；后端重建菜单时递增。 */
   navigationVersion: number
+  /** 登录后默认落地页。 */
+  firstPagePath: string
 }
 export const useRouteStore = defineStore('route-store', {
   state: (): RoutesStatus => {
@@ -28,6 +30,7 @@ export const useRouteStore = defineStore('route-store', {
       cacheRoutes: [],
       scriptPages: {},
       navigationVersion: 0,
+      firstPagePath: '/',
     }
   },
   actions: {
@@ -83,6 +86,9 @@ export const useRouteStore = defineStore('route-store', {
       // Generate the route cache
       this.cacheRoutes = generateCacheRoutes(rowRoutes)
 
+      // 登录后默认落地到首个可见页面
+      this.firstPagePath = rowRoutes.find(route => route.menuType === 'page' && !route.hide)?.path ?? '/'
+
       this.isInitAuthRoute = true
     },
 
@@ -98,6 +104,7 @@ export const useRouteStore = defineStore('route-store', {
       router.addRoute(createRoutes(rowRoutes))
       this.menus = createMenus(rowRoutes)
       this.cacheRoutes = generateCacheRoutes(rowRoutes)
+      this.firstPagePath = rowRoutes.find(route => route.menuType === 'page' && !route.hide)?.path ?? '/'
       this.isInitAuthRoute = true
       await router.replace(current)
     },

@@ -21,7 +21,8 @@ pnpm build    # 产物 dist/，由 rust-embed 内嵌进单二进制（PLAN S10�
 ## 与后端约定
 
 - 成功响应直接返回业务 JSON；失败返回统一信封 `{ error: { code, message, request_id, retryable } }`（PLAN §7.3）。
-- 现有页面：
+- 已实现 opaque token 登录：`POST /api/v1/auth/login`，受保护接口携带 `Authorization: Bearer <token>`；开发期也需要登录，默认超级管理员由后端启动引导创建。
+- 菜单与按钮由 `GET /api/v1/ui/navigation` 与 `GET /api/v1/me` 下发；系统管理页面（用户、部门、角色、岗位、字典、参数、菜单）不再写死在 `staticRoutes`。
+- 现有平台页面：
   - `/lingsense/status`：读取 `/healthz` 与 `/readyz`，展示版本与依赖就绪状态。
   - `/lingsense/chat`：`POST /spike/chat` 的 SSE 流式对话；临时通道，S13 正式 run SSE 上线后移除。
-- 登录契约是 `/api/v1/auth/login`（S12 落地）。在此之前，`.env.dev` 中 `VITE_AUTH_BYPASS=Y` 会在开发期自动注入本地会话；生产构建保持 `N`。

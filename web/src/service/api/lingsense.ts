@@ -78,7 +78,32 @@ export interface NavigationInput {
   placeholder?: string
 }
 
-/** 已本地化的脚本页面。 */
+/** 已本地化的脚本页面绑定。 */
+export interface ScriptPageBinding {
+  script: string
+  entry: string
+  component?: string | null
+  description?: string
+  view: ScriptPageView
+  schema?: SchemaNode | null
+  inputs: NavigationInput[]
+}
+
+/** 后端下发的页面节点：数据库页面或脚本页面二选一。 */
+export interface NavigationApiPage {
+  key: string
+  menu: string | null
+  path: string
+  title: string
+  icon?: string
+  order: number
+  /** 数据库页面组件路径。 */
+  componentPath?: string | null
+  /** 脚本页面绑定。 */
+  script?: ScriptPageBinding | null
+}
+
+/** 前端内部页面定义；脚本字段已展开，兼容通用脚本宿主。 */
 export interface NavigationPage {
   key: string
   menu: string | null
@@ -95,13 +120,15 @@ export interface NavigationPage {
   /** `view = "schema"` 时后端下发的组件树。 */
   schema?: SchemaNode | null
   inputs: NavigationInput[]
+  /** 数据库页面组件路径。 */
+  componentPath?: string | null
 }
 
 /** 导航快照：菜单与页面同源，version 变化时前端应重建路由。 */
 export interface Navigation {
   version: number
   menus: NavigationMenu[]
-  pages: NavigationPage[]
+  pages: NavigationApiPage[]
 }
 
 /** 脚本目录项。 */

@@ -1,5 +1,20 @@
 .n-modal-mask {
-  backdrop-filter: blur(2px);
+  backdrop-filter: blur(6px);
+}
+
+/* 顶栏、标签栏与页脚的细描边，让浅色内容区与外壳有清晰边界。 */
+.pro-layout__nav {
+  border-bottom: 1px solid var(--pro-layout-border-color);
+}
+
+.pro-layout__tabbar {
+  border-bottom: 1px solid var(--pro-layout-border-color);
+}
+
+.pro-layout__footer {
+  font-size: 12px;
+  color: var(--pro-layout-text-color);
+  border-top: 1px solid var(--pro-layout-border-color);
 }
 
 /* 解决tabs组件不贴合下边缘问题 */
@@ -8,7 +23,7 @@
 }
 
 /* 解决二维码尺寸问题 */
-.n-qr-code{
+.n-qr-code {
   height: unset !important;
-  width: unset !important;;
+  width: unset !important;
 }

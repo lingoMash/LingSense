@@ -1,18 +1,55 @@
 import { request } from '../http'
 
-interface ILogin {
-  userName: string
-  password: string
+/** 当前用户快照。 */
+export interface AuthUser {
+  id: string
+  username: string
+  nickname: string
+  email?: string | null
+  isSuperAdmin: boolean
+  deptId?: string | null
 }
 
-/**
- * 登录：契约见 PLAN §7.2，S12 落地。
- * 后端未上线前，开发期通过 `VITE_AUTH_BYPASS` 免登录（见 guard.ts）。
- */
-export function fetchLogin(data: ILogin) {
-  const methodInstance = request.Post<Service.ResponseResult<Api.Login.Info>>('/api/v1/auth/login', data)
-  methodInstance.meta = {
-    authRole: null,
-  }
-  return methodInstance
+/** 角色摘要。 */
+export interface AuthRole {
+  id: string
+  code: string
+  name: string
+}
+
+/** 登录响应。 */
+export interface LoginResult {
+  accessToken: string
+  tokenType: string
+  expiresAt: number
+  user: AuthUser
+  roles: AuthRole[]
+  permissions: string[]
+}
+
+/** 当前用户响应。 */
+export interface MeResult {
+  user: AuthUser
+  roles: AuthRole[]
+  permissions: string[]
+}
+
+/** 登录。 */
+export function fetchLogin(data: { identifier: string, password: string, rememberMe?: boolean }) {
+  return request.Post<Service.ResponseResult<LoginResult>>('/api/v1/auth/login', data)
+}
+
+/** 登出。 */
+export function fetchLogout() {
+  return request.Post<Service.ResponseResult<null>>('/api/v1/auth/logout', {})
+}
+
+/** 当前用户与权限码。 */
+export function fetchMe() {
+  return request.Get<Service.ResponseResult<MeResult>>('/api/v1/me')
+}
+
+/** 修改自己的密码。 */
+export function changePassword(data: { currentPassword: string, newPassword: string }) {
+  return request.Post<Service.ResponseResult<null>>('/api/v1/auth/change-password', data)
 }

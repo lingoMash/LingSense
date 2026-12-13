@@ -14,8 +14,10 @@ const naiveLocale = computed(() => {
 <template>
   <n-config-provider
     class="wh-full" inline-theme-disabled :theme="appStore.colorMode === 'dark' ? darkTheme : null"
-    :locale="naiveLocale.locale" :date-locale="naiveLocale.dateLocale" :theme-overrides="appStore.theme"
+    :locale="naiveLocale.locale" :date-locale="naiveLocale.dateLocale"
+    :theme-overrides="appStore.colorMode === 'dark' ? appStore.themeDark : appStore.theme"
   >
+    <n-global-style />
     <naive-provider>
       <router-view />
       <Watermark :show-watermark="appStore.showWatermark" />

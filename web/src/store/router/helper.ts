@@ -21,6 +21,9 @@ function standardizedRoutes(route: AppRoute.RowRoute[]) {
 export function createRoutes(routes: AppRoute.RowRoute[]) {
   const { hasPermission } = usePermission()
 
+  // 登录后默认落地到首个可见页面，避免固定首页对自定义角色不可见
+  const firstPagePath = routes.find(route => route.menuType === 'page' && !route.hide)?.path ?? '/'
+
   // Structure the meta field
   let resultRouter = standardizedRoutes(routes)
 
@@ -41,7 +44,7 @@ export function createRoutes(routes: AppRoute.RowRoute[]) {
   const appRootRoute: RouteRecordRaw = {
     path: '/appRoot',
     name: 'appRoot',
-    redirect: import.meta.env.VITE_HOME_PATH,
+    redirect: firstPagePath,
     component: Layout,
     meta: {
       title: '',

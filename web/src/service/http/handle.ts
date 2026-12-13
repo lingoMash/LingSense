@@ -1,4 +1,4 @@
-import { $t } from '@/utils'
+import { $t, local } from '@/utils'
 
 /** 后端统一错误信封（PLAN §7.3）：`{ error: { code, message, request_id, retryable } }` */
 interface ErrorEnvelopeBody {
@@ -15,6 +15,12 @@ interface ErrorEnvelopeBody {
  * 后端 503（`/readyz` 核心依赖不可用）同样带就绪详情，因此把响应体一并返回给调用方。
  */
 export async function handleResponseError(response: Response): Promise<Service.RequestError> {
+  if (response.status === 401) {
+    local.remove('accessToken')
+    local.remove('userInfo')
+    if (!window.location.hash.startsWith('#/login'))
+      window.location.hash = '#/login'
+  }
   let code: Service.RequestCode = String(response.status)
   let message = $t('http.defaultTip')
   let requestId: string | undefined

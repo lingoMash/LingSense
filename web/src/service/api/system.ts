@@ -1,0 +1,501 @@
+import { request } from '../http'
+
+/** 分页结果。 */
+export interface PageResult<T> {
+  items: T[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** 角色摘要。 */
+export interface RoleBrief {
+  id: string
+  code: string
+  name: string
+}
+
+/** 岗位摘要。 */
+export interface PositionBrief {
+  id: string
+  code: string
+  name: string
+}
+
+/** 用户记录。 */
+export interface UserRecord {
+  id: string
+  username: string
+  nickname: string
+  email?: string | null
+  status: 'active' | 'disabled'
+  isSuperAdmin: boolean
+  deptId?: string | null
+  deptName?: string | null
+  roles: RoleBrief[]
+  positions: PositionBrief[]
+  version: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** 用户创建 / 更新载荷。 */
+export interface UserPayload {
+  username?: string
+  nickname: string
+  email?: string | null
+  deptId?: string | null
+  roleIds: string[]
+  positionIds: string[]
+  status: 'active' | 'disabled'
+  password?: string
+  isSuperAdmin?: boolean
+  version?: number
+}
+
+/** 部门记录。 */
+export interface DepartmentRecord {
+  id: string
+  parentId?: string | null
+  ancestors: string
+  deptType: string
+  name: string
+  nameEn?: string | null
+  sort: number
+  status: 'active' | 'disabled'
+  isSystem: boolean
+  version: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** 部门载荷。 */
+export interface DepartmentPayload {
+  parentId?: string | null
+  deptType: string
+  name: string
+  nameEn?: string | null
+  sort: number
+  status: 'active' | 'disabled'
+  version?: number
+}
+
+/** 岗位记录。 */
+export interface PositionRecord {
+  id: string
+  code: string
+  name: string
+  nameEn?: string | null
+  responsibility: string
+  sort: number
+  status: 'active' | 'disabled'
+  version: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** 岗位载荷。 */
+export interface PositionPayload {
+  code: string
+  name: string
+  nameEn?: string | null
+  responsibility: string
+  sort: number
+  status: 'active' | 'disabled'
+  version?: number
+}
+
+/** 角色记录。 */
+export interface RoleRecord {
+  id: string
+  code: string
+  name: string
+  nameEn?: string | null
+  sort: number
+  dataScope: 'all' | 'custom' | 'dept' | 'dept_and_children' | 'self'
+  status: 'active' | 'disabled'
+  isSystem: boolean
+  version: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** 角色详情。 */
+export interface RoleDetail {
+  role: RoleRecord
+  menuIds: string[]
+  deptIds: string[]
+}
+
+/** 角色载荷。 */
+export interface RolePayload {
+  code: string
+  name: string
+  nameEn?: string | null
+  sort: number
+  dataScope: RoleRecord['dataScope']
+  status: 'active' | 'disabled'
+  version?: number
+}
+
+/** 角色授权载荷。 */
+export interface RoleGrantPayload {
+  menuIds: string[]
+  dataScope: RoleRecord['dataScope']
+  deptIds: string[]
+  version: number
+}
+
+/** 字典类型。 */
+export interface DictTypeRecord {
+  id: string
+  code: string
+  name: string
+  status: 'active' | 'disabled'
+  isSystem: boolean
+  remark?: string | null
+  version: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** 字典类型载荷。 */
+export interface DictTypePayload {
+  code: string
+  name: string
+  status: 'active' | 'disabled'
+  remark?: string | null
+  version?: number
+}
+
+/** 字典项。 */
+export interface DictItemRecord {
+  id: string
+  typeId: string
+  label: string
+  value: string
+  tagType: 'default' | 'info' | 'success' | 'warning' | 'error'
+  sort: number
+  status: 'active' | 'disabled'
+  isSystem: boolean
+  version: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** 字典项载荷。 */
+export interface DictItemPayload {
+  typeId: string
+  label: string
+  value: string
+  tagType: DictItemRecord['tagType']
+  sort: number
+  status: 'active' | 'disabled'
+  version?: number
+}
+
+/** 参数记录。 */
+export interface ParameterRecord {
+  id: string
+  key: string
+  name: string
+  value: string
+  valueType: 'string' | 'number' | 'boolean' | 'json'
+  isSystem: boolean
+  isSecret: boolean
+  remark?: string | null
+  version: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** 参数载荷。 */
+export interface ParameterPayload {
+  key: string
+  name: string
+  value?: string | null
+  valueType: 'string' | 'number' | 'boolean' | 'json'
+  isSecret: boolean
+  remark?: string | null
+  version?: number
+}
+
+/** 菜单记录。 */
+export interface MenuRecord {
+  id: string
+  parentId?: string | null
+  type: 'dir' | 'page' | 'button'
+  name: string
+  nameEn?: string | null
+  path?: string | null
+  component?: string | null
+  permission?: string | null
+  icon?: string | null
+  sort: number
+  visible: boolean
+  status: 'active' | 'disabled'
+  keepAlive: boolean
+  isSystem: boolean
+  version: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** 菜单载荷。 */
+export interface MenuPayload {
+  parentId?: string | null
+  type: MenuRecord['type']
+  name: string
+  nameEn?: string | null
+  path?: string | null
+  component?: string | null
+  permission?: string | null
+  icon?: string | null
+  sort: number
+  visible: boolean
+  status: 'active' | 'disabled'
+  keepAlive: boolean
+  version?: number
+}
+
+/** 查询参数清理：空字符串与 undefined 不下发。 */
+function clean<T extends Record<string, any>>(query: T) {
+  return Object.fromEntries(
+    Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== ''),
+  )
+}
+
+/** 用户列表。 */
+export function fetchUsers(query: {
+  page?: number
+  pageSize?: number
+  keyword?: string
+  status?: string
+  deptId?: string
+}) {
+  return request.Get<Service.ResponseResult<PageResult<UserRecord>>>('/api/v1/system/users', {
+    params: clean(query),
+  })
+}
+
+/** 用户详情。 */
+export function fetchUser(id: string) {
+  return request.Get<Service.ResponseResult<UserRecord>>(`/api/v1/system/users/${id}`)
+}
+
+/** 新增用户。 */
+export function createUser(data: UserPayload) {
+  return request.Post<Service.ResponseResult<UserRecord>>('/api/v1/system/users', data)
+}
+
+/** 更新用户。 */
+export function updateUser(id: string, data: UserPayload) {
+  return request.Put<Service.ResponseResult<UserRecord>>(`/api/v1/system/users/${id}`, data)
+}
+
+/** 删除用户。 */
+export function deleteUser(id: string) {
+  return request.Delete<Service.ResponseResult<null>>(`/api/v1/system/users/${id}`)
+}
+
+/** 启停用户。 */
+export function updateUserStatus(id: string, data: { status: string, version: number }) {
+  return request.Put<Service.ResponseResult<null>>(`/api/v1/system/users/${id}/status`, data)
+}
+
+/** 重置用户密码。 */
+export function resetUserPassword(id: string, data: { password?: string, version: number }) {
+  return request.Put<Service.ResponseResult<null>>(`/api/v1/system/users/${id}/password`, data)
+}
+
+/** 部门列表（扁平）。 */
+export function fetchDepartments() {
+  return request.Get<Service.ResponseResult<DepartmentRecord[]>>('/api/v1/system/departments')
+}
+
+/** 新增部门。 */
+export function createDepartment(data: DepartmentPayload) {
+  return request.Post<Service.ResponseResult<DepartmentRecord>>('/api/v1/system/departments', data)
+}
+
+/** 更新部门。 */
+export function updateDepartment(id: string, data: DepartmentPayload) {
+  return request.Put<Service.ResponseResult<DepartmentRecord>>(`/api/v1/system/departments/${id}`, data)
+}
+
+/** 删除部门。 */
+export function deleteDepartment(id: string) {
+  return request.Delete<Service.ResponseResult<null>>(`/api/v1/system/departments/${id}`)
+}
+
+/** 岗位列表。 */
+export function fetchPositions(query: {
+  page?: number
+  pageSize?: number
+  keyword?: string
+  status?: string
+} = {}) {
+  return request.Get<Service.ResponseResult<PageResult<PositionRecord>>>('/api/v1/system/positions', {
+    params: clean(query),
+  })
+}
+
+/** 新增岗位。 */
+export function createPosition(data: PositionPayload) {
+  return request.Post<Service.ResponseResult<PositionRecord>>('/api/v1/system/positions', data)
+}
+
+/** 更新岗位。 */
+export function updatePosition(id: string, data: PositionPayload) {
+  return request.Put<Service.ResponseResult<PositionRecord>>(`/api/v1/system/positions/${id}`, data)
+}
+
+/** 删除岗位。 */
+export function deletePosition(id: string) {
+  return request.Delete<Service.ResponseResult<null>>(`/api/v1/system/positions/${id}`)
+}
+
+/** 角色列表。 */
+export function fetchRoles(query: {
+  page?: number
+  pageSize?: number
+  keyword?: string
+  status?: string
+} = {}) {
+  return request.Get<Service.ResponseResult<PageResult<RoleRecord>>>('/api/v1/system/roles', {
+    params: clean(query),
+  })
+}
+
+/** 全部角色。 */
+export function fetchAllRoles() {
+  return request.Get<Service.ResponseResult<RoleRecord[]>>('/api/v1/system/roles/all')
+}
+
+/** 角色详情。 */
+export function fetchRole(id: string) {
+  return request.Get<Service.ResponseResult<RoleDetail>>(`/api/v1/system/roles/${id}`)
+}
+
+/** 新增角色。 */
+export function createRole(data: RolePayload) {
+  return request.Post<Service.ResponseResult<RoleRecord>>('/api/v1/system/roles', data)
+}
+
+/** 更新角色。 */
+export function updateRole(id: string, data: RolePayload) {
+  return request.Put<Service.ResponseResult<RoleRecord>>(`/api/v1/system/roles/${id}`, data)
+}
+
+/** 删除角色。 */
+export function deleteRole(id: string) {
+  return request.Delete<Service.ResponseResult<null>>(`/api/v1/system/roles/${id}`)
+}
+
+/** 角色授权。 */
+export function grantRole(id: string, data: RoleGrantPayload) {
+  return request.Put<Service.ResponseResult<RoleDetail>>(`/api/v1/system/roles/${id}/permissions`, data)
+}
+
+/** 字典类型列表。 */
+export function fetchDictTypes(query: {
+  page?: number
+  pageSize?: number
+  keyword?: string
+  status?: string
+} = {}) {
+  return request.Get<Service.ResponseResult<PageResult<DictTypeRecord>>>('/api/v1/system/dict/types', {
+    params: clean(query),
+  })
+}
+
+/** 新增字典类型。 */
+export function createDictType(data: DictTypePayload) {
+  return request.Post<Service.ResponseResult<DictTypeRecord>>('/api/v1/system/dict/types', data)
+}
+
+/** 更新字典类型。 */
+export function updateDictType(id: string, data: DictTypePayload) {
+  return request.Put<Service.ResponseResult<DictTypeRecord>>(`/api/v1/system/dict/types/${id}`, data)
+}
+
+/** 删除字典类型。 */
+export function deleteDictType(id: string) {
+  return request.Delete<Service.ResponseResult<null>>(`/api/v1/system/dict/types/${id}`)
+}
+
+/** 字典项列表。 */
+export function fetchDictItems(code: string, query: { keyword?: string, status?: string } = {}) {
+  return request.Get<Service.ResponseResult<DictItemRecord[]>>(
+    `/api/v1/system/dict/types/${encodeURIComponent(code)}/items`,
+    { params: clean(query) },
+  )
+}
+
+/** 新增字典项。 */
+export function createDictItem(data: DictItemPayload) {
+  return request.Post<Service.ResponseResult<DictItemRecord>>('/api/v1/system/dict/items', data)
+}
+
+/** 更新字典项。 */
+export function updateDictItem(id: string, data: DictItemPayload) {
+  return request.Put<Service.ResponseResult<DictItemRecord>>(`/api/v1/system/dict/items/${id}`, data)
+}
+
+/** 删除字典项。 */
+export function deleteDictItem(id: string) {
+  return request.Delete<Service.ResponseResult<null>>(`/api/v1/system/dict/items/${id}`)
+}
+
+/** 参数列表。 */
+export function fetchParameters(query: {
+  page?: number
+  pageSize?: number
+  keyword?: string
+} = {}) {
+  return request.Get<Service.ResponseResult<PageResult<ParameterRecord>>>('/api/v1/system/parameters', {
+    params: clean(query),
+  })
+}
+
+/** 新增参数。 */
+export function createParameter(data: ParameterPayload) {
+  return request.Post<Service.ResponseResult<ParameterRecord>>('/api/v1/system/parameters', data)
+}
+
+/** 更新参数。 */
+export function updateParameter(id: string, data: ParameterPayload) {
+  return request.Put<Service.ResponseResult<ParameterRecord>>(`/api/v1/system/parameters/${id}`, data)
+}
+
+/** 删除参数。 */
+export function deleteParameter(id: string) {
+  return request.Delete<Service.ResponseResult<null>>(`/api/v1/system/parameters/${id}`)
+}
+
+/** 菜单列表（扁平）。 */
+export function fetchMenus() {
+  return request.Get<Service.ResponseResult<MenuRecord[]>>('/api/v1/system/menus')
+}
+
+/** 新增菜单。 */
+export function createMenu(data: MenuPayload) {
+  return request.Post<Service.ResponseResult<MenuRecord>>('/api/v1/system/menus', data)
+}
+
+/** 更新菜单。 */
+export function updateMenu(id: string, data: MenuPayload) {
+  return request.Put<Service.ResponseResult<MenuRecord>>(`/api/v1/system/menus/${id}`, data)
+}
+
+/** 删除菜单。 */
+export function deleteMenu(id: string) {
+  return request.Delete<Service.ResponseResult<null>>(`/api/v1/system/menus/${id}`)
+}
+
+/** 运行时字典项。 */
+export function fetchRuntimeDict(code: string) {
+  return request.Get<Service.ResponseResult<Array<{ label: string, value: string, tagType: string }>>>(
+    `/api/v1/ui/dicts/${encodeURIComponent(code)}`,
+  )
+}

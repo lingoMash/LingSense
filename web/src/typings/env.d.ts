@@ -27,8 +27,6 @@ interface ImportMetaEnv {
   readonly VITE_COPYRIGHT_INFO: string
   /** 默认语言 */
   readonly VITE_DEFAULT_LANG: App.lang
-  /** 开发期免登录；后端 JWT 登录上线前仅用于本地联调 */
-  readonly VITE_AUTH_BYPASS?: 'Y' | 'N'
   /** 请求基础地址；留空表示同源 */
   readonly VITE_API_BASE_URL?: string
   /** Vite dev server 的代理目标 */

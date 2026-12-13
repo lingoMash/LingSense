@@ -117,14 +117,14 @@ useDraggable(el, tabs, {
 
 <template>
   <n-scrollbar ref="scrollbar" class="relative flex h-full tab-bar-scroller-wrapper" content-class="h-full pr-34 tab-bar-scroller-content" :x-scrollable="true" @wheel="onWheel">
-    <div class="p-l-2 flex wh-full relative">
-      <div class="flex items-end">
+    <div class="p-l-2 flex wh-full relative items-center">
+      <div class="flex items-center">
         <TabBarItem
           v-for="item in tabStore.pinTabs" :key="item.fullPath" :value="tabStore.currentTabPath" :route="item"
           @click="handleTab(item)"
         />
       </div>
-      <div ref="el" class="flex items-end flex-1">
+      <div ref="el" class="flex items-center flex-1">
         <TabBarItem
           v-for="item in tabStore.tabs"
           :key="item.fullPath"
@@ -142,7 +142,10 @@ useDraggable(el, tabs, {
         />
       </div>
     </div>
-    <n-el class="absolute right-0 top-0 flex items-center gap-1 bg-[var(--card-color)] h-full">
+    <n-el
+      class="tab-bar-actions absolute right-0 top-0 flex items-center gap-1 h-full pr-1"
+      style="background: linear-gradient(90deg, transparent, var(--card-color) 22%);"
+    >
       <Reload />
       <ContentFullScreen />
       <DropTabs />
@@ -153,6 +156,6 @@ useDraggable(el, tabs, {
 <style scoped>
 .ghost {
   opacity: 0.5;
-  background: #c4f6d5;
+  background: var(--action-color);
 }
 </style>

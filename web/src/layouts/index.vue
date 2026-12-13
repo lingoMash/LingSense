@@ -16,6 +16,7 @@ import {
 } from './components'
 import Content from './Content.vue'
 import { ProLayout, useLayoutMenu } from 'pro-naive-ui'
+import { layoutColors } from '@/store/app/theme'
 
 const route = useRoute()
 const appStore = useAppStore()
@@ -47,23 +48,36 @@ const sidebarCollapsedWidth = ref(64)
 const hasHorizontalMenu = computed(() => ['horizontal', 'mixed-two-column', 'mixed-sidebar'].includes(layoutMode.value))
 
 const hidenCollapaseButton = computed(() => ['horizontal'].includes(layoutMode.value) || appStore.isMobile)
+
+// 布局壳颜色与 Naive 主题分离，亮暗切换时同步更新内容区、侧边栏与描边。
+const layoutTheme = computed(() => {
+  const palette = appStore.colorMode === 'dark' ? layoutColors.dark : layoutColors.light
+  return {
+    color: palette.content,
+    layoutColor: palette.surface,
+    borderColor: palette.border,
+    textColor: palette.text,
+  }
+})
 </script>
 
 <template>
   <SettingDrawer />
   <ProLayout
     v-model:collapsed="appStore.collapsed"
+    class="app-layout"
     :mode="layoutMode"
     :is-mobile="appStore.isMobile"
     :show-logo="appStore.showLogo && !appStore.isMobile"
     :show-footer="appStore.showFooter"
     :show-tabbar="appStore.showTabs"
+    :builtin-theme-overrides="layoutTheme"
     nav-fixed
     show-nav
     show-sidebar
-    :nav-height="60"
-    :tabbar-height="45"
-    :footer-height="40"
+    :nav-height="64"
+    :tabbar-height="44"
+    :footer-height="38"
     :sidebar-width="sidebarWidth"
     :sidebar-collapsed-width="sidebarCollapsedWidth"
   >
@@ -134,7 +148,6 @@ const hidenCollapaseButton = computed(() => ['horizontal'].includes(layoutMode.v
     </template>
     <Content />
     <BackTop />
-    <SettingDrawer />
 
     <!-- 移动端功能抽屉 -->
     <MobileDrawer v-model:show="showMobileDrawer">

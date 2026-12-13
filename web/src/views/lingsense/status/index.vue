@@ -85,72 +85,273 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="p-4">
-    <n-card :title="t('lingsense.status.title')" :bordered="false">
-      <template #header-extra>
-        <n-space align="center">
-          <n-text v-if="updatedAt" depth="3" class="text-xs">
-            {{ t('lingsense.status.updatedAt') }}：{{ updatedAt }}
-          </n-text>
-          <n-button size="small" :loading="loading" @click="load">
-            {{ t('lingsense.status.refresh') }}
-          </n-button>
-        </n-space>
-      </template>
+  <div class="status-page">
+    <section class="status-hero" :data-state="overallStatus ?? 'unknown'">
+      <div class="hero-main">
+        <span class="hero-orbit">
+          <span class="hero-dot" />
+        </span>
+        <div>
+          <h1 class="hero-title">
+            {{ t('lingsense.status.title') }}
+          </h1>
+          <p class="hero-subtitle">
+            {{ t('lingsense.status.subtitle') }}
+          </p>
+          <p class="hero-meta">
+            <n-text depth="3">
+              {{ t('lingsense.status.updatedAt') }}：{{ updatedAt || '-' }}
+            </n-text>
+          </p>
+        </div>
+      </div>
+      <div class="hero-side">
+        <n-tag :type="tagType(overallStatus)" size="small" round :bordered="false">
+          {{ statusText(overallStatus) }}
+        </n-tag>
+        <n-button size="small" :loading="loading" @click="load">
+          {{ t('lingsense.status.refresh') }}
+        </n-button>
+      </div>
+    </section>
 
-      <n-space vertical size="large">
-        <n-alert v-if="errorMessage" type="error" :title="t('lingsense.status.unreachable')">
-          <div>{{ errorMessage }}</div>
-          <n-text v-if="requestId" depth="3" class="text-xs">
-            {{ t('lingsense.status.requestId') }}：{{ requestId }}
-          </n-text>
-        </n-alert>
+    <n-alert v-if="errorMessage" type="error" :title="t('lingsense.status.unreachable')">
+      <div>{{ errorMessage }}</div>
+      <n-text v-if="requestId" depth="3" class="text-xs">
+        {{ t('lingsense.status.requestId') }}：{{ requestId }}
+      </n-text>
+    </n-alert>
 
-        <n-text depth="3">
-          {{ t('lingsense.status.subtitle') }}
-        </n-text>
+    <section v-if="checks.length" class="check-grid">
+      <article
+        v-for="item in checks"
+        :key="item.key"
+        class="check-card"
+        :data-state="item.result.status"
+      >
+        <div class="check-head">
+          <span class="check-dot" />
+          <span class="check-label">{{ item.label }}</span>
+          <n-tag :type="tagType(item.result.status)" size="tiny" :bordered="false">
+            {{ statusText(item.result.status) }}
+          </n-tag>
+        </div>
+        <p class="check-detail">
+          {{ checkDetail(item.result) }}
+        </p>
+      </article>
+    </section>
 
-        <n-descriptions bordered size="small" :column="3">
-          <n-descriptions-item :label="t('lingsense.status.overall')">
-            <n-tag :type="tagType(overallStatus)" size="small">
-              {{ statusText(overallStatus) }}
-            </n-tag>
-          </n-descriptions-item>
-          <n-descriptions-item :label="t('lingsense.status.version')">
-            {{ version }}
-          </n-descriptions-item>
-          <n-descriptions-item :label="t('lingsense.status.schedulerLeader')">
-            {{ readiness?.checks.schedulerLeader ? t('lingsense.status.leader') : t('lingsense.status.notLeader') }}
-          </n-descriptions-item>
-        </n-descriptions>
+    <n-card v-else-if="!loading" :bordered="false">
+      <n-empty :description="t('lingsense.status.unreachable')" />
+    </n-card>
 
-        <n-table v-if="checks.length" :bordered="false" :single-line="false" size="small">
-          <thead>
-            <tr>
-              <th>{{ t('lingsense.status.checks') }}</th>
-              <th>{{ t('lingsense.status.state') }}</th>
-              <th>{{ t('lingsense.status.detail') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in checks" :key="item.key">
-              <td>{{ item.label }}</td>
-              <td>
-                <n-tag :type="tagType(item.result.status)" size="small">
-                  {{ statusText(item.result.status) }}
-                </n-tag>
-              </td>
-              <td class="break-all">
-                {{ checkDetail(item.result) }}
-              </td>
-            </tr>
-          </tbody>
-        </n-table>
-
-        <n-empty v-else-if="!loading" :description="t('lingsense.status.unreachable')" />
-      </n-space>
+    <n-card :bordered="false" class="meta-card">
+      <n-descriptions :column="3" label-placement="top" size="small" separator=" ">
+        <n-descriptions-item :label="t('lingsense.status.version')">
+          {{ version }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('lingsense.status.schedulerLeader')">
+          {{ readiness?.checks.schedulerLeader ? t('lingsense.status.leader') : t('lingsense.status.notLeader') }}
+        </n-descriptions-item>
+        <n-descriptions-item :label="t('lingsense.status.overall')">
+          <n-tag :type="tagType(overallStatus)" size="small" :bordered="false">
+            {{ statusText(overallStatus) }}
+          </n-tag>
+        </n-descriptions-item>
+      </n-descriptions>
     </n-card>
   </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+.status-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.status-hero {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 26px 28px;
+  overflow: hidden;
+  background: var(--card-color);
+  border: 1px solid var(--divider-color);
+  border-radius: 18px;
+  box-shadow: var(--ls-shadow-card);
+}
+
+.status-hero::after {
+  position: absolute;
+  top: -90px;
+  right: -70px;
+  width: 280px;
+  height: 280px;
+  pointer-events: none;
+  content: '';
+  background: radial-gradient(circle, rgba(24, 160, 88, 0.14), transparent 66%);
+}
+
+.status-hero[data-state='degraded']::after {
+  background: radial-gradient(circle, rgba(240, 160, 32, 0.16), transparent 66%);
+}
+
+.status-hero[data-state='unavailable']::after {
+  background: radial-gradient(circle, rgba(208, 48, 80, 0.16), transparent 66%);
+}
+
+.hero-main {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 18px;
+  align-items: center;
+}
+
+.hero-orbit {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 46px;
+  background: var(--action-color);
+  border-radius: 50%;
+}
+
+.hero-dot {
+  width: 12px;
+  height: 12px;
+  background: var(--success-color);
+  border-radius: 50%;
+  box-shadow: 0 0 0 6px rgba(24, 160, 88, 0.12);
+}
+
+.status-hero[data-state='degraded'] .hero-dot {
+  background: var(--warning-color);
+  box-shadow: 0 0 0 6px rgba(240, 160, 32, 0.14);
+}
+
+.status-hero[data-state='unavailable'] .hero-dot {
+  background: var(--error-color);
+  box-shadow: 0 0 0 6px rgba(208, 48, 80, 0.14);
+}
+
+.hero-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-color-1);
+  letter-spacing: -0.01em;
+}
+
+.hero-subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-color-3);
+}
+
+.hero-meta {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+.hero-side {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(212px, 1fr));
+  gap: 14px;
+}
+
+.check-card {
+  padding: 18px 20px;
+  background: var(--card-color);
+  border: 1px solid var(--divider-color);
+  border-radius: 14px;
+  box-shadow: var(--ls-shadow-card);
+  transition:
+    transform 0.2s var(--cubic-bezier-ease-in-out),
+    box-shadow 0.2s var(--cubic-bezier-ease-in-out);
+}
+
+.check-card:hover {
+  box-shadow: var(--ls-shadow-card-hover);
+  transform: translateY(-1px);
+}
+
+.check-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.check-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--text-color-3);
+  border-radius: 50%;
+}
+
+.check-card[data-state='ok'] .check-dot {
+  background: var(--success-color);
+  box-shadow: 0 0 0 4px rgba(24, 160, 88, 0.12);
+}
+
+.check-card[data-state='degraded'] .check-dot {
+  background: var(--warning-color);
+  box-shadow: 0 0 0 4px rgba(240, 160, 32, 0.14);
+}
+
+.check-card[data-state='unavailable'] .check-dot {
+  background: var(--error-color);
+  box-shadow: 0 0 0 4px rgba(208, 48, 80, 0.14);
+}
+
+.check-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-color-1);
+}
+
+.check-head :deep(.n-tag) {
+  margin-left: auto;
+}
+
+.check-detail {
+  margin: 10px 0 0;
+  overflow: hidden;
+  font-family: var(--font-family-mono);
+  font-size: 12px;
+  color: var(--text-color-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta-card {
+  margin-top: 2px;
+}
+
+@media (max-width: 700px) {
+  .status-hero {
+    padding: 20px;
+  }
+
+  .hero-title {
+    font-size: 17px;
+  }
+}
+</style>

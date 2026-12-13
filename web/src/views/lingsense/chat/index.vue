@@ -73,68 +73,299 @@ watch(
 </script>
 
 <template>
-  <div class="p-4">
-    <n-card :title="t('lingsense.chat.title')" :bordered="false">
-      <n-alert type="info" :bordered="false" class="mb-4">
-        {{ t('lingsense.chat.subtitle') }}
-      </n-alert>
+  <div class="chat-page">
+    <header class="chat-head">
+      <div>
+        <p class="chat-eyebrow">
+          Spike
+        </p>
+        <h1>{{ t('lingsense.chat.title') }}</h1>
+        <p class="chat-subtitle">
+          {{ t('lingsense.chat.subtitle') }}
+        </p>
+      </div>
+      <n-tag v-if="usage?.estimated" size="small" type="warning" :bordered="false">
+        {{ t('lingsense.chat.estimated') }}
+      </n-tag>
+    </header>
 
-      <div ref="listRef" class="mb-4 max-h-60vh min-h-40 overflow-auto">
-        <n-empty v-if="messages.length === 0" :description="t('lingsense.chat.empty')" />
-        <div v-for="(message, index) in messages" :key="index" class="mb-3">
-          <n-text depth="3" class="text-xs">
-            {{ message.role === 'user' ? t('lingsense.chat.you') : t('lingsense.chat.assistant') }}
-          </n-text>
-          <n-text class="mt-1 block whitespace-pre-wrap">
-            {{ message.content || (streaming && index === messages.length - 1 ? '…' : '') }}
-          </n-text>
-        </div>
+    <div ref="listRef" class="chat-stream">
+      <div v-if="messages.length === 0" class="chat-empty">
+        <span class="chat-empty-mark">AI</span>
+        <p class="chat-empty-title">
+          {{ t('lingsense.chat.empty') }}
+        </p>
+        <p class="chat-empty-hint">
+          {{ t('lingsense.chat.subtitle') }}
+        </p>
       </div>
 
-      <n-alert v-if="errorMessage" type="error" class="mb-4">
-        {{ errorMessage }}
-      </n-alert>
+      <div
+        v-for="(message, index) in messages"
+        :key="index"
+        class="chat-row"
+        :class="`chat-row--${message.role}`"
+      >
+        <span class="chat-avatar">
+          {{ message.role === 'user' ? '你' : 'AI' }}
+        </span>
+        <div class="chat-bubble">
+          <span class="chat-meta">
+            {{ message.role === 'user' ? t('lingsense.chat.you') : t('lingsense.chat.assistant') }}
+          </span>
+          <div class="chat-content">
+            {{ message.content || (streaming && index === messages.length - 1 ? '…' : '') }}
+          </div>
+        </div>
+      </div>
+    </div>
 
+    <n-alert v-if="errorMessage" type="error" class="chat-error">
+      {{ errorMessage }}
+    </n-alert>
+
+    <footer class="chat-composer">
       <n-input
         v-model:value="prompt"
         type="textarea"
-        :autosize="{ minRows: 3, maxRows: 6 }"
+        :autosize="{ minRows: 2, maxRows: 6 }"
         :placeholder="t('lingsense.chat.placeholder')"
         :disabled="streaming"
         @keydown.ctrl.enter.prevent="send"
       />
-      <n-space justify="space-between" align="center" class="mt-3">
-        <n-space align="center">
+      <div class="composer-bar">
+        <div class="composer-usage">
           <template v-if="usage">
-            <n-text depth="3" class="text-xs">
-              {{ t('lingsense.chat.usage') }}：
-            </n-text>
-            <n-tag size="small">
+            <span class="composer-hint">{{ t('lingsense.chat.usage') }}：</span>
+            <n-tag size="small" :bordered="false">
               {{ t('lingsense.chat.inputTokens') }} {{ usage.inputTokens }}
             </n-tag>
-            <n-tag size="small">
+            <n-tag size="small" :bordered="false">
               {{ t('lingsense.chat.outputTokens') }} {{ usage.outputTokens }}
             </n-tag>
-            <n-tag v-if="usage.estimated" size="small" type="warning">
-              {{ t('lingsense.chat.estimated') }}
-            </n-tag>
           </template>
-        </n-space>
-        <n-space>
+          <span v-else class="composer-hint">Ctrl + Enter</span>
+        </div>
+        <div class="composer-actions">
           <n-button v-if="streaming" size="small" @click="stop">
             {{ t('lingsense.chat.stop') }}
           </n-button>
           <n-button type="primary" size="small" :loading="streaming" :disabled="!prompt.trim()" @click="send">
             {{ t('lingsense.chat.send') }}
           </n-button>
-        </n-space>
-      </n-space>
-    </n-card>
+        </div>
+      </div>
+    </footer>
   </div>
 </template>
 
 <style scoped>
-.max-h-60vh {
-  max-height: 60vh;
+.chat-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 420px;
+  overflow: hidden;
+  background: var(--card-color);
+  border: 1px solid var(--divider-color);
+  border-radius: 18px;
+  box-shadow: var(--ls-shadow-card);
+}
+
+.chat-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 20px 24px 18px;
+  border-bottom: 1px solid var(--divider-color);
+}
+
+.chat-eyebrow {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-color-3);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.chat-head h1 {
+  margin: 6px 0 0;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--text-color-1);
+  letter-spacing: -0.01em;
+}
+
+.chat-subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--text-color-3);
+}
+
+.chat-stream {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 22px 24px 8px;
+  overflow-y: auto;
+  background:
+    radial-gradient(70% 40% at 100% 0%, rgba(24, 160, 88, 0.045), transparent 70%),
+    var(--body-color);
+}
+
+.chat-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  text-align: center;
+}
+
+.chat-empty-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--primary-color);
+  background: var(--action-color);
+  border: 1px solid var(--divider-color);
+  border-radius: 16px;
+}
+
+.chat-empty-title {
+  margin: 16px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-color-2);
+}
+
+.chat-empty-hint {
+  max-width: 30em;
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-color-3);
+}
+
+.chat-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin-bottom: 18px;
+}
+
+.chat-row--user {
+  flex-direction: row-reverse;
+}
+
+.chat-avatar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-color-2);
+  background: var(--action-color);
+  border: 1px solid var(--divider-color);
+  border-radius: 10px;
+}
+
+.chat-row--user .chat-avatar {
+  color: #fff;
+  background: linear-gradient(135deg, var(--primary-color), var(--primary-color-pressed));
+  border-color: transparent;
+}
+
+.chat-bubble {
+  max-width: min(76%, 720px);
+  padding: 11px 14px;
+  background: var(--card-color);
+  border: 1px solid var(--divider-color);
+  border-radius: 14px 14px 14px 4px;
+  box-shadow: 0 1px 2px rgba(20, 40, 30, 0.04);
+}
+
+.chat-row--user .chat-bubble {
+  background: var(--action-color);
+  border-radius: 14px 14px 4px;
+}
+
+.chat-meta {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 11px;
+  color: var(--text-color-3);
+}
+
+.chat-content {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text-color-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-error {
+  margin: 0 24px 12px;
+}
+
+.chat-composer {
+  padding: 14px 18px 16px;
+  background: var(--card-color);
+  border-top: 1px solid var(--divider-color);
+}
+
+.composer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.composer-usage {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.composer-hint {
+  font-size: 12px;
+  color: var(--text-color-3);
+}
+
+.composer-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 700px) {
+  .chat-stream {
+    padding: 16px 14px 8px;
+  }
+
+  .chat-head {
+    padding: 16px;
+  }
+
+  .chat-composer {
+    padding: 12px;
+  }
+
+  .chat-bubble {
+    max-width: 84%;
+  }
 }
 </style>

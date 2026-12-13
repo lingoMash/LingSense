@@ -17,11 +17,11 @@
 
 <style scoped>
   .el {
-    color: var(--n-text-color);
+    color: var(--text-color-2);
     transition: 0.3s var(--cubic-bezier-ease-in-out);
   }
   .el:hover {
     background-color: var(--button-color-2-hover);
-    color: var(--n-text-color-hover);
+    color: var(--text-color-1);
   }
 </style>

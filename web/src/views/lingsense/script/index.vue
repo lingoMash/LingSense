@@ -143,7 +143,7 @@ function logTagType(level: ScriptLog['level']) {
 </script>
 
 <template>
-  <div class="p-4">
+  <div class="script-page">
     <n-card v-if="page && page.view === 'schema'" :title="page.title" :bordered="false">
       <template #header-extra>
         <n-space align="center" size="small">
@@ -167,67 +167,69 @@ function logTagType(level: ScriptLog['level']) {
       </n-space>
     </n-card>
 
-    <n-card v-else-if="page" :title="page.title" :bordered="false">
-      <template #header-extra>
-        <n-space align="center" size="small">
-          <n-tag size="small" type="info">
-            {{ page.script }}
-          </n-tag>
-          <n-tag size="small">
-            {{ page.entry }}
-          </n-tag>
-        </n-space>
-      </template>
+    <div v-else-if="page" class="script-grid">
+      <n-card :title="page.title" :bordered="false" class="script-card">
+        <template #header-extra>
+          <n-space align="center" size="small">
+            <n-tag size="small" type="info" :bordered="false">
+              {{ page.script }}
+            </n-tag>
+            <n-tag size="small" :bordered="false">
+              {{ page.entry }}
+            </n-tag>
+          </n-space>
+        </template>
 
-      <n-space vertical size="large">
-        <n-text v-if="page.description" depth="3">
+        <p v-if="page.description" class="script-desc">
           {{ page.description }}
-        </n-text>
+        </p>
 
-        <n-card size="small" :title="t('lingsense.script.arguments')" :bordered="false">
-          <n-input
-            v-if="page.view === 'json'"
-            v-model:value="jsonText"
-            type="textarea"
-            :autosize="{ minRows: 8, maxRows: 18 }"
-            placeholder="{ }"
-            class="font-mono"
-          />
-          <n-form v-else label-placement="top" :show-feedback="false">
-            <n-form-item v-for="input in page.inputs" :key="input.name" :label="input.label">
-              <n-input-number
-                v-if="input.kind === 'number'"
-                v-model:value="formValues[input.name]"
-                :placeholder="input.placeholder"
-                class="w-full"
-              />
-              <n-switch
-                v-else-if="input.kind === 'boolean'"
-                v-model:value="formValues[input.name]"
-              />
-              <n-input
-                v-else-if="input.kind === 'json'"
-                v-model:value="formValues[input.name]"
-                type="textarea"
-                :autosize="{ minRows: 4, maxRows: 12 }"
-                :placeholder="input.placeholder"
-                class="font-mono"
-              />
-              <n-input
-                v-else
-                v-model:value="formValues[input.name]"
-                :placeholder="input.placeholder"
-              />
-            </n-form-item>
-          </n-form>
+        <n-input
+          v-if="page.view === 'json'"
+          v-model:value="jsonText"
+          type="textarea"
+          :autosize="{ minRows: 10, maxRows: 20 }"
+          placeholder="{ }"
+          class="code-input"
+        />
+        <n-form v-else label-placement="top" :show-feedback="false">
+          <n-form-item v-for="input in page.inputs" :key="input.name" :label="input.label">
+            <n-input-number
+              v-if="input.kind === 'number'"
+              v-model:value="formValues[input.name]"
+              :placeholder="input.placeholder"
+              class="w-full"
+            />
+            <n-switch
+              v-else-if="input.kind === 'boolean'"
+              v-model:value="formValues[input.name]"
+            />
+            <n-input
+              v-else-if="input.kind === 'json'"
+              v-model:value="formValues[input.name]"
+              type="textarea"
+              :autosize="{ minRows: 4, maxRows: 12 }"
+              :placeholder="input.placeholder"
+              class="code-input"
+            />
+            <n-input
+              v-else
+              v-model:value="formValues[input.name]"
+              :placeholder="input.placeholder"
+            />
+          </n-form-item>
+        </n-form>
 
-          <template #header-extra>
+        <template #footer>
+          <div class="args-footer">
             <n-button size="small" :loading="loading" type="primary" @click="execute">
               {{ t('lingsense.script.execute') }}
             </n-button>
-          </template>
-        </n-card>
+          </div>
+        </template>
+      </n-card>
 
+      <div class="script-results">
         <n-alert v-if="errorMessage" type="error" :title="t('lingsense.script.failed')">
           <div>{{ errorMessage }}</div>
           <n-text v-if="requestId" depth="3" class="text-xs">
@@ -235,7 +237,7 @@ function logTagType(level: ScriptLog['level']) {
           </n-text>
         </n-alert>
 
-        <n-card :title="t('lingsense.script.result')" size="small" :bordered="false">
+        <n-card :title="t('lingsense.script.result')" :bordered="false">
           <template #header-extra>
             <n-space align="center" size="small">
               <n-radio-group v-model:value="resultMode" size="small" :disabled="result === null">
@@ -246,32 +248,32 @@ function logTagType(level: ScriptLog['level']) {
                   {{ t('lingsense.script.rawJson') }}
                 </n-radio-button>
               </n-radio-group>
-              <n-tag v-if="durationMs !== null" size="small">
+              <n-tag v-if="durationMs !== null" size="small" :bordered="false">
                 {{ t('lingsense.script.duration') }} {{ durationMs }} ms
               </n-tag>
-              <n-tag v-if="operations !== null" size="small">
+              <n-tag v-if="operations !== null" size="small" :bordered="false">
                 {{ t('lingsense.script.operations') }} {{ operations }}
               </n-tag>
             </n-space>
           </template>
 
           <n-empty v-if="result === null" :description="t('lingsense.script.noResult')" />
-          <pre v-else-if="resultMode === 'json'" class="result-view">{{ prettyResult }}</pre>
+          <pre v-else-if="resultMode === 'json'" class="result-code">{{ prettyResult }}</pre>
           <ResultView v-else :value="result" />
         </n-card>
 
-        <n-card v-if="logs.length" :title="t('lingsense.script.logs')" size="small" :bordered="false">
-          <n-space vertical size="small">
+        <n-card v-if="logs.length" :title="t('lingsense.script.logs')" :bordered="false">
+          <div class="log-list">
             <div v-for="(log, index) in logs" :key="index" class="log-line">
-              <n-tag size="small" :type="logTagType(log.level)">
+              <n-tag size="small" :type="logTagType(log.level)" :bordered="false">
                 {{ log.level }}
               </n-tag>
               <span class="log-message">{{ log.message }}</span>
             </div>
-          </n-space>
+          </div>
         </n-card>
-      </n-space>
-    </n-card>
+      </div>
+    </div>
 
     <n-card v-else :bordered="false">
       <n-empty :description="t('lingsense.script.pageMissing')" />
@@ -280,21 +282,70 @@ function logTagType(level: ScriptLog['level']) {
 </template>
 
 <style scoped>
-.font-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+.script-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.result-view {
-  margin: 0;
-  padding: 12px;
-  overflow: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+.script-grid {
+  display: grid;
+  grid-template-columns: minmax(340px, 420px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.script-card {
+  min-width: 0;
+}
+
+.script-desc {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-color-3);
+}
+
+.code-input :deep(textarea) {
+  font-family: var(--font-family-mono);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.7;
+}
+
+.args-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.script-results {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.result-code {
+  max-height: 520px;
+  padding: 16px 18px;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--font-family-mono);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-color-1);
   white-space: pre-wrap;
   word-break: break-all;
-  background: rgba(127, 127, 127, 0.08);
-  border-radius: 6px;
+  background: var(--code-color);
+  border: 1px solid var(--divider-color);
+  border-radius: 10px;
+}
+
+.log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow: auto;
 }
 
 .log-line {
@@ -304,9 +355,16 @@ function logTagType(level: ScriptLog['level']) {
 }
 
 .log-message {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-family-mono);
   font-size: 12px;
+  color: var(--text-color-2);
   word-break: break-all;
   white-space: pre-wrap;
+}
+
+@media (max-width: 1100px) {
+  .script-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

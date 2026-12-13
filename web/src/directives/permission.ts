@@ -4,20 +4,20 @@ import { usePermission } from '@/hooks'
 export function install(app: App) {
   const { hasPermission } = usePermission()
 
-  function updatapermission(el: HTMLElement, permission: Entity.RoleType | Entity.RoleType[]) {
+  function updatePermission(el: HTMLElement, permission: string | string[]) {
     if (!permission)
-      throw new Error('v-permissson Directive with no explicit role attached')
+      throw new Error('v-permission Directive with no explicit permission attached')
 
     if (!hasPermission(permission))
       el.parentElement?.removeChild(el)
   }
 
-  const permissionDirective: Directive<HTMLElement, Entity.RoleType | Entity.RoleType[]> = {
+  const permissionDirective: Directive<HTMLElement, string | string[]> = {
     mounted(el, binding) {
-      updatapermission(el, binding.value)
+      updatePermission(el, binding.value)
     },
     updated(el, binding) {
-      updatapermission(el, binding.value)
+      updatePermission(el, binding.value)
     },
   }
   app.directive('permission', permissionDirective)

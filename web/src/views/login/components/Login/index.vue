@@ -37,11 +37,15 @@ function handleLogin() {
     const { account, pwd } = formValue.value
 
     if (isRemember.value)
-      local.set('loginAccount', { account, pwd })
+      local.set('loginAccount', account)
     else local.remove('loginAccount')
 
-    await authStore.login(account, pwd)
-    isLoading.value = false
+    try {
+      await authStore.login(account, pwd, isRemember.value)
+    }
+    finally {
+      isLoading.value = false
+    }
   })
 }
 onMounted(() => {
@@ -52,16 +56,13 @@ function checkUserAccount() {
   if (!loginAccount)
     return
 
-  formValue.value = loginAccount
+  formValue.value.account = loginAccount
   isRemember.value = true
 }
 </script>
 
 <template>
   <div>
-    <n-h2 depth="3" class="text-center">
-      {{ $t('login.signInTitle') }}
-    </n-h2>
     <n-form ref="formRef" :rules="rules" :model="formValue" :show-label="false" size="large">
       <n-form-item path="account">
         <n-input v-model:value="formValue.account" clearable :placeholder="$t('login.accountPlaceholder')" />

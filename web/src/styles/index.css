@@ -2,11 +2,362 @@
 @import './transition.css';
 @import './naive.css';
 
+:root {
+  --ls-page-gap: 16px;
+  --ls-shadow-card: 0 1px 2px rgba(20, 40, 30, 0.05);
+  --ls-shadow-card-hover: 0 2px 4px rgba(20, 40, 30, 0.06), 0 12px 28px rgba(20, 40, 30, 0.07);
+}
+
+.dark {
+  --ls-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ls-shadow-card-hover: 0 2px 4px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.36);
+}
+
 html,
 body,
 #app {
   height: 100%;
 }
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  font-feature-settings: 'tnum' 0;
+}
+
+::selection {
+  background: rgba(24, 160, 88, 0.18);
+}
+
+/* 卡片统一为「细描边 + 轻投影」，避免默认无边框卡片在浅色内容区里失去轮廓。 */
+.n-card {
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  box-shadow: var(--ls-shadow-card);
+}
+
+/* 系统管理页：页头独立，筛选、表格与分页收在同一张卡片里。 */
+.system-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: ls-page-in 0.32s var(--cubic-bezier-ease-in-out) both;
+}
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.page-head-main {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 26px;
+  color: var(--text-color-1);
+}
+
+.page-meta {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-color-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.page-head-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.table-panel {
+  border-radius: 14px;
+}
+
+.table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--divider-color);
+}
+
+.table-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.table-actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.table-filters .filter-keyword {
+  width: 240px;
+}
+
+.table-filters .filter-select {
+  width: 132px;
+}
+
+.table-filters .filter-dept {
+  width: 168px;
+}
+
+.table-panel .n-data-table__pagination {
+  padding: 12px 16px;
+  border-top: 1px solid var(--divider-color);
+}
+
+@media (max-width: 1100px) {
+  .table-filters .filter-keyword {
+    width: 180px;
+  }
+
+  .table-filters .filter-select {
+    width: 116px;
+  }
+
+  .table-filters .filter-dept {
+    width: 144px;
+  }
+}
+
+/* 表格：40 表头 / 44 行，单元格内最多两行。 */
+.system-page .n-data-table-th {
+  height: 40px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-color-3);
+  letter-spacing: 0;
+}
+
+.system-page .n-data-table-td {
+  height: 44px;
+  padding: 4px 12px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-color-2);
+}
+
+.system-page .n-data-table-th:first-child,
+.system-page .n-data-table-td:first-child {
+  padding-left: 16px;
+}
+
+.system-page .n-data-table-th:last-child,
+.system-page .n-data-table-td:last-child {
+  padding-right: 16px;
+}
+
+.cell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* 树表首页单元格：与展开箭头同处一行，避免被块级容器挤到下一行。 */
+.cell-tree {
+  display: inline-flex;
+  max-width: calc(100% - 24px);
+  vertical-align: middle;
+}
+
+.cell-main {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--text-color-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-sub {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-color-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-sub-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.cell-text {
+  overflow: hidden;
+  line-height: 18px;
+  color: var(--text-color-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-mono {
+  overflow: hidden;
+  font-family: var(--font-family-mono);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-color-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-number {
+  display: block;
+  font-family: var(--font-family-mono);
+  font-size: 12px;
+  color: var(--text-color-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.cell-muted {
+  color: var(--text-color-3);
+}
+
+.cell-badge {
+  flex: none;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-color-3);
+  border: 1px solid var(--divider-color);
+  border-radius: 4px;
+}
+
+.cell-inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.status {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--text-color-2);
+}
+
+.status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  background: var(--text-color-3);
+  border-radius: 50%;
+}
+
+.status-dot[data-state='on'] {
+  background: var(--success-color);
+}
+
+.status-dot[data-state='off'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--text-color-3);
+}
+
+.tag-swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.row-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+/* 分栏面板：44 高的面板头 + 无内边距的内容区。 */
+.panel-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--divider-color);
+}
+
+.panel-title {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-color-1);
+}
+
+.panel-meta {
+  overflow: hidden;
+  font-family: var(--font-family-mono);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-color-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 数字列使用等宽数字，便于纵向对比。 */
+.n-data-table {
+  font-variant-numeric: tabular-nums;
+}
+
+.n-modal .n-card {
+  box-shadow: var(--ls-shadow-card-hover);
+}
+
+@keyframes ls-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .system-page {
+    animation: none;
+  }
+}
+
 .color-weak {
   filter: invert(80%);
 }

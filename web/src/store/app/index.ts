@@ -1,9 +1,14 @@
 import type { GlobalThemeOverrides } from 'naive-ui'
+import type { ProLayoutMode } from 'pro-naive-ui'
+import type { PiniaPluginContext } from 'pinia'
 import { local, setLocale } from '@/utils'
 import { colord } from 'colord'
-import { set } from 'radash'
-import themeConfig from './theme.json'
-import type { ProLayoutMode } from 'pro-naive-ui'
+import {
+  buildThemeOverrides,
+  darkThemeOverrides,
+  DEFAULT_PRIMARY_COLOR,
+  lightThemeOverrides,
+} from './theme'
 
 export type TransitionAnimation = '' | 'fade-slide' | 'fade-bottom' | 'fade-scale' | 'zoom-fade' | 'zoom-out'
 
@@ -24,8 +29,9 @@ export const useAppStore = defineStore('app-store', {
     return {
       footerText: VITE_COPYRIGHT_INFO,
       lang: VITE_DEFAULT_LANG,
-      theme: themeConfig as GlobalThemeOverrides,
-      primaryColor: themeConfig.common.primaryColor,
+      theme: lightThemeOverrides as GlobalThemeOverrides,
+      themeDark: darkThemeOverrides as GlobalThemeOverrides,
+      primaryColor: DEFAULT_PRIMARY_COLOR,
       collapsed: false,
       grayMode: false,
       colorWeak: false,
@@ -59,8 +65,9 @@ export const useAppStore = defineStore('app-store', {
   actions: {
     // 重置所有设置
     resetAlltheme() {
-      this.theme = themeConfig
-      this.primaryColor = '#18a058'
+      this.theme = buildThemeOverrides('light')
+      this.themeDark = buildThemeOverrides('dark')
+      this.primaryColor = DEFAULT_PRIMARY_COLOR
       this.collapsed = false
       this.grayMode = false
       this.colorWeak = false
@@ -86,12 +93,10 @@ export const useAppStore = defineStore('app-store', {
     },
     /* 设置主题色 */
     setPrimaryColor(color: string) {
-      const brightenColor = colord(color).lighten(0.05).toHex()
-      const darkenColor = colord(color).darken(0.05).toHex()
-      set(this.theme, 'common.primaryColor', color)
-      set(this.theme, 'common.primaryColorHover', brightenColor)
-      set(this.theme, 'common.primaryColorPressed', darkenColor)
-      set(this.theme, 'common.primaryColorSuppl', brightenColor)
+      const normalized = colord(color).toHex()
+      this.primaryColor = normalized
+      this.theme = buildThemeOverrides('light', normalized)
+      this.themeDark = buildThemeOverrides('dark', normalized)
     },
     setColorMode(mode: 'light' | 'dark' | 'auto') {
       store.value = mode
@@ -134,5 +139,13 @@ export const useAppStore = defineStore('app-store', {
   },
   persist: {
     storage: localStorage,
+    // 旧版本持久化的是完整主题对象；水合后按当前主色重建两套 token，避免残留旧结构。
+    afterHydrate: (context: PiniaPluginContext) => {
+      const store = context.store as unknown as {
+        primaryColor?: string
+        setPrimaryColor: (color: string) => void
+      }
+      store.setPrimaryColor(store.primaryColor || DEFAULT_PRIMARY_COLOR)
+    },
   },
 })
