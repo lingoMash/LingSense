@@ -412,7 +412,7 @@ function buildParentOptions(
               <n-input v-model:value="form.permission" placeholder="sys_user_read" />
             </n-form-item-gi>
             <n-form-item-gi v-if="form.type !== 'button'" :label="t('system.menu.icon')">
-              <n-input v-model:value="form.icon" placeholder="icon-park-outline:user" />
+              <IconSelect v-model:value="form.icon" />
             </n-form-item-gi>
             <n-form-item-gi :label="t('system.common.sort')">
               <n-input-number v-model:value="form.sort" :min="0" class="w-full" />

@@ -5,10 +5,12 @@
 pub mod auth;
 pub mod envelope;
 pub mod error;
+pub mod file;
 pub mod health;
 pub mod locale;
 pub mod metrics;
 pub mod openapi;
+pub mod query;
 pub mod request_id;
 pub mod scripts;
 pub mod system;
@@ -17,14 +19,16 @@ pub mod ui;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::Extension;
+use axum::extract::{DefaultBodyLimit, Extension};
 use axum::middleware;
 use axum::routing::{get, post};
 use lingsense_auth::AuthService;
 use lingsense_core::error::ErrorCode;
 use lingsense_mq::Nats;
 use lingsense_rhai::ScriptRuntime;
-use lingsense_store::{BlobClient, Cache, Database};
+use lingsense_store::{
+    BlobClient, Cache, Database, MeilisearchClient, MemgraphClient, QdrantClient,
+};
 use metrics_exporter_prometheus::PrometheusHandle;
 
 use crate::error::ApiError;
@@ -42,12 +46,20 @@ pub struct AppState {
     pub nats: Nats,
     /// 对象存储连接。
     pub blob: BlobClient,
+    /// 向量数据库连接；未启用时为 `None`。
+    pub vector: Option<QdrantClient>,
+    /// 图数据库连接；未启用时为 `None`。
+    pub graph: Option<MemgraphClient>,
+    /// 关键字搜索连接；未启用时为 `None`。
+    pub search: Option<MeilisearchClient>,
     /// 脚本运行时。
     pub scripts: Arc<ScriptRuntime>,
     /// 认证服务。
     pub auth: Arc<dyn AuthService>,
     /// 单个就绪探针的超时时间。
     pub probe_timeout: std::time::Duration,
+    /// 单文件上传大小上限（字节）。
+    pub max_upload_bytes: u64,
     /// Prometheus 渲染句柄。
     pub metrics: PrometheusHandle,
 }
@@ -55,6 +67,10 @@ pub struct AppState {
 /// 组装全部路由：所有响应都带 `x-request-id`，未匹配路由返回统一错误信封。
 pub fn router(state: AppState) -> Router {
     let ids = state.database.id_generator();
+    // multipart 边界与字段头需要少量额外空间；超限由上传流与提取器统一返回 413。
+    let upload_limit = usize::try_from(state.max_upload_bytes)
+        .unwrap_or(usize::MAX)
+        .saturating_add(1024 * 1024);
     Router::new()
         .route("/healthz", get(health::healthz))
         .route("/readyz", get(health::readyz))
@@ -67,6 +83,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/ui/navigation", get(ui::navigation))
         .route("/api/v1/ui/dicts/{code}", get(ui::dict_items))
         .merge(system::router())
+        .merge(file::router().layer(DefaultBodyLimit::max(upload_limit)))
         .route("/api/v1/scripts", get(scripts::list))
         .route("/api/v1/scripts/{id}/invoke", post(scripts::invoke))
         .method_not_allowed_fallback(method_not_allowed)

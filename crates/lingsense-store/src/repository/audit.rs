@@ -14,6 +14,10 @@ use crate::scope::WorkspaceScope;
 pub struct SysAuditEntry {
     /// 操作者；删除用户后可替换为不可逆散列。
     pub actor: String,
+    /// 操作者用户 ID；系统任务或无法映射时为空。
+    pub actor_id: Option<SnowflakeId>,
+    /// 操作者所属部门；用于写入创建部门等公共字段。
+    pub actor_dept_id: Option<SnowflakeId>,
     /// 动作标识，点分命名，如 `system.migrate`。
     pub action: String,
     /// 操作对象；无明确对象时为空。
@@ -27,10 +31,23 @@ impl SysAuditEntry {
     pub fn new(actor: impl Into<String>, action: impl Into<String>) -> Self {
         Self {
             actor: actor.into(),
+            actor_id: None,
+            actor_dept_id: None,
             action: action.into(),
             target: None,
             detail: Value::Object(serde_json::Map::new()),
         }
+    }
+
+    /// 设置操作者身份与部门，供 domain 写入基础公共字段。
+    pub fn with_actor_context(
+        mut self,
+        actor_id: Option<SnowflakeId>,
+        actor_dept_id: Option<SnowflakeId>,
+    ) -> Self {
+        self.actor_id = actor_id;
+        self.actor_dept_id = actor_dept_id;
+        self
     }
 
     /// 设置操作对象。

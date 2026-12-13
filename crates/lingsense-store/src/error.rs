@@ -17,6 +17,18 @@ pub enum StoreError {
     /// 对象存储不可用。
     #[error("object storage error: {0}")]
     Blob(String),
+    /// 对象存储中的对象不存在。
+    #[error("object not found: {0}")]
+    BlobNotFound(String),
+    /// 向量数据库不可用。
+    #[error("vector store error: {0}")]
+    Vector(String),
+    /// 图数据库不可用。
+    #[error("graph store error: {0}")]
+    Graph(String),
+    /// 关键字搜索不可用。
+    #[error("search store error: {0}")]
+    Search(String),
     /// 约束冲突：唯一键、外键引用或业务不变量。
     #[error("conflict: {0}")]
     Conflict(String),

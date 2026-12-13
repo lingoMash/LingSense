@@ -20,6 +20,12 @@ pub struct AppConfig {
     pub nats: NatsConfig,
     /// 对象存储配置。
     pub blob: BlobConfig,
+    /// 向量数据库配置。
+    pub vector: VectorConfig,
+    /// 图数据库配置。
+    pub graph: GraphConfig,
+    /// 关键字搜索配置。
+    pub search: SearchConfig,
     /// 模型接入配置。
     pub model: ModelConfig,
     /// Rhai 脚本配置。
@@ -113,7 +119,7 @@ impl Default for NatsConfig {
 }
 
 /// 对象存储配置。
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BlobConfig {
     /// 服务端访问端点；生产环境由 `S3_ENDPOINT` 注入。
@@ -124,6 +130,101 @@ pub struct BlobConfig {
     pub access_key: String,
     /// 密钥（Secret Key）；只能由 `config/local.toml` 或 `S3_SECRET_KEY` 注入。
     pub secret_key: String,
+    /// 单文件上传大小上限（字节）；默认 50 MiB。
+    pub max_upload_bytes: u64,
+}
+
+impl Default for BlobConfig {
+    fn default() -> Self {
+        Self {
+            endpoint: String::new(),
+            bucket: String::new(),
+            access_key: String::new(),
+            secret_key: String::new(),
+            max_upload_bytes: 50 * 1024 * 1024,
+        }
+    }
+}
+
+/// 向量数据库配置；当前实现为 Qdrant，禁用时不建立连接。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VectorConfig {
+    /// 是否启用向量检索。
+    pub enabled: bool,
+    /// Qdrant HTTP 端点。
+    pub url: String,
+    /// API Key；为空表示服务端未开启认证。
+    pub api_key: String,
+    /// 单次请求超时（毫秒）。
+    pub timeout_ms: u64,
+}
+
+impl Default for VectorConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: "http://wslpc:6333".to_owned(),
+            api_key: String::new(),
+            timeout_ms: 5_000,
+        }
+    }
+}
+
+/// 图数据库配置；当前实现为 Memgraph，禁用时不建立连接。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GraphConfig {
+    /// 是否启用图数据库。
+    pub enabled: bool,
+    /// Bolt 端点。
+    pub url: String,
+    /// 数据库名；Memgraph 的默认库名为 `memgraph`。
+    pub database: String,
+    /// 用户名；Memgraph 关闭认证时留空。
+    pub username: String,
+    /// 密码；Memgraph 关闭认证时留空。
+    pub password: String,
+    /// 单次查询超时（毫秒）。
+    pub timeout_ms: u64,
+}
+
+impl Default for GraphConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: "bolt://wslpc:7687".to_owned(),
+            database: "memgraph".to_owned(),
+            username: String::new(),
+            password: String::new(),
+            timeout_ms: 5_000,
+        }
+    }
+}
+
+/// 关键字搜索配置；当前实现为 Meilisearch，禁用时不建立连接。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchConfig {
+    /// 是否启用关键字搜索。
+    pub enabled: bool,
+    /// Meilisearch HTTP 端点。
+    pub url: String,
+    /// 主密钥；为空表示服务端未开启认证。
+    pub api_key: String,
+    /// 单次请求超时（毫秒）。
+    pub timeout_ms: u64,
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: "http://wslpc:7700".to_owned(),
+            api_key: String::new(),
+            timeout_ms: 5_000,
+        }
+    }
 }
 
 /// 模型接入配置；`api_key` 为空时模型通道不启用。

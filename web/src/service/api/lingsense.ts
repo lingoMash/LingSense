@@ -8,7 +8,7 @@ export interface HealthStatus {
 }
 
 /** 单项依赖状态。 */
-export type ProbeState = 'ok' | 'degraded' | 'unavailable'
+export type ProbeState = 'ok' | 'disabled' | 'degraded' | 'unavailable'
 
 /** 单项检查结果。 */
 export interface CheckResult {
@@ -28,6 +28,9 @@ export interface Readiness {
     redis: CheckResult
     nats: CheckResult
     objectStorage: CheckResult
+    vector: CheckResult
+    graph: CheckResult
+    search: CheckResult
     schedulerLeader: boolean
   }
 }

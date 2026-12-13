@@ -22,6 +22,13 @@ use utoipa::OpenApi;
         crate::auth::change_password,
         crate::ui::navigation,
         crate::ui::dict_items,
+        crate::file::list,
+        crate::file::list_folders,
+        crate::file::get_file,
+        crate::file::download,
+        crate::file::check,
+        crate::file::upload,
+        crate::file::create_folder,
         crate::scripts::list,
         crate::scripts::invoke,
     ),
@@ -46,6 +53,13 @@ use utoipa::OpenApi;
         crate::ui::ScriptPageDto,
         crate::ui::InputDto,
         crate::ui::DictItemDto,
+        crate::file::FileDto,
+        crate::file::FolderDto,
+        crate::file::UploadResponse,
+        crate::file::CheckPayload,
+        crate::file::CheckResponse,
+        crate::file::CreateFolderPayload,
+        crate::query::PageResponse<crate::file::FileDto>,
         crate::scripts::ScriptListResponse,
         crate::scripts::ScriptInfo,
         crate::scripts::InvokeScriptRequest,
@@ -58,4 +72,27 @@ pub struct ApiDoc;
 /// 输出 OpenAPI JSON。
 pub async fn openapi_json() -> Json<utoipa::openapi::OpenApi> {
     Json(ApiDoc::openapi())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn documents_file_library_endpoints() {
+        let document = ApiDoc::openapi();
+        for path in [
+            "/api/v1/files",
+            "/api/v1/files/check",
+            "/api/v1/files/folders",
+            "/api/v1/files/{id}",
+            "/api/v1/files/{id}/download",
+        ] {
+            assert!(
+                document.paths.paths.contains_key(path),
+                "缺少文件库接口：{path}"
+            );
+        }
+        assert!(document.components.is_some(), "应包含文件库 DTO");
+    }
 }

@@ -25,6 +25,9 @@ const checks = computed(() => {
     { key: 'redis', label: t('lingsense.status.redis'), result: result.redis },
     { key: 'nats', label: t('lingsense.status.nats'), result: result.nats },
     { key: 'objectStorage', label: t('lingsense.status.objectStorage'), result: result.objectStorage },
+    { key: 'vector', label: t('lingsense.status.vector'), result: result.vector },
+    { key: 'graph', label: t('lingsense.status.graph'), result: result.graph },
+    { key: 'search', label: t('lingsense.status.search'), result: result.search },
   ]
 })
 
@@ -41,6 +44,8 @@ function tagType(status?: string) {
 function statusText(status?: string) {
   if (status === 'ok')
     return t('lingsense.status.ok')
+  if (status === 'disabled')
+    return t('lingsense.status.disabled')
   if (status === 'degraded')
     return t('lingsense.status.degraded')
   if (status === 'unavailable')

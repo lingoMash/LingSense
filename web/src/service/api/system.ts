@@ -1,4 +1,6 @@
 import { request } from '../http'
+import type { ListQuery } from './query'
+import { toListParams } from './query'
 
 /** 分页结果。 */
 export interface PageResult<T> {
@@ -258,23 +260,10 @@ export interface MenuPayload {
   version?: number
 }
 
-/** 查询参数清理：空字符串与 undefined 不下发。 */
-function clean<T extends Record<string, any>>(query: T) {
-  return Object.fromEntries(
-    Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== ''),
-  )
-}
-
 /** 用户列表。 */
-export function fetchUsers(query: {
-  page?: number
-  pageSize?: number
-  keyword?: string
-  status?: string
-  deptId?: string
-}) {
+export function fetchUsers(query: ListQuery = {}) {
   return request.Get<Service.ResponseResult<PageResult<UserRecord>>>('/api/v1/system/users', {
-    params: clean(query),
+    params: toListParams(query),
   })
 }
 
@@ -329,14 +318,9 @@ export function deleteDepartment(id: string) {
 }
 
 /** 岗位列表。 */
-export function fetchPositions(query: {
-  page?: number
-  pageSize?: number
-  keyword?: string
-  status?: string
-} = {}) {
+export function fetchPositions(query: ListQuery = {}) {
   return request.Get<Service.ResponseResult<PageResult<PositionRecord>>>('/api/v1/system/positions', {
-    params: clean(query),
+    params: toListParams(query),
   })
 }
 
@@ -356,14 +340,9 @@ export function deletePosition(id: string) {
 }
 
 /** 角色列表。 */
-export function fetchRoles(query: {
-  page?: number
-  pageSize?: number
-  keyword?: string
-  status?: string
-} = {}) {
+export function fetchRoles(query: ListQuery = {}) {
   return request.Get<Service.ResponseResult<PageResult<RoleRecord>>>('/api/v1/system/roles', {
-    params: clean(query),
+    params: toListParams(query),
   })
 }
 
@@ -398,14 +377,9 @@ export function grantRole(id: string, data: RoleGrantPayload) {
 }
 
 /** 字典类型列表。 */
-export function fetchDictTypes(query: {
-  page?: number
-  pageSize?: number
-  keyword?: string
-  status?: string
-} = {}) {
+export function fetchDictTypes(query: ListQuery = {}) {
   return request.Get<Service.ResponseResult<PageResult<DictTypeRecord>>>('/api/v1/system/dict/types', {
-    params: clean(query),
+    params: toListParams(query),
   })
 }
 
@@ -425,10 +399,10 @@ export function deleteDictType(id: string) {
 }
 
 /** 字典项列表。 */
-export function fetchDictItems(code: string, query: { keyword?: string, status?: string } = {}) {
+export function fetchDictItems(code: string, query: ListQuery = {}) {
   return request.Get<Service.ResponseResult<DictItemRecord[]>>(
     `/api/v1/system/dict/types/${encodeURIComponent(code)}/items`,
-    { params: clean(query) },
+    { params: toListParams(query) },
   )
 }
 
@@ -448,13 +422,9 @@ export function deleteDictItem(id: string) {
 }
 
 /** 参数列表。 */
-export function fetchParameters(query: {
-  page?: number
-  pageSize?: number
-  keyword?: string
-} = {}) {
+export function fetchParameters(query: ListQuery = {}) {
   return request.Get<Service.ResponseResult<PageResult<ParameterRecord>>>('/api/v1/system/parameters', {
-    params: clean(query),
+    params: toListParams(query),
   })
 }
 

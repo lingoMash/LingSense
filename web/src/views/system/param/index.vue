@@ -113,7 +113,9 @@ async function loadParameters() {
     const { isSuccess, data } = await fetchParameters({
       page: page.value,
       pageSize: pageSize.value,
-      keyword: keyword.value,
+      filters: {
+        keyword: keyword.value,
+      },
     })
     if (isSuccess && data) {
       items.value = data.items

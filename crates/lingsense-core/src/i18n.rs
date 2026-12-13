@@ -65,6 +65,10 @@ impl Locale {
     pub fn error_message(self, code: ErrorCode) -> &'static str {
         match code {
             ErrorCode::InvalidArguments => self.pick("请求参数不合法", "Invalid request arguments"),
+            ErrorCode::PayloadTooLarge => self.pick(
+                "请求内容超过大小上限",
+                "Request payload exceeds the size limit",
+            ),
             ErrorCode::Unauthorized => self.pick("未认证", "Authentication required"),
             ErrorCode::Forbidden => self.pick("无权限执行该操作", "Permission denied"),
             ErrorCode::NotFound => self.pick("资源不存在", "Resource not found"),
@@ -125,6 +129,7 @@ mod tests {
     fn every_error_code_has_bilingual_text() {
         let codes = [
             ErrorCode::InvalidArguments,
+            ErrorCode::PayloadTooLarge,
             ErrorCode::Unauthorized,
             ErrorCode::Forbidden,
             ErrorCode::NotFound,

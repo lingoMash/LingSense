@@ -32,7 +32,7 @@ lingsense-rhai = { version = "0.1.0", path = "crates/lingsense-rhai" }
 lingsense-store = { version = "0.1.0", path = "crates/lingsense-store" }
 
 # 运行时与 Web 框架。
-axum = "=0.8.9"
+axum = { version = "=0.8.9", features = ["multipart"] }
 tokio = { version = "=1.54.2", features = [
   "rt-multi-thread",
   "macros",
@@ -80,6 +80,7 @@ object_store = { version = "=0.14.2", default-features = false, features = ["aws
 # reqwest 的 rustls 由 rig-core 统一启用，这里只补 JSON 能力。
 reqwest = { version = "=0.13.5", default-features = false, features = [
   "json",
+  "query",
   "rustls",
 ] }
 neo4rs = { version = "=0.8.0", features = ["json"] }
@@ -96,6 +97,9 @@ metrics-exporter-prometheus = "0.19.0"
 # 错误处理。
 anyhow = "1.0.105"
 thiserror = "2.0.21"
+
+# 内容摘要：文件按 SHA-256 去重（web 端用 Web Crypto 计算同一算法）。
+sha2 = "0.10"
 
 # 异步 trait：认证服务需要在 trait object 后保持 object-safe。
 async-trait = "=0.1.92"

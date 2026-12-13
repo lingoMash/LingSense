@@ -1,0 +1,752 @@
+//! 文件库 API：目录、文件上传 / 预检 / 下载与元数据。
+//!
+//! 上传为单文件接口，批量由前端组件逐文件并发调用；
+//! 内容按 SHA-256 在工作区级去重，命中时直接返回已有文件 ID。
+
+use axum::Json;
+use axum::Router;
+use axum::body::Body;
+use axum::extract::multipart::{Field, Multipart, MultipartError, MultipartRejection};
+use axum::extract::{Extension, Path, State};
+use axum::http::HeaderValue;
+use axum::http::StatusCode;
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
+use axum::response::Response;
+use axum::routing::{get, post};
+use lingsense_auth::{Principal, ToolCode};
+use lingsense_core::error::ErrorCode;
+use lingsense_core::i18n::Locale;
+use lingsense_core::id::SnowflakeId;
+use lingsense_core::time::to_millis;
+use lingsense_store::{
+    FileWrite, StoreError, SysAuditEntry, SysFile, SysFileFolder, SysFileInput, SysFileRepository,
+    WorkspaceScope, file_object_key, pending_object_key,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use utoipa::ToSchema;
+
+use crate::AppState;
+use crate::auth::{Authenticated, require_permission};
+use crate::error::{ApiError, ApiJson};
+use crate::locale::RequestLocale;
+use crate::query::{ApiQuery, ListQuery, PageResponse};
+use crate::request_id::RequestId;
+
+/// 文件库路由。
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/files", get(list).post(upload))
+        .route("/api/v1/files/check", post(check))
+        .route(
+            "/api/v1/files/folders",
+            get(list_folders).post(create_folder),
+        )
+        .route("/api/v1/files/{id}", get(get_file))
+        .route("/api/v1/files/{id}/download", get(download))
+}
+
+/// 文件元数据 DTO。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDto {
+    /// 文件 ID；业务字段保存该值。
+    pub id: SnowflakeId,
+    /// 所属目录；`null` 表示根目录。
+    pub folder_id: Option<SnowflakeId>,
+    /// 首次上传的原始文件名。
+    pub original_name: String,
+    /// 字节数。
+    pub size_bytes: i64,
+    /// 首次上传声明的 MIME 类型。
+    pub content_type: Option<String>,
+    /// 内容 SHA-256（小写十六进制）。
+    pub hash: String,
+    /// 上传者昵称。
+    pub uploader_name: Option<String>,
+    /// 创建时间（毫秒）。
+    pub created_at: i64,
+}
+
+impl From<SysFile> for FileDto {
+    fn from(file: SysFile) -> Self {
+        Self {
+            id: file.id,
+            folder_id: file.folder_id,
+            original_name: file.original_name,
+            size_bytes: file.size_bytes,
+            content_type: file.content_type,
+            hash: file.hash,
+            uploader_name: file.uploader_name,
+            created_at: to_millis(file.created_at),
+        }
+    }
+}
+
+/// 目录 DTO。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderDto {
+    /// 目录 ID。
+    pub id: SnowflakeId,
+    /// 上级目录；`null` 表示根目录。
+    pub parent_id: Option<SnowflakeId>,
+    /// 目录名称。
+    pub name: String,
+    /// 创建时间（毫秒）。
+    pub created_at: i64,
+}
+
+impl From<SysFileFolder> for FolderDto {
+    fn from(folder: SysFileFolder) -> Self {
+        Self {
+            id: folder.id,
+            parent_id: folder.parent_id,
+            name: folder.name,
+            created_at: to_millis(folder.created_at),
+        }
+    }
+}
+
+/// 上传结果；`deduplicated` 表示命中已有内容。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadResponse {
+    /// 文件元数据。
+    pub file: FileDto,
+    /// 是否复用了同 hash 的已有文件。
+    pub deduplicated: bool,
+}
+
+/// 上传前 hash 预检请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckPayload {
+    /// 客户端计算的 SHA-256（十六进制）。
+    pub hash: String,
+}
+
+/// 上传前 hash 预检结果。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckResponse {
+    /// 当前工作区是否已存在该内容。
+    pub exists: bool,
+    /// 命中时的文件元数据。
+    pub file: Option<FileDto>,
+}
+
+/// 新建目录请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateFolderPayload {
+    /// 目录名称。
+    pub name: String,
+    /// 上级目录；缺省为根目录。
+    #[serde(default)]
+    pub parent_id: Option<SnowflakeId>,
+}
+
+/// 分页读取指定目录下的文件；`folderId` 缺省表示根目录。
+#[utoipa::path(
+    get,
+    path = "/api/v1/files",
+    tag = "files",
+    params(
+        ("folderId" = Option<String>, Query, description = "目录 ID；缺省为根目录"),
+        ("keyword" = Option<String>, Query, description = "文件名关键字"),
+        ("page" = Option<i64>, Query, description = "页码"),
+        ("pageSize" = Option<i64>, Query, description = "每页数量")
+    ),
+    responses((status = 200, description = "文件分页", body = PageResponse<FileDto>))
+)]
+pub async fn list(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    ApiQuery(query): ApiQuery<ListQuery>,
+) -> Result<Json<PageResponse<FileDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_FILE_READ)?;
+    let folder_id = query.snowflake_filter(&request_id, locale, "folderId")?;
+    let keyword = query.filter("keyword");
+    let page = query.page_params();
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    let (files, total) = repo
+        .list_files(folder_id, keyword, page)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(PageResponse::new(
+        files.into_iter().map(FileDto::from).collect(),
+        total,
+        page,
+    )))
+}
+
+/// 读取当前工作区的全部目录。
+#[utoipa::path(
+    get,
+    path = "/api/v1/files/folders",
+    tag = "files",
+    responses((status = 200, description = "目录列表", body = Vec<FolderDto>))
+)]
+pub async fn list_folders(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+) -> Result<Json<Vec<FolderDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_FILE_READ)?;
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    let folders = repo
+        .list_folders()
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(folders.into_iter().map(FolderDto::from).collect()))
+}
+
+/// 读取单个文件元数据。
+#[utoipa::path(
+    get,
+    path = "/api/v1/files/{id}",
+    tag = "files",
+    params(("id" = String, Path, description = "文件 ID")),
+    responses((status = 200, description = "文件元数据", body = FileDto))
+)]
+pub async fn get_file(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<FileDto>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_FILE_READ)?;
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    let file = repo
+        .find_file(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    Ok(Json(FileDto::from(file)))
+}
+
+/// 下载文件内容；文件名按 RFC 5987 编码，避免中文丢失。
+#[utoipa::path(
+    get,
+    path = "/api/v1/files/{id}/download",
+    tag = "files",
+    params(("id" = String, Path, description = "文件 ID")),
+    responses((status = 200, description = "文件二进制内容"))
+)]
+pub async fn download(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Response, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_FILE_READ)?;
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    let file = repo
+        .find_file(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    let blob = match state.blob.download(&file.object_key).await {
+        Ok(blob) => blob,
+        Err(StoreError::BlobNotFound(detail)) => {
+            tracing::error!(file_id = %file.id, object_key = %file.object_key, error = %detail, "file object is missing");
+            return Err(not_found(&request_id, locale));
+        }
+        Err(error) => return Err(map_store(&request_id, locale, error)),
+    };
+    let mut response = Response::new(Body::from_stream(blob.stream));
+    let headers = response.headers_mut();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_str(
+            file.content_type
+                .as_deref()
+                .unwrap_or("application/octet-stream"),
+        )
+        .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+    );
+    headers.insert(
+        CONTENT_LENGTH,
+        HeaderValue::from_str(&blob.size.to_string())
+            .unwrap_or_else(|_| HeaderValue::from_static("0")),
+    );
+    headers.insert(
+        CONTENT_DISPOSITION,
+        HeaderValue::from_str(&content_disposition(&file.original_name))
+            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
+    );
+    Ok(response)
+}
+
+/// 上传前预检：按 SHA-256 判断当前工作区是否已有同内容文件。
+#[utoipa::path(
+    post,
+    path = "/api/v1/files/check",
+    tag = "files",
+    request_body = CheckPayload,
+    responses((status = 200, description = "预检结果", body = CheckResponse))
+)]
+pub async fn check(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    ApiJson(payload): ApiJson<CheckPayload>,
+) -> Result<Json<CheckResponse>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_FILE_UPLOAD)?;
+    let hash =
+        normalize_hash(&payload.hash).ok_or_else(|| invalid_field(&request_id, locale, "hash"))?;
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    let file = repo
+        .find_file_by_hash(&hash)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(CheckResponse {
+        exists: file.is_some(),
+        file: file.map(FileDto::from),
+    }))
+}
+
+/// 上传单个文件；`folderId` 通过查询参数指定，缺省为根目录。
+#[utoipa::path(
+    post,
+    path = "/api/v1/files",
+    tag = "files",
+    params(("folderId" = Option<String>, Query, description = "目标目录 ID；缺省为根目录")),
+    request_body(content = String, content_type = "multipart/form-data", description = "字段 file 为文件内容"),
+    responses((status = 200, description = "上传结果", body = UploadResponse))
+)]
+pub async fn upload(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    ApiQuery(query): ApiQuery<ListQuery>,
+    multipart: Result<Multipart, MultipartRejection>,
+) -> Result<Json<UploadResponse>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_FILE_UPLOAD)?;
+    let folder_id = query.snowflake_filter(&request_id, locale, "folderId")?;
+    let workspace = scope(&principal);
+    let repo = SysFileRepository::new(&state.database, &workspace);
+    if let Some(folder_id) = folder_id {
+        let folder = repo
+            .find_folder(folder_id)
+            .await
+            .map_err(|error| map_store(&request_id, locale, error))?;
+        if folder.is_none() {
+            return Err(not_found(&request_id, locale));
+        }
+    }
+    let mut multipart =
+        multipart.map_err(|_| invalid_reason(&request_id, locale, "invalid_multipart"))?;
+    let mut incoming: Option<IncomingFile> = None;
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|error| multipart_error(&request_id, locale, error))?
+    {
+        let field_name = field.name().map(str::to_owned);
+        if field_name.as_deref() != Some("file") {
+            drain_field(&mut field)
+                .await
+                .map_err(|error| multipart_error(&request_id, locale, error))?;
+            continue;
+        }
+        if incoming.is_some() {
+            return Err(invalid_reason(&request_id, locale, "multiple_files"));
+        }
+        let original_name = field
+            .file_name()
+            .and_then(sanitize_file_name)
+            .ok_or_else(|| invalid_field(&request_id, locale, "file"))?;
+        let content_type = sanitize_content_type(field.content_type());
+        let pending_key = pending_object_key(
+            workspace.workspace_id(),
+            state.database.id_generator().next_id(),
+        );
+        let mut writer = state
+            .blob
+            .writer(&pending_key)
+            .await
+            .map_err(|error| map_store(&request_id, locale, error))?;
+        let (size, hash) = match read_file(
+            &mut field,
+            &mut writer,
+            state.max_upload_bytes,
+            &request_id,
+            locale,
+        )
+        .await
+        {
+            Ok(value) => value,
+            Err(error) => {
+                writer.abort().await;
+                let _ = state.blob.delete(&pending_key).await;
+                return Err(error);
+            }
+        };
+        if let Err(error) = writer.finish().await {
+            let _ = state.blob.delete(&pending_key).await;
+            return Err(map_store(&request_id, locale, error));
+        }
+        incoming = Some(IncomingFile {
+            original_name,
+            content_type,
+            size,
+            hash,
+            pending_key,
+        });
+    }
+    let Some(incoming) = incoming else {
+        return Err(invalid_field(&request_id, locale, "file"));
+    };
+    if let Some(existing) = repo
+        .find_file_by_hash(&incoming.hash)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+    {
+        let _ = state.blob.delete(&incoming.pending_key).await;
+        return Ok(Json(UploadResponse {
+            file: FileDto::from(existing),
+            deduplicated: true,
+        }));
+    }
+    let object_key = file_object_key(workspace.workspace_id(), &incoming.hash);
+    if let Err(error) = state.blob.copy(&incoming.pending_key, &object_key).await {
+        let _ = state.blob.delete(&incoming.pending_key).await;
+        return Err(map_store(&request_id, locale, error));
+    }
+    let _ = state.blob.delete(&incoming.pending_key).await;
+    let size_bytes = i64::try_from(incoming.size)
+        .map_err(|_| ApiError::new(&request_id, ErrorCode::PayloadTooLarge, locale))?;
+    let entry = audit(
+        &principal,
+        "system.file.upload",
+        format!("file:{}", incoming.hash),
+        json!({
+            "name": incoming.original_name.clone(),
+            "sizeBytes": size_bytes,
+            "hash": incoming.hash.clone(),
+            "folderId": folder_id,
+        }),
+    );
+    let write = repo
+        .create_file(
+            SysFileInput {
+                folder_id,
+                hash: incoming.hash,
+                size_bytes,
+                content_type: incoming.content_type,
+                original_name: incoming.original_name,
+                object_key,
+            },
+            &entry,
+        )
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    let (file, deduplicated) = match write {
+        FileWrite::Created(file) => (file, false),
+        FileWrite::Deduplicated(file) => (file, true),
+    };
+    Ok(Json(UploadResponse {
+        file: FileDto::from(file),
+        deduplicated,
+    }))
+}
+
+/// 新建目录；仅根目录与已有目录下可建，同级名称不区分大小写唯一。
+#[utoipa::path(
+    post,
+    path = "/api/v1/files/folders",
+    tag = "files",
+    request_body = CreateFolderPayload,
+    responses((status = 200, description = "目录已创建", body = FolderDto))
+)]
+pub async fn create_folder(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    ApiJson(payload): ApiJson<CreateFolderPayload>,
+) -> Result<Json<FolderDto>, ApiError> {
+    require_permission(
+        &request_id,
+        locale,
+        &principal,
+        ToolCode::SYS_FILE_FOLDER_CREATE,
+    )?;
+    let name = validate_folder_name(&payload.name)
+        .ok_or_else(|| invalid_field(&request_id, locale, "name"))?;
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    if let Some(parent_id) = payload.parent_id {
+        let parent = repo
+            .find_folder(parent_id)
+            .await
+            .map_err(|error| map_store(&request_id, locale, error))?;
+        if parent.is_none() {
+            return Err(not_found(&request_id, locale));
+        }
+    }
+    let entry = audit(
+        &principal,
+        "system.file.folder.create",
+        format!("folder:{name}"),
+        json!({ "name": name, "parentId": payload.parent_id }),
+    );
+    let folder = repo
+        .create_folder(&name, payload.parent_id, &entry)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(FolderDto::from(folder)))
+}
+
+/// 上传过程中已接收的文件；对象先落在临时键，落定后复制到内容键。
+struct IncomingFile {
+    original_name: String,
+    content_type: Option<String>,
+    size: u64,
+    hash: String,
+    pending_key: String,
+}
+
+/// 流式读取 multipart 文件字段：同步计算 SHA-256 并写入对象存储。
+async fn read_file(
+    field: &mut Field<'_>,
+    writer: &mut lingsense_store::BlobWriter,
+    max_bytes: u64,
+    request_id: &RequestId,
+    locale: Locale,
+) -> Result<(u64, String), ApiError> {
+    let mut hasher = Sha256::new();
+    let mut size: u64 = 0;
+    loop {
+        let chunk = field
+            .chunk()
+            .await
+            .map_err(|error| multipart_error(request_id, locale, error))?;
+        let Some(chunk) = chunk else {
+            break;
+        };
+        size = size.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+        if size > max_bytes {
+            return Err(
+                ApiError::new(request_id, ErrorCode::PayloadTooLarge, locale)
+                    .with_details(json!({ "maxBytes": max_bytes })),
+            );
+        }
+        hasher.update(&chunk);
+        writer
+            .write(&chunk)
+            .await
+            .map_err(|error| map_store(request_id, locale, error))?;
+    }
+    Ok((size, hex_lower(hasher.finalize().as_slice())))
+}
+
+/// 丢弃不认识的 multipart 字段，保证后续字段可继续读取。
+async fn drain_field(field: &mut Field<'_>) -> Result<(), MultipartError> {
+    while field.chunk().await?.is_some() {}
+    Ok(())
+}
+
+/// multipart 解析错误映射：超限返回 413，其余按参数错误处理。
+fn multipart_error(request_id: &RequestId, locale: Locale, error: MultipartError) -> ApiError {
+    if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        ApiError::new(request_id, ErrorCode::PayloadTooLarge, locale)
+            .with_details(json!({ "reason": "payload_too_large" }))
+    } else {
+        tracing::debug!(detail = %error.body_text(), "multipart request rejected");
+        invalid_reason(request_id, locale, "invalid_multipart")
+    }
+}
+
+/// 校验并归一化 SHA-256：去空白、转小写，必须是 64 位十六进制。
+fn normalize_hash(raw: &str) -> Option<String> {
+    let hash = raw.trim().to_ascii_lowercase();
+    if hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Some(hash)
+    } else {
+        None
+    }
+}
+
+/// 从客户端文件名中取 basename，拒绝空名、控制字符与超长名称。
+fn sanitize_file_name(raw: &str) -> Option<String> {
+    let name = raw.rsplit(['/', '\\']).next().unwrap_or(raw).trim();
+    let length = name.chars().count();
+    if length == 0 || length > 255 || name.chars().any(char::is_control) {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+/// 校验目录名称：去首尾空白，1–120 字符，禁止路径分隔符与控制字符。
+fn validate_folder_name(raw: &str) -> Option<String> {
+    let name = raw.trim();
+    let length = name.chars().count();
+    if length == 0
+        || length > 120
+        || name.chars().any(char::is_control)
+        || name.contains(['/', '\\'])
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+/// 归一化 MIME 类型：去空白，拒绝空值、控制字符与超长文本。
+fn sanitize_content_type(raw: Option<&str>) -> Option<String> {
+    let value = raw?.trim();
+    if value.is_empty() || value.len() > 255 || value.chars().any(char::is_control) {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+/// 小写十六进制编码。
+fn hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
+}
+
+/// 生成同时兼容 ASCII 与 UTF-8 的下载头。
+fn content_disposition(name: &str) -> String {
+    let mut fallback = String::with_capacity(name.len());
+    for character in name.chars() {
+        if character.is_ascii()
+            && !character.is_ascii_control()
+            && character != '"'
+            && character != '\\'
+        {
+            fallback.push(character);
+        } else {
+            fallback.push('_');
+        }
+    }
+    if fallback.is_empty() {
+        fallback.push_str("download");
+    }
+    let mut encoded = String::with_capacity(name.len() * 3);
+    for byte in name.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                encoded.push(char::from(*byte));
+            }
+            _ => {
+                use std::fmt::Write;
+                let _ = write!(encoded, "%{byte:02X}");
+            }
+        }
+    }
+    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
+fn scope(principal: &Principal) -> WorkspaceScope {
+    WorkspaceScope::new(principal.workspace_id())
+}
+
+fn audit(
+    principal: &Principal,
+    action: &str,
+    target: impl Into<String>,
+    detail: Value,
+) -> SysAuditEntry {
+    SysAuditEntry::new(principal.subject().audit_actor(), action)
+        .with_actor_context(principal.subject().actor_user_id(), principal.dept_id())
+        .target(target)
+        .detail(detail)
+}
+
+fn map_store(request_id: &RequestId, locale: Locale, error: StoreError) -> ApiError {
+    ApiError::from_store(request_id, locale, error)
+}
+
+fn not_found(request_id: &RequestId, locale: Locale) -> ApiError {
+    ApiError::new(request_id, ErrorCode::NotFound, locale)
+}
+
+fn invalid_field(request_id: &RequestId, locale: Locale, field: &str) -> ApiError {
+    ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+        .with_details(json!({ "field": field }))
+}
+
+fn invalid_reason(request_id: &RequestId, locale: Locale, reason: &str) -> ApiError {
+    ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+        .with_details(json!({ "reason": reason }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_sha256_hex() {
+        let hash = "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF";
+        assert_eq!(
+            normalize_hash(&format!("  {hash}  ")),
+            Some(hash.to_ascii_lowercase())
+        );
+        assert_eq!(normalize_hash("abc"), None);
+        assert_eq!(normalize_hash(&"g".repeat(64)), None);
+    }
+
+    #[test]
+    fn sanitizes_uploaded_file_names() {
+        assert_eq!(
+            sanitize_file_name("C:\\fakepath\\合同.pdf"),
+            Some("合同.pdf".to_owned())
+        );
+        assert_eq!(sanitize_file_name("a/b.txt"), Some("b.txt".to_owned()));
+        assert_eq!(sanitize_file_name("   "), None);
+        assert_eq!(sanitize_file_name("bad\nname.txt"), None);
+        assert_eq!(sanitize_file_name(&"x".repeat(256)), None);
+    }
+
+    #[test]
+    fn validates_folder_names() {
+        assert_eq!(validate_folder_name(" 财务  "), Some("财务".to_owned()));
+        assert_eq!(validate_folder_name("a/b"), None);
+        assert_eq!(validate_folder_name("a\\b"), None);
+        assert_eq!(validate_folder_name(""), None);
+        assert_eq!(validate_folder_name(&"x".repeat(121)), None);
+    }
+
+    #[test]
+    fn sanitizes_content_types() {
+        assert_eq!(
+            sanitize_content_type(Some(" application/pdf ")),
+            Some("application/pdf".to_owned())
+        );
+        assert_eq!(sanitize_content_type(Some("")), None);
+        assert_eq!(sanitize_content_type(Some("text/\nplain")), None);
+        assert_eq!(sanitize_content_type(Some(&"a".repeat(256))), None);
+        assert_eq!(sanitize_content_type(None), None);
+    }
+
+    #[test]
+    fn builds_rfc5987_content_disposition() {
+        let header = content_disposition("合同.pdf");
+        assert!(header.contains("filename=\"__.pdf\""));
+        assert!(header.contains("filename*=UTF-8''%E5%90%88%E5%90%8C.pdf"));
+        let header = content_disposition("report 2026.pdf");
+        assert!(header.contains("filename=\"report 2026.pdf\""));
+        assert!(header.contains("filename*=UTF-8''report%202026.pdf"));
+    }
+
+    #[test]
+    fn encodes_hex_lowercase() {
+        assert_eq!(hex_lower(&[0x00, 0x0f, 0xff]), "000fff");
+    }
+}

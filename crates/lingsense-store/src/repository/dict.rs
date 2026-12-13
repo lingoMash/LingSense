@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use lingsense_core::id::SnowflakeId;
+use lingsense_core::page::PageParams;
 use serde::{Deserialize, Serialize};
 
 use super::{Repository, WriteResult, insert_audit};
@@ -113,11 +114,10 @@ impl<'a> SysDictRepository<'a> {
         &self,
         keyword: Option<&str>,
         status: Option<&str>,
-        page: i64,
-        page_size: i64,
+        page: PageParams,
     ) -> Result<(Vec<SysDictType>, i64), StoreError> {
-        let offset = (page.max(1) - 1) * page_size.clamp(1, 100);
-        let limit = page_size.clamp(1, 100);
+        let limit = page.page_size();
+        let offset = page.offset();
         let rows = sqlx::query_as::<_, SysDictTypeRow>(
             "SELECT id, workspace_id, code, name, status, is_system, remark, version,
                     created_at, updated_at

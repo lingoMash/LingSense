@@ -109,8 +109,10 @@ async function loadPositions() {
     const { isSuccess, data } = await fetchPositions({
       page: page.value,
       pageSize: pageSize.value,
-      keyword: keyword.value,
-      status: status.value ?? undefined,
+      filters: {
+        keyword: keyword.value,
+        status: status.value ?? undefined,
+      },
     })
     if (isSuccess && data) {
       items.value = data.items

@@ -22,5 +22,8 @@ tokio.workspace = true
 tracing.workspace = true
 lingsense-core.workspace = true
 
+[dev-dependencies]
+wiremock.workspace = true
+
 [lints]
 workspace = true

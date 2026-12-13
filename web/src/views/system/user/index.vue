@@ -202,9 +202,11 @@ async function loadUsers() {
     const { isSuccess, data } = await fetchUsers({
       page: page.value,
       pageSize: pageSize.value,
-      keyword: keyword.value,
-      status: status.value ?? undefined,
-      deptId: deptId.value ?? undefined,
+      filters: {
+        keyword: keyword.value,
+        status: status.value ?? undefined,
+        deptId: deptId.value ?? undefined,
+      },
     })
     if (isSuccess && data) {
       items.value = data.items

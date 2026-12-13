@@ -1,7 +1,8 @@
 //! 健康检查与就绪探针。
 //!
 //! `/healthz` 只反映进程存活；`/readyz` 覆盖 PostgreSQL、迁移、Redis、NATS、对象存储
-//! 五项与调度器 leader 状态。核心依赖失败返回 503，其余依赖失败只降级（PLAN §3.5）。
+//! 五项固定依赖，以及按配置启停的向量库、图数据库与关键字搜索。核心依赖失败返回 503，
+//! 其余依赖失败只降级；关闭的可选依赖标记为 `disabled`，不影响就绪。
 
 use std::future::Future;
 use std::time::Duration;
@@ -23,6 +24,8 @@ use crate::AppState;
 pub enum ProbeState {
     /// 正常。
     Ok,
+    /// 已按配置关闭，不参与就绪判定。
+    Disabled,
     /// 降级：依赖不可用，但核心链路仍可服务。
     Degraded,
     /// 不可用：核心依赖失败，服务拒绝就绪。
@@ -65,6 +68,15 @@ impl CheckResult {
         }
     }
 
+    fn disabled() -> Self {
+        Self {
+            status: ProbeState::Disabled,
+            detail: None,
+            applied: None,
+            latest_version: None,
+        }
+    }
+
     fn migrations(applied: u64, latest_version: i64) -> Self {
         Self {
             status: ProbeState::Ok,
@@ -89,6 +101,12 @@ pub struct Checks {
     pub nats: CheckResult,
     /// 对象存储连通性。
     pub object_storage: CheckResult,
+    /// 向量数据库连通性；未启用时为 `disabled`。
+    pub vector: CheckResult,
+    /// 图数据库连通性；未启用时为 `disabled`。
+    pub graph: CheckResult,
+    /// 关键字搜索连通性；未启用时为 `disabled`。
+    pub search: CheckResult,
     /// 调度器是否为 leader；非 leader 不影响就绪。
     pub scheduler_leader: bool,
 }
@@ -114,6 +132,9 @@ impl Readiness {
             checks.redis.status,
             checks.nats.status,
             checks.object_storage.status,
+            checks.vector.status,
+            checks.graph.status,
+            checks.search.status,
         ]
         .contains(&ProbeState::Degraded);
         let status = if unavailable {
@@ -179,12 +200,30 @@ pub async fn healthz() -> impl IntoResponse {
 )]
 pub async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
     let timeout = state.probe_timeout;
-    let (postgres, migrations, redis, nats, object_storage) = tokio::join!(
+    let (postgres, migrations, redis, nats, object_storage, vector, graph, search) = tokio::join!(
         probe(timeout, ProbeState::Unavailable, state.database.ping()),
         probe_migrations(timeout, &state.database),
         probe(timeout, ProbeState::Degraded, state.cache.ping()),
         probe(timeout, ProbeState::Degraded, state.nats.check()),
         probe(timeout, ProbeState::Degraded, state.blob.check()),
+        async {
+            match state.vector.as_ref() {
+                Some(client) => probe(timeout, ProbeState::Degraded, client.check()).await,
+                None => CheckResult::disabled(),
+            }
+        },
+        async {
+            match state.graph.as_ref() {
+                Some(client) => probe(timeout, ProbeState::Degraded, client.check()).await,
+                None => CheckResult::disabled(),
+            }
+        },
+        async {
+            match state.search.as_ref() {
+                Some(client) => probe(timeout, ProbeState::Degraded, client.check()).await,
+                None => CheckResult::disabled(),
+            }
+        },
     );
     let readiness = Readiness::from_checks(Checks {
         postgres,
@@ -192,6 +231,9 @@ pub async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
         redis,
         nats,
         object_storage,
+        vector,
+        graph,
+        search,
         // 调度器在 S08 落地前不参与选主；非 leader 不视为不就绪。
         scheduler_leader: false,
     });
@@ -231,6 +273,9 @@ mod tests {
             redis: CheckResult::ok(),
             nats: CheckResult::ok(),
             object_storage: CheckResult::ok(),
+            vector: CheckResult::disabled(),
+            graph: CheckResult::disabled(),
+            search: CheckResult::disabled(),
             scheduler_leader: false,
         }
     }
@@ -273,6 +318,53 @@ mod tests {
                     ..healthy()
                 },
                 ProbeState::Degraded,
+                StatusCode::OK,
+            ),
+            (
+                "向量数据库不可用",
+                Checks {
+                    vector: CheckResult::failed(
+                        ProbeState::Degraded,
+                        "connection refused".to_owned(),
+                    ),
+                    ..healthy()
+                },
+                ProbeState::Degraded,
+                StatusCode::OK,
+            ),
+            (
+                "图数据库不可用",
+                Checks {
+                    graph: CheckResult::failed(
+                        ProbeState::Degraded,
+                        "connection refused".to_owned(),
+                    ),
+                    ..healthy()
+                },
+                ProbeState::Degraded,
+                StatusCode::OK,
+            ),
+            (
+                "关键字搜索不可用",
+                Checks {
+                    search: CheckResult::failed(
+                        ProbeState::Degraded,
+                        "connection refused".to_owned(),
+                    ),
+                    ..healthy()
+                },
+                ProbeState::Degraded,
+                StatusCode::OK,
+            ),
+            (
+                "可选依赖全部关闭",
+                Checks {
+                    vector: CheckResult::disabled(),
+                    graph: CheckResult::disabled(),
+                    search: CheckResult::disabled(),
+                    ..healthy()
+                },
+                ProbeState::Ok,
                 StatusCode::OK,
             ),
             (

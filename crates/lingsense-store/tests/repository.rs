@@ -6,8 +6,10 @@
 
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
+use lingsense_core::page::PageParams;
 use lingsense_store::{
-    Database, PgScriptKv, SysAuditEntry, SysAuditRepository, SysToolKvRepository,
+    Database, FileWrite, PgScriptKv, SysAuditEntry, SysAuditRepository, SysFileInput,
+    SysFileRepository, SysToolKvRepository, SysUserInput, SysUserRepository, SysUserUpdate,
     SysWorkspaceRepository, WorkspaceScope,
 };
 use serde_json::json;
@@ -296,6 +298,17 @@ async fn authz_base_migration_supports_chinese_username_and_multi_roles() {
     .expect("查询 email 可空性失败");
     assert_eq!(email_nullable, "YES", "邮箱应为可选");
 
+    let base_columns: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND table_name = 'sys_users'
+           AND column_name IN ('created_dept_id', 'created_by', 'updated_by')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询用户基础公共字段失败");
+    assert_eq!(base_columns, 3, "用户域应引用基础公共字段");
+
     let admin_tools: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM sys_role_tools AS role_tool
          JOIN sys_roles AS role
@@ -408,4 +421,197 @@ async fn authz_base_migration_supports_chinese_username_and_multi_roles() {
         .execute(&mut connection)
         .await
         .expect("清理用户失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn user_repository_stamps_base_fields_from_actor_context() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let scope = WorkspaceScope::bootstrap();
+    let repository = SysUserRepository::new(&database, &scope);
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+
+    let creator_id = next_id();
+    sqlx::query(
+        "INSERT INTO sys_users (id, username, nickname, password_hash)
+         VALUES ($1, $2, '创建者', 'test')",
+    )
+    .bind(creator_id.as_i64())
+    .bind(format!("creator{creator_id}"))
+    .execute(&mut connection)
+    .await
+    .expect("写入创建者失败");
+
+    let audit = SysAuditEntry::new("test", "test.user.base_fields")
+        .with_actor_context(Some(creator_id), None);
+    let created = repository
+        .create(
+            SysUserInput {
+                username: format!("base{creator_id}"),
+                nickname: "公共字段用户".to_owned(),
+                email: None,
+                dept_id: None,
+                role_ids: Vec::new(),
+                position_ids: Vec::new(),
+                status: "active".to_owned(),
+                password_hash: "test".to_owned(),
+                is_super_admin: false,
+            },
+            &audit,
+        )
+        .await
+        .expect("创建用户失败");
+    assert_eq!(created.audit.created_by, Some(creator_id));
+    assert_eq!(created.audit.updated_by, None);
+
+    let loaded = repository
+        .find(created.id)
+        .await
+        .expect("读取用户失败")
+        .expect("用户应存在");
+    assert_eq!(loaded.audit.created_by, Some(creator_id));
+    assert_eq!(loaded.audit.updated_by, None);
+
+    let result = repository
+        .update(
+            created.id,
+            created.version,
+            SysUserUpdate {
+                nickname: "公共字段用户（已更新）".to_owned(),
+                email: None,
+                dept_id: None,
+                role_ids: Vec::new(),
+                position_ids: Vec::new(),
+                status: "active".to_owned(),
+                is_super_admin: false,
+            },
+            &audit,
+        )
+        .await
+        .expect("更新用户失败");
+    let lingsense_store::WriteResult::Ok(updated) = result else {
+        panic!("更新应成功");
+    };
+    assert_eq!(updated.audit.created_by, Some(creator_id));
+    assert_eq!(updated.audit.updated_by, Some(creator_id));
+
+    sqlx::query("DELETE FROM sys_users WHERE id = ANY($1)")
+        .bind(vec![created.id.as_i64(), creator_id.as_i64()])
+        .execute(&mut connection)
+        .await
+        .expect("清理用户失败");
+    sqlx::query("DELETE FROM sys_audit_logs WHERE action = $1")
+        .bind("test.user.base_fields")
+        .execute(&mut connection)
+        .await
+        .expect("清理审计失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn file_repository_deduplicates_by_hash_within_workspace() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let scope = WorkspaceScope::bootstrap();
+    let repository = SysFileRepository::new(&database, &scope);
+    let audit = SysAuditEntry::new("test", "test.file.upload");
+
+    let folder_name = format!("测试目录-{}", next_id());
+    let folder = repository
+        .create_folder(&folder_name, None, &audit)
+        .await
+        .expect("创建目录失败");
+    assert_eq!(folder.name, folder_name);
+
+    let hash = format!("{:064x}", next_id().as_i64());
+    let original_name = format!("附件-{}.txt", next_id());
+    let input = || SysFileInput {
+        folder_id: Some(folder.id),
+        hash: hash.clone(),
+        size_bytes: 11,
+        content_type: Some("text/plain".to_owned()),
+        original_name: original_name.clone(),
+        object_key: format!("files/test/{hash}"),
+    };
+
+    let first = repository
+        .create_file(input(), &audit)
+        .await
+        .expect("首次写入文件失败");
+    let created = match first {
+        FileWrite::Created(file) => file,
+        FileWrite::Deduplicated(file) => panic!("首次写入不应去重：{:?}", file.id),
+    };
+    assert_eq!(created.hash, hash);
+    assert_eq!(created.original_name, original_name);
+
+    let second = repository
+        .create_file(
+            SysFileInput {
+                original_name: "another.txt".to_owned(),
+                ..input()
+            },
+            &audit,
+        )
+        .await
+        .expect("重复写入文件失败");
+    let FileWrite::Deduplicated(existing) = second else {
+        panic!("同 hash 应命中已有文件");
+    };
+    assert_eq!(existing.id, created.id);
+    assert_eq!(
+        existing.original_name, original_name,
+        "应沿用首次上传的原始名"
+    );
+
+    let (files, total) = repository
+        .list_files(
+            Some(folder.id),
+            Some("附件-"),
+            PageParams::new(Some(1), Some(10)),
+        )
+        .await
+        .expect("列出目录文件失败");
+    assert_eq!(total, 1);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].id, created.id);
+
+    let found = repository
+        .find_file_by_hash(&hash)
+        .await
+        .expect("按 hash 读取失败")
+        .expect("应能按 hash 找到文件");
+    assert_eq!(found.id, created.id);
+
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    sqlx::query("DELETE FROM sys_files WHERE workspace_id = $1 AND hash = $2")
+        .bind(scope.workspace_id().as_i64())
+        .bind(&hash)
+        .execute(&mut connection)
+        .await
+        .expect("清理文件失败");
+    sqlx::query("DELETE FROM sys_file_folders WHERE workspace_id = $1 AND id = $2")
+        .bind(scope.workspace_id().as_i64())
+        .bind(folder.id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理目录失败");
+    sqlx::query("DELETE FROM sys_audit_logs WHERE action = $1")
+        .bind("test.file.upload")
+        .execute(&mut connection)
+        .await
+        .expect("清理审计失败");
 }

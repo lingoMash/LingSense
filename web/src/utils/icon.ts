@@ -1,4 +1,4 @@
-import { Icon } from '@iconify/vue'
+import { Icon } from '@iconify/vue/offline'
 import { NIcon } from 'naive-ui'
 
 export function renderIcon(icon?: string, props?: import('naive-ui').IconProps) {

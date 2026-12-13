@@ -11,6 +11,8 @@ use serde_json::Value;
 pub enum ErrorCode {
     /// 入参不合法。
     InvalidArguments,
+    /// 请求体或上传文件超过大小上限。
+    PayloadTooLarge,
     /// 未认证。
     Unauthorized,
     /// 已认证但无权限。
@@ -46,6 +48,7 @@ impl ErrorCode {
     pub fn http_status(self) -> u16 {
         match self {
             Self::InvalidArguments => 400,
+            Self::PayloadTooLarge => 413,
             Self::Unauthorized => 401,
             Self::Forbidden => 403,
             Self::NotFound => 404,
@@ -124,6 +127,7 @@ mod tests {
     fn error_code_table_matches_plan() {
         let cases = [
             (ErrorCode::InvalidArguments, 400, true),
+            (ErrorCode::PayloadTooLarge, 413, false),
             (ErrorCode::Unauthorized, 401, false),
             (ErrorCode::Forbidden, 403, false),
             (ErrorCode::NotFound, 404, false),

@@ -112,6 +112,12 @@ impl ToolCode {
     pub const SYS_STATUS_READ: Self = Self(Cow::Borrowed("sys_status_read"));
     /// 使用模型对话通道。
     pub const SYS_CHAT_USE: Self = Self(Cow::Borrowed("sys_chat_use"));
+    /// 查看与下载文件。
+    pub const SYS_FILE_READ: Self = Self(Cow::Borrowed("sys_file_read"));
+    /// 上传文件。
+    pub const SYS_FILE_UPLOAD: Self = Self(Cow::Borrowed("sys_file_upload"));
+    /// 新建文件目录。
+    pub const SYS_FILE_FOLDER_CREATE: Self = Self(Cow::Borrowed("sys_file_folder_create"));
 
     /// 解析并校验工具码。
     pub fn parse(value: impl Into<String>) -> Result<Self, ToolCodeError> {
@@ -372,6 +378,15 @@ impl Subject {
             Self::User { id, .. } => format!("user:{id}"),
             Self::ApiKey { id, .. } => format!("api_key:{id}"),
             Self::System => "system".to_owned(),
+        }
+    }
+
+    /// 写入基础公共字段的用户 ID；API Key 归属到所有者，系统任务为空。
+    pub fn actor_user_id(&self) -> Option<SnowflakeId> {
+        match self {
+            Self::User { id, .. } => Some(*id),
+            Self::ApiKey { owner_user_id, .. } => Some(*owner_user_id),
+            Self::System => None,
         }
     }
 }

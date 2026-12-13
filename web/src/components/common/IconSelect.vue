@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { loadIconParkCatalog } from '@/utils/iconify'
+
 interface Props {
   disabled?: boolean
 }
@@ -11,55 +13,41 @@ interface IconList {
   prefix: string
   icons: string[]
   title: string
-  total: number
   categories?: Record<string, string[]>
-  uncategorized?: string[]
 }
 const value = defineModel('value', { type: String })
 
-// 包含的图标库系列名，更多：https://icon-sets.iconify.design/
-const nameList = ['icon-park-outline', 'carbon', 'ant-design']
+// 图标全部来自本地资源，离线部署无需请求 api.iconify.design
+async function fetchIconList(): Promise<IconList[]> {
+  const catalog = await loadIconParkCatalog()
+  const localNames = Object.keys(import.meta.glob('@/assets/svg-icons/*.svg'))
+    .map(path => path.split('/').pop()?.replace('.svg', ''))
+    .filter((name): name is string => Boolean(name))
 
-// 获取单个图标库数据
-async function fetchIconList(name: string): Promise<IconList> {
-  return await fetch(`https://api.iconify.design/collection?prefix=${name}`).then(res => res.json())
-}
-
-// 获取所有图标库数据
-async function fetchIconAllList(nameList: string[]) {
-  // 并行请求所有图标列表
-  const targets = await Promise.all(nameList.map(fetchIconList))
-
-  // 处理每个返回的图标数据
-  const iconList = targets.map((item) => {
-    const icons = [
-      ...(item.categories ? Object.values(item.categories).flat() : []),
-      ...(item.uncategorized ? Object.values(item.uncategorized).flat() : []),
-    ]
-    return { ...item, icons }
-  })
-
-  // 处理本地图标
-  const svgNames = Object.keys(import.meta.glob('@/assets/svg-icons/*.svg')).map(
-    path => path.split('/').pop()?.replace('.svg', ''),
-  ).filter(Boolean) as string[] // 过滤掉 undefined 并断言为 string[]
-
-  // 在数组开头添加
-  iconList.unshift({
-    prefix: 'local',
-    title: 'Local Icons',
-    icons: svgNames,
-    total: svgNames.length,
-    uncategorized: svgNames,
-  })
-
-  return iconList
+  return [
+    { prefix: 'local', title: 'Local Icons', icons: localNames },
+    {
+      prefix: 'icon-park-outline',
+      title: 'IconPark Outline',
+      icons: catalog.icons,
+      categories: catalog.categories,
+    },
+  ]
 }
 
 const iconList = shallowRef<IconList[]>([])
+const loading = ref(true)
 
 onMounted(async () => {
-  iconList.value = await fetchIconAllList(nameList)
+  try {
+    iconList.value = await fetchIconList()
+  }
+  catch (error) {
+    console.error('Failed to load the local icon set', error)
+  }
+  finally {
+    loading.value = false
+  }
 })
 
 // 当前tab
@@ -92,7 +80,7 @@ const icons = computed(() => {
     return []
   const hasTag = !!currentTag.value
   return hasTag
-    ? iconList.value[currentTab.value]?.categories?.[currentTag.value] || [] // 使用可选链
+    ? iconList.value[currentTab.value]?.categories?.[currentTag.value] || []
     : iconList.value[currentTab.value].icons || []
 })
 
@@ -142,47 +130,49 @@ function clearIcon() {
       </n-button>
     </template>
 
-    <n-tabs :value="currentTab" type="line" animated placement="left" @update:value="handleChangeTab">
-      <n-tab-pane v-for="(list, index) in iconList" :key="list.prefix" :name="index" :tab="list.title">
-        <n-flex vertical>
-          <n-flex size="small">
-            <n-tag
-              v-for="(_v, k) in list.categories" :key="k"
-              :checked="currentTag === k" round checkable size="small"
-              @update:checked="handleSelectIconTag(k)"
-            >
-              {{ k }}
-            </n-tag>
-          </n-flex>
-
-          <n-input
-            v-model:value="searchValue" type="text" clearable
-            :placeholder="$t('components.iconSelector.searchPlaceholder')"
-          />
-
-          <div>
-            <n-flex :size="2">
-              <n-el
-                v-for="(icon) in visibleIcons" :key="icon"
-                class="hover:(text-[var(--primary-color)] ring-1) ring-[var(--primary-color)] p-1 rounded flex-center"
-                :title="`${list.prefix}:${icon}`"
-                @click="handleSelectIcon(`${list.prefix}:${icon}`)"
+    <n-spin :show="loading">
+      <n-tabs :value="currentTab" type="line" animated placement="left" @update:value="handleChangeTab">
+        <n-tab-pane v-for="(list, index) in iconList" :key="list.prefix" :name="index" :tab="list.title">
+          <n-flex vertical>
+            <n-flex v-if="list.categories" size="small">
+              <n-tag
+                v-for="(_v, k) in list.categories" :key="k"
+                :checked="currentTag === k" round checkable size="small"
+                @update:checked="handleSelectIconTag(k)"
               >
-                <nova-icon :icon="`${list.prefix}:${icon}`" :size="24" />
-              </n-el>
-              <n-empty v-if="visibleIcons.length === 0" class="w-full" />
+                {{ k }}
+              </n-tag>
             </n-flex>
-          </div>
 
-          <n-flex justify="center">
-            <n-pagination
-              v-model:page="currentPage"
-              :item-count="filteredIcons.length"
-              :page-size="200"
+            <n-input
+              v-model:value="searchValue" type="text" clearable
+              :placeholder="$t('components.iconSelector.searchPlaceholder')"
             />
+
+            <div>
+              <n-flex :size="2">
+                <n-el
+                  v-for="(icon) in visibleIcons" :key="icon"
+                  class="hover:(text-[var(--primary-color)] ring-1) ring-[var(--primary-color)] p-1 rounded flex-center"
+                  :title="`${list.prefix}:${icon}`"
+                  @click="handleSelectIcon(`${list.prefix}:${icon}`)"
+                >
+                  <nova-icon :icon="`${list.prefix}:${icon}`" :size="24" />
+                </n-el>
+                <n-empty v-if="visibleIcons.length === 0" class="w-full" />
+              </n-flex>
+            </div>
+
+            <n-flex justify="center">
+              <n-pagination
+                v-model:page="currentPage"
+                :item-count="filteredIcons.length"
+                :page-size="200"
+              />
+            </n-flex>
           </n-flex>
-        </n-flex>
-      </n-tab-pane>
-    </n-tabs>
+        </n-tab-pane>
+      </n-tabs>
+    </n-spin>
   </n-modal>
 </template>

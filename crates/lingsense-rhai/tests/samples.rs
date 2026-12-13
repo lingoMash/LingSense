@@ -8,9 +8,7 @@ use std::sync::Arc;
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::IdGenerator;
 use lingsense_core::kv::KvStore;
-use lingsense_rhai::{
-    InputKind, InvocationChannel, PageView, ScriptLimits, ScriptRuntime, ScriptRuntimeConfig,
-};
+use lingsense_rhai::{InvocationChannel, ScriptLimits, ScriptRuntime, ScriptRuntimeConfig};
 use serde_json::json;
 use support::MemoryKv;
 
@@ -33,7 +31,7 @@ fn load_samples_with_kv(kv: Arc<dyn KvStore>) -> ScriptRuntime {
 }
 
 #[test]
-fn samples_load_in_expected_order_and_register_pages() {
+fn samples_load_in_expected_order_without_frontend_pages() {
     let runtime = load_samples();
     assert_eq!(
         runtime.load_order(),
@@ -47,122 +45,12 @@ fn samples_load_in_expected_order_and_register_pages() {
         ]
     );
 
-    let navigation = runtime.navigation(Locale::ZhCn);
-    assert_eq!(navigation.menus.len(), 2);
-    assert!(
-        navigation
-            .menus
-            .iter()
-            .any(|menu| menu.key == "extensions" && menu.title == "扩展脚本")
-    );
-    assert!(
-        navigation
-            .menus
-            .iter()
-            .any(|menu| menu.key == "showcase" && menu.title == "互动示例")
-    );
-    assert_eq!(navigation.pages.len(), 8);
-    assert!(
-        navigation
-            .pages
-            .iter()
-            .filter(|page| page.path.starts_with("/extensions/"))
-            .all(|page| page.menu.as_deref() == Some("extensions"))
-    );
-    assert!(
-        navigation
-            .pages
-            .iter()
-            .any(|page| page.script == "demo_echo" && page.path == "/extensions/demo_echo")
-    );
-
-    let board = navigation
-        .pages
-        .iter()
-        .find(|page| page.path == "/showcase/board")
-        .expect("standalone board page must be registered");
-    assert_eq!(board.script, "demo_form");
-    assert_eq!(board.entry, "submit");
-    assert_eq!(board.component.as_deref(), Some("showcase.board"));
-    assert_eq!(board.view, PageView::Form);
-    assert_eq!(board.inputs.len(), 5);
-
-    let builder = navigation
-        .pages
-        .iter()
-        .find(|page| page.path == "/showcase/builder")
-        .expect("schema builder page must be registered");
-    assert_eq!(builder.script, "demo_form");
-    assert_eq!(builder.entry, "submit");
-    assert_eq!(builder.view, PageView::Schema);
-    let schema = builder
-        .schema
-        .as_ref()
-        .expect("schema builder page must carry a schema");
-    assert_eq!(schema["type"], "page");
-    assert_eq!(schema["children"][0]["type"], "grid");
-    assert_eq!(schema["children"][0]["props"]["columns"], 3);
-    assert_eq!(
-        schema["children"][1]["children"][0]["props"]["title"],
-        "填写任务"
-    );
-
-    let submit = navigation
-        .pages
-        .iter()
-        .find(|page| page.path == "/showcase/submit")
-        .expect("showcase form page must be registered");
-    assert_eq!(submit.script, "demo_form");
-    assert_eq!(submit.entry, "submit");
-    assert!(submit.component.is_none());
-    assert_eq!(submit.menu.as_deref(), Some("showcase"));
-    assert_eq!(submit.view, PageView::Form);
-    let names: Vec<&str> = submit
-        .inputs
-        .iter()
-        .map(|input| input.name.as_str())
-        .collect();
-    assert_eq!(names, ["name", "message", "priority", "notify", "payload"]);
-    assert_eq!(submit.inputs[2].kind, InputKind::Number);
-    assert_eq!(submit.inputs[3].kind, InputKind::Boolean);
-    assert_eq!(submit.inputs[4].kind, InputKind::Json);
-
-    let stats = navigation
-        .pages
-        .iter()
-        .find(|page| page.path == "/showcase/stats")
-        .expect("showcase stats page must be registered");
-    assert_eq!(stats.script, "demo_form");
-    assert_eq!(stats.entry, "stats");
-    assert_eq!(stats.view, PageView::Json);
-
-    let english = runtime.navigation(Locale::EnUs);
-    assert!(
-        english
-            .menus
-            .iter()
-            .any(|menu| menu.key == "extensions" && menu.title == "Extensions")
-    );
-    assert!(english.menus.iter().any(|menu| menu.title == "Showcase"));
-    assert!(
-        english
-            .pages
-            .iter()
-            .any(|page| page.title == "Script caller")
-    );
-    assert!(english.pages.iter().any(|page| page.title == "Form submit"));
-    let english_builder = english
-        .pages
-        .iter()
-        .find(|page| page.path == "/showcase/builder")
-        .expect("english schema builder page must exist");
-    assert_eq!(
-        english_builder
-            .schema
-            .as_ref()
-            .expect("english schema must exist")["children"][1]["children"][0]["props"]["title"],
-        "Task details"
-    );
+    // 前端菜单只保留「系统管理」；系统脚本保留页面代码但不再注册菜单与页面。
+    for locale in [Locale::ZhCn, Locale::EnUs] {
+        let navigation = runtime.navigation(locale);
+        assert!(navigation.menus.is_empty(), "系统脚本不应注册前端菜单");
+        assert!(navigation.pages.is_empty(), "系统脚本不应注册前端页面");
+    }
 }
 
 #[tokio::test]

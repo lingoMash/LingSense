@@ -74,6 +74,7 @@
     "404": "请求的资源不存在",
     "405": "请求方法未允许",
     "408": "网络请求超时",
+    "413": "请求内容超过大小上限",
     "500": "服务器内部错误",
     "501": "服务器未实现请求功能",
     "502": "错误网关",
@@ -85,6 +86,7 @@
   },
   "error": {
     "invalid_arguments": "请求参数不合法",
+    "payload_too_large": "请求内容超过大小上限",
     "unauthorized": "未认证",
     "forbidden": "无权限执行该操作",
     "not_found": "资源不存在",
@@ -112,6 +114,12 @@
       "message": "复制成功",
       "unsupportedError": "您的浏览器不支持剪贴板API",
       "unpermittedError": "目前不允许使用剪贴板API"
+    },
+    "deptTree": {
+      "searchPlaceholder": "搜索部门名称"
+    },
+    "fileUpload": {
+      "select": "选择文件"
     }
   },
   "login": {
@@ -157,8 +165,12 @@
       "redis": "Redis",
       "nats": "NATS",
       "objectStorage": "对象存储",
+      "vector": "向量数据库",
+      "graph": "图数据库",
+      "search": "关键字搜索",
       "schedulerLeader": "调度器 Leader",
       "ok": "正常",
+      "disabled": "已关闭",
       "degraded": "降级",
       "unavailable": "不可用",
       "refresh": "刷新",
@@ -419,6 +431,28 @@
       "visibleNo": "隐藏",
       "keepAlive": "页面缓存",
       "deleteConfirm": "确认删除菜单「{name}」？"
+    },
+    "file": {
+      "title": "文件管理",
+      "upload": "上传文件",
+      "createFolder": "新建目录",
+      "createFolderTitle": "新建目录",
+      "folderName": "目录名称",
+      "folderNamePlaceholder": "如：合同附件",
+      "folderNameRule": "请输入目录名称",
+      "parentHint": "将创建在「{name}」下",
+      "root": "根目录",
+      "keywordPlaceholder": "请输入文件名",
+      "name": "文件名",
+      "size": "大小",
+      "type": "类型",
+      "hash": "SHA-256",
+      "uploader": "上传者",
+      "createdAt": "上传时间",
+      "download": "下载",
+      "uploaded": "上传成功",
+      "dedupHit": "已复用相同内容的文件：{name}",
+      "folderCreated": "目录已创建"
     }
   },
   "route": {

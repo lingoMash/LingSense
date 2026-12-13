@@ -11,6 +11,7 @@
   - `sys_role_tools`：脚本工具码与 `sys_*` 工具码；
   - 超级管理员账号跳过授权，拥有全部权限。
 - **数据范围**：配置在角色上（`all` / `custom` / `dept` / `dept_and_children` / `self`），多角色取并集；任一角色为 `all` 时不附加行级条件。
+- **数据权限公共字段**：参与行级裁剪的业务表按需记录 `created_dept_id` / `created_by` / `updated_by`，由写入链路从操作者上下文填充；未引用的表不建列，首期用户域已落地。
 - **授权版本**：角色、授权关联、部门移动、菜单权限变化时递增 `sys_workspaces.authz_version`，会话在下次请求时刷新快照。
 
 ## 2. 超级管理员
@@ -30,6 +31,7 @@
 | 字典 | `sys_dict_read` | `sys_dict_create`、`sys_dict_update`、`sys_dict_delete` |
 | 参数 | `sys_param_read` | `sys_param_create`、`sys_param_update`、`sys_param_delete` |
 | 菜单 | `sys_menu_read` | `sys_menu_create`、`sys_menu_update`、`sys_menu_delete` |
+| 文件 | `sys_file_read` | `sys_file_upload`、`sys_file_folder_create` |
 | 平台 | `sys_workspace_read`、`sys_script_read`、`sys_package_read`、`sys_audit_read`、`sys_status_read` | `sys_workspace_manage`、`sys_package_publish`、`sys_chat_use` |
 
 脚本工具码直接使用脚本 ID；调用 `/api/v1/scripts/{id}/invoke` 需要拥有对应脚本 ID 的权限码。

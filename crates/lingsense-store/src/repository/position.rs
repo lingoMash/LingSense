@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use lingsense_core::id::SnowflakeId;
+use lingsense_core::page::PageParams;
 
 use super::{Repository, WriteResult, insert_audit};
 use crate::db::Database;
@@ -71,11 +72,10 @@ impl<'a> SysPositionRepository<'a> {
         &self,
         keyword: Option<&str>,
         status: Option<&str>,
-        page: i64,
-        page_size: i64,
+        page: PageParams,
     ) -> Result<(Vec<SysPosition>, i64), StoreError> {
-        let offset = (page.max(1) - 1) * page_size.clamp(1, 100);
-        let limit = page_size.clamp(1, 100);
+        let limit = page.page_size();
+        let offset = page.offset();
         let rows = sqlx::query_as::<_, SysPositionRow>(
             "SELECT id, workspace_id, code, name, name_en, responsibility, sort, status,
                     version, created_at, updated_at

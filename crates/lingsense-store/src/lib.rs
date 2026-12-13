@@ -15,22 +15,27 @@ pub mod blob;
 pub mod cache;
 pub mod db;
 pub mod error;
+pub mod graph;
 pub mod kv;
 pub mod redis;
+pub mod search;
+pub mod vector;
 
 mod repository;
 mod scope;
 
-pub use blob::BlobClient;
+pub use blob::{BlobClient, BlobDownload, BlobWriter, file_object_key, pending_object_key};
 pub use cache::{Cache, CacheScope, CacheSlot, NavigationAudience};
 pub use db::{Database, MigrationStatus};
 pub use error::StoreError;
+pub use graph::MemgraphClient;
 pub use kv::PgScriptKv;
 pub use redis::RedisOps;
 pub use repository::{
-    SysAuditEntry, SysAuditLog, SysAuditRepository, SysDepartment, SysDepartmentInput,
-    SysDepartmentRepository, SysDictItem, SysDictItemInput, SysDictRepository, SysDictType,
-    SysDictTypeInput, SysMenu, SysMenuInput, SysMenuRepository, SysParameter, SysParameterInput,
+    AuditFields, FileWrite, SysAuditEntry, SysAuditLog, SysAuditRepository, SysDepartment,
+    SysDepartmentInput, SysDepartmentRepository, SysDictItem, SysDictItemInput, SysDictRepository,
+    SysDictType, SysDictTypeInput, SysFile, SysFileFolder, SysFileInput, SysFileRepository,
+    SysMenu, SysMenuInput, SysMenuRepository, SysParameter, SysParameterInput,
     SysParameterRepository, SysPosition, SysPositionInput, SysPositionRepository,
     SysPositionSummary, SysRole, SysRoleDetail, SysRoleGrant, SysRoleInput, SysRoleRef,
     SysRoleRepository, SysToolKvRepository, SysUsageRecordInput, SysUsageRepository, SysUser,
@@ -38,3 +43,5 @@ pub use repository::{
     SysUserUpdate, SysWorkspace, SysWorkspaceRepository, WriteResult,
 };
 pub use scope::{DEFAULT_WORKSPACE_ID, WorkspaceScope};
+pub use search::{MeilisearchClient, SearchResults, SearchTask};
+pub use vector::{QdrantClient, VectorDistance, VectorHit, VectorPoint};

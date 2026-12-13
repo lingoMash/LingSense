@@ -186,8 +186,10 @@ async function loadRoles() {
     const { isSuccess, data } = await fetchRoles({
       page: page.value,
       pageSize: pageSize.value,
-      keyword: keyword.value,
-      status: status.value ?? undefined,
+      filters: {
+        keyword: keyword.value,
+        status: status.value ?? undefined,
+      },
     })
     if (isSuccess && data) {
       items.value = data.items

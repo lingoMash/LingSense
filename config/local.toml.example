@@ -19,6 +19,23 @@
 # access_key = "本地 MinIO 访问密钥"
 # secret_key = "本地 MinIO 密钥"
 
+[vector]
+# enabled = true
+# url = "http://localhost:6333"
+# api_key = "Qdrant API Key（未开启认证时留空）"
+
+[graph]
+# enabled = true
+# url = "bolt://localhost:7687"
+# database = "memgraph"
+# username = "Memgraph 用户名（关闭认证时留空）"
+# password = "Memgraph 密码（关闭认证时留空）"
+
+[search]
+# enabled = true
+# url = "http://localhost:7700"
+# api_key = "Meilisearch 主密钥"
+
 [model]
 # provider = "openai"
 # base_url = "https://api.openai.com/v1"

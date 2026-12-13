@@ -218,12 +218,8 @@ impl DefaultAuthService {
     ) {
         let scope = self.scope(workspace_id);
         let audit = SysAuditRepository::new(&self.database, &scope);
-        let entry = SysAuditEntry {
-            actor,
-            action: action.to_owned(),
-            target,
-            detail,
-        };
+        let mut entry = SysAuditEntry::new(actor, action).detail(detail);
+        entry.target = target;
         if let Err(error) = audit.record(entry).await {
             tracing::error!(error = %error, action, "failed to write auth audit");
         }
@@ -513,6 +509,7 @@ impl AuthService for DefaultAuthService {
         validate_password(&request.new_password)?;
         let password_hash = hash_password(&request.new_password)?;
         let audit = SysAuditEntry::new(principal.subject().audit_actor(), "auth.change_password")
+            .with_actor_context(Some(user_id), principal.dept_id())
             .target(format!("user:{user_id}"));
         let result = users
             .update_password(user_id, user.version, &password_hash, &audit)

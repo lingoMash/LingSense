@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use lingsense_core::id::SnowflakeId;
+use lingsense_core::page::PageParams;
 
-use super::{Repository, WriteResult, insert_audit};
+use super::{AuditFields, Repository, WriteResult, insert_audit};
 use crate::db::Database;
 use crate::error::StoreError;
 use crate::repository::{SysAuditEntry, SysRoleRef};
@@ -34,10 +35,8 @@ pub struct SysUser {
     pub dept_id: Option<SnowflakeId>,
     /// 乐观锁版本。
     pub version: i64,
-    /// 创建时间。
-    pub created_at: DateTime<Utc>,
-    /// 更新时间。
-    pub updated_at: DateTime<Utc>,
+    /// 创建部门、创建者、更新者与时间戳。
+    pub audit: AuditFields,
 }
 
 /// 岗位摘要，供用户详情与主体快照使用。
@@ -88,10 +87,8 @@ pub struct SysUserListFilter {
     pub status: Option<String>,
     /// 部门筛选。
     pub dept_id: Option<SnowflakeId>,
-    /// 页码，从 1 开始。
-    pub page: i64,
-    /// 每页数量。
-    pub page_size: i64,
+    /// 归一化分页参数。
+    pub page: PageParams,
     /// 是否拥有全部数据范围。
     pub all_scope: bool,
     /// 可见部门 ID 集合。
@@ -163,7 +160,8 @@ impl<'a> SysUserRepository<'a> {
         let row = sqlx::query_as::<_, SysUserRow>(
             "SELECT u.id, membership.workspace_id, u.username, u.nickname, u.email,
                     u.password_hash, u.status, u.is_super_admin, u.dept_id,
-                    u.version, u.created_at, u.updated_at
+                    u.version, u.created_dept_id, u.created_by, u.updated_by,
+                    u.created_at, u.updated_at
              FROM sys_users AS u
              JOIN sys_memberships AS membership ON membership.user_id = u.id
              WHERE membership.workspace_id = $1
@@ -183,7 +181,8 @@ impl<'a> SysUserRepository<'a> {
         let row = sqlx::query_as::<_, SysUserRow>(
             "SELECT u.id, membership.workspace_id, u.username, u.nickname, u.email,
                     u.password_hash, u.status, u.is_super_admin, u.dept_id,
-                    u.version, u.created_at, u.updated_at
+                    u.version, u.created_dept_id, u.created_by, u.updated_by,
+                    u.created_at, u.updated_at
              FROM sys_users AS u
              JOIN sys_memberships AS membership ON membership.user_id = u.id
              WHERE membership.workspace_id = $1 AND u.id = $2",
@@ -201,8 +200,8 @@ impl<'a> SysUserRepository<'a> {
         filter: &SysUserListFilter,
     ) -> Result<(Vec<SysUserListItem>, i64), StoreError> {
         let workspace_id = self.inner.scope().workspace_id().as_i64();
-        let limit = filter.page_size.clamp(1, 100);
-        let offset = (filter.page.max(1) - 1) * limit;
+        let limit = filter.page.page_size();
+        let offset = filter.page.offset();
         let dept_scope: Vec<i64> = filter.dept_scope_ids.iter().map(|id| id.as_i64()).collect();
         let self_id = filter.self_id.map(|id| id.as_i64());
         let keyword = filter.keyword.as_deref();
@@ -212,7 +211,8 @@ impl<'a> SysUserRepository<'a> {
         let rows = sqlx::query_as::<_, SysUserListRow>(
             "SELECT u.id, membership.workspace_id, u.username, u.nickname, u.email,
                     u.password_hash, u.status, u.is_super_admin, u.dept_id,
-                    u.version, u.created_at, u.updated_at, dept.name AS dept_name
+                    u.version, u.created_dept_id, u.created_by, u.updated_by,
+                    u.created_at, u.updated_at, dept.name AS dept_name
              FROM sys_users AS u
              JOIN sys_memberships AS membership
                ON membership.user_id = u.id AND membership.workspace_id = $1
@@ -322,8 +322,8 @@ impl<'a> SysUserRepository<'a> {
         sqlx::query(
             "INSERT INTO sys_users
                  (id, username, nickname, email, password_hash, status, dept_id,
-                  is_super_admin, version)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1)",
+                  is_super_admin, version, created_dept_id, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9, $10)",
         )
         .bind(id.as_i64())
         .bind(&input.username)
@@ -333,6 +333,8 @@ impl<'a> SysUserRepository<'a> {
         .bind(&input.status)
         .bind(input.dept_id.map(SnowflakeId::as_i64))
         .bind(input.is_super_admin)
+        .bind(audit.actor_dept_id.map(SnowflakeId::as_i64))
+        .bind(audit.actor_id.map(SnowflakeId::as_i64))
         .execute(&mut *tx)
         .await
         .map_err(StoreError::from_sqlx)?;
@@ -353,6 +355,7 @@ impl<'a> SysUserRepository<'a> {
         insert_audit(&mut tx, workspace_id, audit_id, audit).await?;
         tx.commit().await?;
 
+        let now = Utc::now();
         Ok(SysUser {
             id,
             workspace_id,
@@ -364,8 +367,13 @@ impl<'a> SysUserRepository<'a> {
             is_super_admin: input.is_super_admin,
             dept_id: input.dept_id,
             version: 1,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            audit: AuditFields {
+                created_dept_id: audit.actor_dept_id,
+                created_by: audit.actor_id,
+                updated_by: None,
+                created_at: now,
+                updated_at: now,
+            },
         })
     }
 
@@ -382,7 +390,8 @@ impl<'a> SysUserRepository<'a> {
         let current = sqlx::query_as::<_, SysUserRow>(
             "SELECT u.id, membership.workspace_id, u.username, u.nickname, u.email,
                     u.password_hash, u.status, u.is_super_admin, u.dept_id,
-                    u.version, u.created_at, u.updated_at
+                    u.version, u.created_dept_id, u.created_by, u.updated_by,
+                    u.created_at, u.updated_at
              FROM sys_users AS u
              JOIN sys_memberships AS membership ON membership.user_id = u.id
              WHERE membership.workspace_id = $1 AND u.id = $2
@@ -413,14 +422,16 @@ impl<'a> SysUserRepository<'a> {
         sqlx::query(
             "UPDATE sys_users
              SET nickname = $1, email = $2, status = $3, dept_id = $4,
-                 is_super_admin = $5, version = version + 1, updated_at = now()
-             WHERE id = $6 AND version = $7",
+                 is_super_admin = $5, updated_by = $6, version = version + 1,
+                 updated_at = now()
+             WHERE id = $7 AND version = $8",
         )
         .bind(&input.nickname)
         .bind(input.email.as_deref())
         .bind(&input.status)
         .bind(input.dept_id.map(SnowflakeId::as_i64))
         .bind(input.is_super_admin)
+        .bind(audit.actor_id.map(SnowflakeId::as_i64))
         .bind(id.as_i64())
         .bind(version)
         .execute(&mut *tx)
@@ -433,16 +444,16 @@ impl<'a> SysUserRepository<'a> {
         let audit_id = self.inner.ids().next_id();
         insert_audit(&mut tx, workspace_id, audit_id, audit).await?;
         tx.commit().await?;
-        Ok(WriteResult::Ok(SysUser {
-            nickname: input.nickname,
-            email: input.email,
-            status: input.status,
-            dept_id: input.dept_id,
-            is_super_admin: input.is_super_admin,
-            version: current.version + 1,
-            updated_at: Utc::now(),
-            ..current.into()
-        }))
+        let mut updated: SysUser = current.into();
+        updated.nickname = input.nickname;
+        updated.email = input.email;
+        updated.status = input.status;
+        updated.dept_id = input.dept_id;
+        updated.is_super_admin = input.is_super_admin;
+        updated.version += 1;
+        updated.audit.updated_by = audit.actor_id;
+        updated.audit.updated_at = Utc::now();
+        Ok(WriteResult::Ok(updated))
     }
 
     /// 更新用户状态；停用最后一个启用超级管理员时拒绝。
@@ -458,7 +469,8 @@ impl<'a> SysUserRepository<'a> {
         let current = sqlx::query_as::<_, SysUserRow>(
             "SELECT u.id, membership.workspace_id, u.username, u.nickname, u.email,
                     u.password_hash, u.status, u.is_super_admin, u.dept_id,
-                    u.version, u.created_at, u.updated_at
+                    u.version, u.created_dept_id, u.created_by, u.updated_by,
+                    u.created_at, u.updated_at
              FROM sys_users AS u
              JOIN sys_memberships AS membership ON membership.user_id = u.id
              WHERE membership.workspace_id = $1 AND u.id = $2
@@ -485,10 +497,11 @@ impl<'a> SysUserRepository<'a> {
         .await?;
         sqlx::query(
             "UPDATE sys_users
-             SET status = $1, version = version + 1, updated_at = now()
-             WHERE id = $2 AND version = $3",
+             SET status = $1, updated_by = $2, version = version + 1, updated_at = now()
+             WHERE id = $3 AND version = $4",
         )
         .bind(status)
+        .bind(audit.actor_id.map(SnowflakeId::as_i64))
         .bind(id.as_i64())
         .bind(version)
         .execute(&mut *tx)
@@ -497,12 +510,12 @@ impl<'a> SysUserRepository<'a> {
         let audit_id = self.inner.ids().next_id();
         insert_audit(&mut tx, workspace_id, audit_id, audit).await?;
         tx.commit().await?;
-        Ok(WriteResult::Ok(SysUser {
-            status: status.to_owned(),
-            version: current.version + 1,
-            updated_at: Utc::now(),
-            ..current.into()
-        }))
+        let mut updated: SysUser = current.into();
+        updated.status = status.to_owned();
+        updated.version += 1;
+        updated.audit.updated_by = audit.actor_id;
+        updated.audit.updated_at = Utc::now();
+        Ok(WriteResult::Ok(updated))
     }
 
     /// 更新口令散列。
@@ -517,10 +530,12 @@ impl<'a> SysUserRepository<'a> {
         let mut tx = self.inner.pool().begin().await?;
         let updated = sqlx::query(
             "UPDATE sys_users
-             SET password_hash = $1, version = version + 1, updated_at = now()
-             WHERE id = $2 AND version = $3",
+             SET password_hash = $1, updated_by = $2, version = version + 1,
+                 updated_at = now()
+             WHERE id = $3 AND version = $4",
         )
         .bind(password_hash)
+        .bind(audit.actor_id.map(SnowflakeId::as_i64))
         .bind(id.as_i64())
         .bind(version)
         .execute(&mut *tx)
@@ -555,7 +570,8 @@ impl<'a> SysUserRepository<'a> {
         let current = sqlx::query_as::<_, SysUserRow>(
             "SELECT u.id, membership.workspace_id, u.username, u.nickname, u.email,
                     u.password_hash, u.status, u.is_super_admin, u.dept_id,
-                    u.version, u.created_at, u.updated_at
+                    u.version, u.created_dept_id, u.created_by, u.updated_by,
+                    u.created_at, u.updated_at
              FROM sys_users AS u
              JOIN sys_memberships AS membership ON membership.user_id = u.id
              WHERE membership.workspace_id = $1 AND u.id = $2
@@ -664,6 +680,7 @@ impl<'a> SysUserRepository<'a> {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        let now = Utc::now();
         Ok(Some(SysUser {
             id,
             workspace_id,
@@ -675,8 +692,13 @@ impl<'a> SysUserRepository<'a> {
             is_super_admin: true,
             dept_id,
             version: 1,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+            audit: AuditFields {
+                created_dept_id: None,
+                created_by: None,
+                updated_by: None,
+                created_at: now,
+                updated_at: now,
+            },
         }))
     }
 
@@ -942,6 +964,9 @@ struct SysUserRow {
     is_super_admin: bool,
     dept_id: Option<i64>,
     version: i64,
+    created_dept_id: Option<i64>,
+    created_by: Option<i64>,
+    updated_by: Option<i64>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -959,8 +984,13 @@ impl From<SysUserRow> for SysUser {
             is_super_admin: row.is_super_admin,
             dept_id: row.dept_id.map(SnowflakeId::from),
             version: row.version,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
+            audit: AuditFields {
+                created_dept_id: row.created_dept_id.map(SnowflakeId::from),
+                created_by: row.created_by.map(SnowflakeId::from),
+                updated_by: row.updated_by.map(SnowflakeId::from),
+                created_at: row.created_at,
+                updated_at: row.updated_at,
+            },
         }
     }
 }

@@ -171,7 +171,11 @@ async function loadItems() {
     return
   itemLoading.value = true
   try {
-    const { isSuccess, data } = await fetchDictItems(selectedType.value.code, { keyword: itemKeyword.value })
+    const { isSuccess, data } = await fetchDictItems(selectedType.value.code, {
+      filters: {
+        keyword: itemKeyword.value,
+      },
+    })
     if (isSuccess && data)
       items.value = data
   }

@@ -2,7 +2,7 @@
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{Extension, Path, State};
 use axum::routing::{get, post, put};
 use lingsense_auth::{Principal, ToolCode};
 use lingsense_core::error::ErrorCode;
@@ -25,6 +25,7 @@ use crate::AppState;
 use crate::auth::{Authenticated, require_permission};
 use crate::error::{ApiError, ApiJson};
 use crate::locale::RequestLocale;
+use crate::query::{ApiQuery, ListQuery, PageResponse};
 use crate::request_id::RequestId;
 
 /// 系统管理路由。
@@ -95,34 +96,6 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-/// 通用分页响应。
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PageResponse<T> {
-    /// 当前页数据。
-    pub items: Vec<T>,
-    /// 总条数。
-    pub total: i64,
-    /// 当前页。
-    pub page: i64,
-    /// 每页数量。
-    pub page_size: i64,
-}
-
-/// 通用分页查询。
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PageQuery {
-    /// 页码。
-    pub page: Option<i64>,
-    /// 每页数量。
-    pub page_size: Option<i64>,
-    /// 关键字。
-    pub keyword: Option<String>,
-    /// 状态。
-    pub status: Option<String>,
-}
-
 /// 角色摘要。
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -177,22 +150,6 @@ pub struct UserDto {
     pub created_at: i64,
     /// 更新时间（毫秒）。
     pub updated_at: i64,
-}
-
-/// 用户列表查询。
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UserQuery {
-    /// 页码。
-    pub page: Option<i64>,
-    /// 每页数量。
-    pub page_size: Option<i64>,
-    /// 关键字。
-    pub keyword: Option<String>,
-    /// 状态。
-    pub status: Option<String>,
-    /// 部门筛选。
-    pub dept_id: Option<SnowflakeId>,
 }
 
 /// 新增用户请求。
@@ -724,15 +681,9 @@ fn audit(
     detail: Value,
 ) -> SysAuditEntry {
     SysAuditEntry::new(principal.subject().audit_actor(), action)
+        .with_actor_context(principal.subject().actor_user_id(), principal.dept_id())
         .target(target)
         .detail(detail)
-}
-
-fn page_numbers(query: &PageQuery) -> (i64, i64) {
-    (
-        query.page.unwrap_or(1).max(1),
-        query.page_size.unwrap_or(20).clamp(1, 100),
-    )
 }
 
 fn map_store(
@@ -908,8 +859,8 @@ fn user_dto(item: lingsense_store::SysUserListItem) -> UserDto {
             })
             .collect(),
         version: item.user.version,
-        created_at: to_millis(item.user.created_at),
-        updated_at: to_millis(item.user.updated_at),
+        created_at: to_millis(item.user.audit.created_at),
+        updated_at: to_millis(item.user.audit.updated_at),
     }
 }
 
@@ -942,8 +893,8 @@ fn user_detail_dto(item: lingsense_store::SysUserDetail) -> UserDto {
             })
             .collect(),
         version: item.user.version,
-        created_at: to_millis(item.user.created_at),
-        updated_at: to_millis(item.user.updated_at),
+        created_at: to_millis(item.user.audit.created_at),
+        updated_at: to_millis(item.user.audit.updated_at),
     }
 }
 
@@ -964,20 +915,16 @@ pub async fn list_users(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Query(query): Query<UserQuery>,
+    ApiQuery(query): ApiQuery<ListQuery>,
 ) -> Result<Json<PageResponse<UserDto>>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_READ)?;
-    let (page, page_size) = (
-        query.page.unwrap_or(1).max(1),
-        query.page_size.unwrap_or(20).clamp(1, 100),
-    );
+    let page = query.page_params();
     let visibility = principal.visibility();
     let filter = SysUserListFilter {
-        keyword: query.keyword,
-        status: query.status,
-        dept_id: query.dept_id,
+        keyword: query.filter("keyword").map(str::to_owned),
+        status: query.filter("status").map(str::to_owned),
+        dept_id: query.snowflake_filter(&request_id, locale, "deptId")?,
         page,
-        page_size,
         all_scope: visibility.all,
         dept_scope_ids: visibility.dept_ids.clone(),
         self_id: visibility.self_id,
@@ -987,12 +934,11 @@ pub async fn list_users(
         .list(&filter)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
-    Ok(Json(PageResponse {
-        items: items.into_iter().map(user_dto).collect(),
+    Ok(Json(PageResponse::new(
+        items.into_iter().map(user_dto).collect(),
         total,
         page,
-        page_size,
-    }))
+    )))
 }
 
 /// 用户详情。
@@ -1618,26 +1564,20 @@ pub async fn list_positions(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Query(query): Query<PageQuery>,
+    ApiQuery(query): ApiQuery<ListQuery>,
 ) -> Result<Json<PageResponse<PositionDto>>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_POSITION_READ)?;
-    let (page, page_size) = page_numbers(&query);
+    let page = query.page_params();
     let repo = SysPositionRepository::new(&state.database, &scope(&principal));
     let (items, total) = repo
-        .list(
-            query.keyword.as_deref(),
-            query.status.as_deref(),
-            page,
-            page_size,
-        )
+        .list(query.filter("keyword"), query.filter("status"), page)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
-    Ok(Json(PageResponse {
-        items: items.into_iter().map(position_dto).collect(),
+    Ok(Json(PageResponse::new(
+        items.into_iter().map(position_dto).collect(),
         total,
         page,
-        page_size,
-    }))
+    )))
 }
 
 /// 新增岗位。
@@ -1842,26 +1782,20 @@ pub async fn list_roles(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Query(query): Query<PageQuery>,
+    ApiQuery(query): ApiQuery<ListQuery>,
 ) -> Result<Json<PageResponse<RoleDto>>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_READ)?;
-    let (page, page_size) = page_numbers(&query);
+    let page = query.page_params();
     let repo = SysRoleRepository::new(&state.database, &scope(&principal));
     let (items, total) = repo
-        .list(
-            query.keyword.as_deref(),
-            query.status.as_deref(),
-            page,
-            page_size,
-        )
+        .list(query.filter("keyword"), query.filter("status"), page)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
-    Ok(Json(PageResponse {
-        items: items.into_iter().map(role_dto).collect(),
+    Ok(Json(PageResponse::new(
+        items.into_iter().map(role_dto).collect(),
         total,
         page,
-        page_size,
-    }))
+    )))
 }
 
 /// 全部角色，供选择器使用。
@@ -2250,26 +2184,20 @@ pub async fn list_dict_types(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Query(query): Query<PageQuery>,
+    ApiQuery(query): ApiQuery<ListQuery>,
 ) -> Result<Json<PageResponse<DictTypeDto>>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_READ)?;
-    let (page, page_size) = page_numbers(&query);
+    let page = query.page_params();
     let repo = SysDictRepository::new(&state.database, &scope(&principal));
     let (items, total) = repo
-        .list_types(
-            query.keyword.as_deref(),
-            query.status.as_deref(),
-            page,
-            page_size,
-        )
+        .list_types(query.filter("keyword"), query.filter("status"), page)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
-    Ok(Json(PageResponse {
-        items: items.into_iter().map(dict_type_dto).collect(),
+    Ok(Json(PageResponse::new(
+        items.into_iter().map(dict_type_dto).collect(),
         total,
         page,
-        page_size,
-    }))
+    )))
 }
 
 /// 新增字典类型。
@@ -2396,16 +2324,6 @@ pub async fn delete_dict_type(
     }
 }
 
-/// 字典项查询。
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DictItemQuery {
-    /// 关键字。
-    pub keyword: Option<String>,
-    /// 状态。
-    pub status: Option<String>,
-}
-
 /// 按字典编码读取字典项。
 #[utoipa::path(
     get,
@@ -2420,7 +2338,7 @@ pub async fn list_dict_items(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(code): Path<String>,
-    Query(query): Query<DictItemQuery>,
+    ApiQuery(query): ApiQuery<ListQuery>,
 ) -> Result<Json<Vec<DictItemDto>>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_READ)?;
     let repo = SysDictRepository::new(&state.database, &scope(&principal));
@@ -2432,8 +2350,8 @@ pub async fn list_dict_items(
     let items = repo
         .list_items(
             dict_type.id,
-            query.keyword.as_deref(),
-            query.status.as_deref(),
+            query.filter("keyword"),
+            query.filter("status"),
         )
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
@@ -2616,21 +2534,20 @@ pub async fn list_parameters(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Query(query): Query<PageQuery>,
+    ApiQuery(query): ApiQuery<ListQuery>,
 ) -> Result<Json<PageResponse<ParameterDto>>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_PARAM_READ)?;
-    let (page, page_size) = page_numbers(&query);
+    let page = query.page_params();
     let repo = SysParameterRepository::new(&state.database, &scope(&principal));
     let (items, total) = repo
-        .list(query.keyword.as_deref(), page, page_size)
+        .list(query.filter("keyword"), page)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
-    Ok(Json(PageResponse {
-        items: items.into_iter().map(parameter_dto).collect(),
+    Ok(Json(PageResponse::new(
+        items.into_iter().map(parameter_dto).collect(),
         total,
         page,
-        page_size,
-    }))
+    )))
 }
 
 /// 新增参数。

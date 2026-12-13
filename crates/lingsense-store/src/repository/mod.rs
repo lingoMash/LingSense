@@ -4,8 +4,10 @@
 //! [`WorkspaceScope`] 的 Repository 发起（PLAN §6、AGENTS 02-permissions）。
 
 mod audit;
+mod audit_fields;
 mod dept;
 mod dict;
+mod file;
 mod kv;
 mod menu;
 mod param;
@@ -16,8 +18,10 @@ mod user;
 mod workspace;
 
 pub use audit::{SysAuditEntry, SysAuditLog, SysAuditRepository};
+pub use audit_fields::AuditFields;
 pub use dept::{SysDepartment, SysDepartmentInput, SysDepartmentRepository};
 pub use dict::{SysDictItem, SysDictItemInput, SysDictRepository, SysDictType, SysDictTypeInput};
+pub use file::{FileWrite, SysFile, SysFileFolder, SysFileInput, SysFileRepository};
 pub use kv::SysToolKvRepository;
 pub use menu::{SysMenu, SysMenuInput, SysMenuRepository};
 pub use param::{SysParameter, SysParameterInput, SysParameterRepository};

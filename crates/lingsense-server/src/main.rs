@@ -15,8 +15,8 @@ use lingsense_llm::{ChatModel, OpenAiChatModel, OpenAiModelConfig};
 use lingsense_mq::Nats;
 use lingsense_rhai::{ScriptLimits, ScriptRuntime, ScriptRuntimeConfig};
 use lingsense_store::{
-    BlobClient, Cache, Database, PgScriptKv, RedisOps, SysDepartmentRepository,
-    SysParameterRepository, SysUserRepository, WorkspaceScope,
+    BlobClient, Cache, Database, MeilisearchClient, MemgraphClient, PgScriptKv, QdrantClient,
+    RedisOps, SysDepartmentRepository, SysParameterRepository, SysUserRepository, WorkspaceScope,
 };
 use serde::Deserialize;
 
@@ -96,6 +96,51 @@ async fn main() -> Result<()> {
     .await
     .context("failed to connect to MinIO")?;
 
+    let vector = if config.vector.enabled {
+        let client = QdrantClient::connect(
+            &config.vector.url,
+            &config.vector.api_key,
+            Duration::from_millis(config.vector.timeout_ms),
+        )
+        .await
+        .context("failed to connect to Qdrant")?;
+        tracing::info!(url = %config.vector.url, "vector store connected");
+        Some(client)
+    } else {
+        tracing::info!("vector store disabled");
+        None
+    };
+    let graph = if config.graph.enabled {
+        let client = MemgraphClient::connect(
+            &config.graph.url,
+            &config.graph.database,
+            &config.graph.username,
+            &config.graph.password,
+            Duration::from_millis(config.graph.timeout_ms),
+        )
+        .await
+        .context("failed to connect to Memgraph")?;
+        tracing::info!(url = %config.graph.url, "graph store connected");
+        Some(client)
+    } else {
+        tracing::info!("graph store disabled");
+        None
+    };
+    let search = if config.search.enabled {
+        let client = MeilisearchClient::connect(
+            &config.search.url,
+            &config.search.api_key,
+            Duration::from_millis(config.search.timeout_ms),
+        )
+        .await
+        .context("failed to connect to Meilisearch")?;
+        tracing::info!(url = %config.search.url, "search store connected");
+        Some(client)
+    } else {
+        tracing::info!("search store disabled");
+        None
+    };
+
     let script_limits = ScriptLimits {
         timeout_ms: config.scripts.timeout_ms,
         max_operations: config.scripts.max_operations,
@@ -122,9 +167,13 @@ async fn main() -> Result<()> {
         cache,
         nats,
         blob,
+        vector,
+        graph,
+        search,
         scripts: Arc::new(scripts),
         auth: auth.clone(),
         probe_timeout,
+        max_upload_bytes: config.blob.max_upload_bytes,
         metrics: lingsense_api::metrics::install(),
     };
     let spike_state = spike::SpikeState {
@@ -297,6 +346,65 @@ fn apply_env(config: &mut AppConfig) -> Result<()> {
     if let Ok(value) = std::env::var("S3_SECRET_KEY") {
         config.blob.secret_key = value;
     }
+    if let Ok(value) = std::env::var("S3_MAX_UPLOAD_BYTES") {
+        config.blob.max_upload_bytes = value
+            .parse()
+            .context("S3_MAX_UPLOAD_BYTES must be a number")?;
+    }
+    if let Ok(value) = std::env::var("QDRANT_ENABLED") {
+        config.vector.enabled = value
+            .parse()
+            .context("QDRANT_ENABLED must be true or false")?;
+    }
+    if let Ok(value) = std::env::var("QDRANT_URL") {
+        config.vector.url = value;
+    }
+    if let Ok(value) = std::env::var("QDRANT_API_KEY") {
+        config.vector.api_key = value;
+    }
+    if let Ok(value) = std::env::var("QDRANT_TIMEOUT_MS") {
+        config.vector.timeout_ms = value
+            .parse()
+            .context("QDRANT_TIMEOUT_MS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("MEMGRAPH_ENABLED") {
+        config.graph.enabled = value
+            .parse()
+            .context("MEMGRAPH_ENABLED must be true or false")?;
+    }
+    if let Ok(value) = std::env::var("MEMGRAPH_URL") {
+        config.graph.url = value;
+    }
+    if let Ok(value) = std::env::var("MEMGRAPH_DATABASE") {
+        config.graph.database = value;
+    }
+    if let Ok(value) = std::env::var("MEMGRAPH_USERNAME") {
+        config.graph.username = value;
+    }
+    if let Ok(value) = std::env::var("MEMGRAPH_PASSWORD") {
+        config.graph.password = value;
+    }
+    if let Ok(value) = std::env::var("MEMGRAPH_TIMEOUT_MS") {
+        config.graph.timeout_ms = value
+            .parse()
+            .context("MEMGRAPH_TIMEOUT_MS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("MEILISEARCH_ENABLED") {
+        config.search.enabled = value
+            .parse()
+            .context("MEILISEARCH_ENABLED must be true or false")?;
+    }
+    if let Ok(value) = std::env::var("MEILISEARCH_URL") {
+        config.search.url = value;
+    }
+    if let Ok(value) = std::env::var("MEILISEARCH_API_KEY") {
+        config.search.api_key = value;
+    }
+    if let Ok(value) = std::env::var("MEILISEARCH_TIMEOUT_MS") {
+        config.search.timeout_ms = value
+            .parse()
+            .context("MEILISEARCH_TIMEOUT_MS must be a number")?;
+    }
     if let Ok(value) = std::env::var("MODEL_PROVIDER") {
         config.model.provider = value;
     }
@@ -369,6 +477,18 @@ fn validate(config: &AppConfig) -> Result<()> {
         bail!(
             "blob.access_key / blob.secret_key are empty: set config/local.toml or S3_ACCESS_KEY / S3_SECRET_KEY"
         );
+    }
+    if config.blob.max_upload_bytes == 0 {
+        bail!("blob.max_upload_bytes must be greater than 0");
+    }
+    if config.vector.enabled && config.vector.url.trim().is_empty() {
+        bail!("vector.url is empty: set config/default.toml or QDRANT_URL");
+    }
+    if config.graph.enabled && config.graph.url.trim().is_empty() {
+        bail!("graph.url is empty: set config/default.toml or MEMGRAPH_URL");
+    }
+    if config.search.enabled && config.search.url.trim().is_empty() {
+        bail!("search.url is empty: set config/default.toml or MEILISEARCH_URL");
     }
     if config.scripts.dir.trim().is_empty() {
         bail!("scripts.dir is empty: set config/default.toml or SCRIPTS_DIR");

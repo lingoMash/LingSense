@@ -25,9 +25,37 @@ stream = "LINGSENSE_RUNS"
 [blob]
 endpoint = "http://wslpc:9000"
 bucket = "lingsense"
+# 单文件上传上限（字节），默认 50 MiB；部署时按需调整。
+max_upload_bytes = 52428800
 # 凭据只从 config/local.toml 或环境变量注入，不写入默认配置。
 access_key = ""
 secret_key = ""
+
+[vector]
+# 向量数据库（Qdrant）；enabled = false 时不建立连接，也不参与就绪判定。
+enabled = false
+url = "http://wslpc:6333"
+# api_key 只从 config/local.toml 或 QDRANT_API_KEY 注入。
+api_key = ""
+timeout_ms = 5000
+
+[graph]
+# 图数据库（Memgraph）；通过 Bolt 访问，Memgraph 的默认库名为 memgraph。
+enabled = false
+url = "bolt://wslpc:7687"
+database = "memgraph"
+# 凭据只从 config/local.toml 或环境变量注入；Memgraph 关闭认证时留空。
+username = ""
+password = ""
+timeout_ms = 5000
+
+[search]
+# 关键字搜索（Meilisearch）；生产实例必须配置主密钥。
+enabled = false
+url = "http://wslpc:7700"
+# api_key 只从 config/local.toml 或 MEILISEARCH_API_KEY 注入。
+api_key = ""
+timeout_ms = 5000
 
 [model]
 provider = "openai"

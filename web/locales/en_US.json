@@ -110,8 +110,12 @@
       "redis": "Redis",
       "nats": "NATS",
       "objectStorage": "Object storage",
+      "vector": "Vector database",
+      "graph": "Graph database",
+      "search": "Keyword search",
       "schedulerLeader": "Scheduler leader",
       "ok": "OK",
+      "disabled": "Disabled",
       "degraded": "Degraded",
       "unavailable": "Unavailable",
       "refresh": "Refresh",
@@ -372,6 +376,28 @@
       "visibleNo": "Hidden",
       "keepAlive": "Keep alive",
       "deleteConfirm": "Delete menu \"{name}\"?"
+    },
+    "file": {
+      "title": "Files",
+      "upload": "Upload file",
+      "createFolder": "Create folder",
+      "createFolderTitle": "Create folder",
+      "folderName": "Folder name",
+      "folderNamePlaceholder": "e.g. Contract attachments",
+      "folderNameRule": "Folder name is required",
+      "parentHint": "Will be created under \"{name}\"",
+      "root": "Root",
+      "keywordPlaceholder": "Search file name",
+      "name": "File name",
+      "size": "Size",
+      "type": "Type",
+      "hash": "SHA-256",
+      "uploader": "Uploaded by",
+      "createdAt": "Uploaded at",
+      "download": "Download",
+      "uploaded": "Uploaded successfully",
+      "dedupHit": "Reused the existing file with the same content: {name}",
+      "folderCreated": "Folder created"
     }
   },
   "route": {
@@ -391,6 +417,7 @@
     "404": "Requested resource does not exist",
     "405": "Request method not allowed",
     "408": "Network request timed out",
+    "413": "Request payload exceeds the size limit",
     "500": "Internal server error",
     "501": "Server not implemented the requested functionality",
     "502": "Bad gateway",
@@ -402,6 +429,7 @@
   },
   "error": {
     "invalid_arguments": "Invalid request arguments",
+    "payload_too_large": "Request payload exceeds the size limit",
     "unauthorized": "Authentication required",
     "forbidden": "Permission denied",
     "not_found": "Resource not found",
@@ -429,6 +457,12 @@
       "tooltip": "Copy",
       "unsupportedError": "Your browser does not support Clipboard API",
       "unpermittedError": "Crrently not permitted to use Clipboard API"
+    },
+    "deptTree": {
+      "searchPlaceholder": "Search department name"
+    },
+    "fileUpload": {
+      "select": "Select file"
     }
   }
 }
