@@ -1,0 +1,130 @@
+//! 登录态与不透明令牌契约。
+//!
+//! P1 使用 opaque token + Redis 会话：
+//! - 令牌只用于查找会话，不承载 claims；
+//! - 登出、踢人、改密立即生效；
+//! - 会话记录保存 [`Principal`] 快照，认证时直接返回。
+//!
+//! 实现约定：
+//! - 令牌至少 32 字节随机数，客户端持有原值，Redis 只存哈希；
+//! - [`AuthService::authenticate`] 失败必须关闭，不得降级为匿名；
+//! - [`AuthService::refresh_principal`] 重新加载多角色并取工具码并集，保持同一 `session_id`；
+//! - [`AuthService::logout_all`] 与 [`AuthService::kick_out`] 必须立即撤销目标会话；
+//! - [`AuthService::change_password`] 必须撤销该用户全部会话。
+
+use async_trait::async_trait;
+use uuid::Uuid;
+
+use crate::error::AuthError;
+use crate::principal::Principal;
+
+/// 认证凭据。
+#[derive(Debug, Clone, Copy)]
+pub enum Credential<'a> {
+    /// `Authorization: Bearer <token>`。
+    Bearer(&'a str),
+    /// `X-API-Key: <key>`；MCP / 外部 Agent 使用。
+    ApiKey(&'a str),
+}
+
+/// 登录请求。
+#[derive(Debug, Clone)]
+pub struct LoginRequest {
+    /// 目标工作区；为空时使用默认工作区。
+    pub workspace_id: Option<Uuid>,
+    /// 登录标识：用户名或邮箱；用户名支持中文。
+    pub identifier: String,
+    /// 明文密码；只在本次调用内使用，不落库、不写日志。
+    pub password: String,
+    /// 是否签发长期会话。
+    pub remember_me: bool,
+}
+
+/// 客户端信息，用于审计与会话展示。
+#[derive(Debug, Clone, Default)]
+pub struct ClientInfo {
+    /// 请求标识，写入审计 detail。
+    pub request_id: Option<String>,
+    /// User-Agent。
+    pub user_agent: Option<String>,
+    /// 客户端 IP。
+    pub ip: Option<String>,
+}
+
+/// 令牌类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenType {
+    /// Bearer token。
+    Bearer,
+}
+
+impl TokenType {
+    /// 稳定的机器可读标识。
+    pub fn as_str(self) -> &'static str {
+        "Bearer"
+    }
+}
+
+/// 登录结果。
+#[derive(Debug, Clone)]
+pub struct LoginSession {
+    /// 当前主体快照。
+    pub principal: Principal,
+    /// 不透明访问令牌。
+    pub access_token: String,
+    /// 令牌类型。
+    pub token_type: TokenType,
+}
+
+/// 踢出请求。
+#[derive(Debug, Clone)]
+pub struct KickOutRequest {
+    /// 目标用户 ID。
+    pub subject_id: Uuid,
+    /// 目标会话；为空表示踢出该用户全部会话。
+    pub session_id: Option<Uuid>,
+    /// 审计原因。
+    pub reason: Option<String>,
+}
+
+/// 修改密码请求。
+#[derive(Debug, Clone)]
+pub struct ChangePasswordRequest {
+    /// 当前密码。
+    pub current_password: String,
+    /// 新密码；实现负责校验密码策略。
+    pub new_password: String,
+}
+
+/// 认证服务：登录态与令牌生命周期的唯一入口。
+#[async_trait]
+pub trait AuthService: Send + Sync {
+    /// 校验用户名 / 邮箱与密码，签发不透明令牌并返回主体快照。
+    async fn login(
+        &self,
+        request: LoginRequest,
+        client: ClientInfo,
+    ) -> Result<LoginSession, AuthError>;
+
+    /// 校验凭据并返回主体快照；Axum extractor 只调用这个方法。
+    async fn authenticate(&self, credential: Credential<'_>) -> Result<Principal, AuthError>;
+
+    /// 注销当前会话。
+    async fn logout(&self, principal: &Principal) -> Result<(), AuthError>;
+
+    /// 注销该用户全部会话，返回受影响会话数。
+    async fn logout_all(&self, principal: &Principal) -> Result<u64, AuthError>;
+
+    /// 踢出指定用户或会话；调用方必须先经 [`crate::Authorizer`] 校验 `sys_user_manage`。
+    async fn kick_out(&self, actor: &Principal, request: KickOutRequest) -> Result<u64, AuthError>;
+
+    /// 重新加载角色与工具授权，返回新的主体快照；`/api/v1/me` 使用。
+    async fn refresh_principal(&self, principal: &Principal) -> Result<Principal, AuthError>;
+
+    /// 修改密码；实现必须撤销全部会话。
+    async fn change_password(
+        &self,
+        principal: &Principal,
+        request: ChangePasswordRequest,
+    ) -> Result<(), AuthError>;
+}

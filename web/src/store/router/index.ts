@@ -1,0 +1,105 @@
+import type { MenuOption } from 'naive-ui'
+import type { NavigationPage } from '@/service/api/lingsense'
+import { router } from '@/router'
+import { staticRoutes } from '@/router/routes.static'
+import { fetchNavigation } from '@/service'
+import { $t } from '@/utils'
+import { createMenus, createRoutes, generateCacheRoutes } from './helper'
+import { mergeNavigationRoutes } from './navigation'
+
+interface RoutesStatus {
+  isInitAuthRoute: boolean
+  menus: MenuOption[]
+  rowRoutes: AppRoute.RowRoute[]
+  activeMenu: string | null
+  cacheRoutes: string[]
+  /** 后端脚本注册的页面，以路由 path 为键。 */
+  scriptPages: Record<string, NavigationPage>
+  /** 导航快照版本；后端重建菜单时递增。 */
+  navigationVersion: number
+}
+export const useRouteStore = defineStore('route-store', {
+  state: (): RoutesStatus => {
+    return {
+      isInitAuthRoute: false,
+      activeMenu: null,
+      menus: [],
+      rowRoutes: [],
+      cacheRoutes: [],
+      scriptPages: {},
+      navigationVersion: 0,
+    }
+  },
+  actions: {
+    resetRouteStore() {
+      this.resetRoutes()
+      this.$reset()
+    },
+    resetRoutes() {
+      if (router.hasRoute('appRoot'))
+        router.removeRoute('appRoot')
+    },
+    // set the currently highlighted menu key
+    setActiveMenu(key: string) {
+      this.activeMenu = key
+    },
+
+    async initRouteInfo() {
+      // 静态路由承载平台内置页；脚本菜单与页面由后端导航快照动态追加。
+      this.scriptPages = {}
+      this.navigationVersion = 0
+      try {
+        const { isSuccess, data } = await fetchNavigation()
+        if (isSuccess && data) {
+          const merged = mergeNavigationRoutes(staticRoutes, data)
+          this.scriptPages = merged.pages
+          this.navigationVersion = data.version
+          return merged.routes
+        }
+      }
+      catch (error) {
+        console.warn('[navigation] 脚本导航加载失败，回退到静态路由：', error)
+      }
+      return staticRoutes
+    },
+    async initAuthRoute() {
+      this.isInitAuthRoute = false
+
+      // Initialize route information
+      const rowRoutes = await this.initRouteInfo()
+      if (!rowRoutes) {
+        window.$message.error($t(`app.getRouteError`))
+        return
+      }
+      this.rowRoutes = rowRoutes
+
+      // Generate actual route and insert
+      const routes = createRoutes(rowRoutes)
+      router.addRoute(routes)
+
+      // Generate side menu
+      this.menus = createMenus(rowRoutes)
+
+      // Generate the route cache
+      this.cacheRoutes = generateCacheRoutes(rowRoutes)
+
+      this.isInitAuthRoute = true
+    },
+
+    /**
+     * 语言切换等场景下重新拉取脚本导航并热重建动态路由。
+     * 静态路由不受影响；page 路径由后端决定，重建后回到当前地址。
+     */
+    async refreshNavigation() {
+      const current = router.currentRoute.value.fullPath
+      const rowRoutes = await this.initRouteInfo()
+      this.rowRoutes = rowRoutes
+      this.resetRoutes()
+      router.addRoute(createRoutes(rowRoutes))
+      this.menus = createMenus(rowRoutes)
+      this.cacheRoutes = generateCacheRoutes(rowRoutes)
+      this.isInitAuthRoute = true
+      await router.replace(current)
+    },
+  },
+})

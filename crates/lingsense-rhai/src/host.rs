@@ -1,0 +1,861 @@
+//! Rhai Host API：日志、JSON/时间/UUID、平台信息、KV、跨脚本调用与 UI 注册。
+//!
+//! 执行在阻塞线程中进行；每次顶层调用的上下文放在线程本地，嵌套的 `script.call`
+//! 复用同一份预算与截止时间。所有能力按当前脚本清单在调用时校验。
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use lingsense_core::kv::KvStore;
+use rhai::{Dynamic, Engine, EvalAltResult, Position, Scope};
+use serde::Serialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::error::ScriptError;
+use crate::limits::ScriptLimits;
+use crate::manifest::ScriptKind;
+use crate::ui::{MenuRegistration, PageRegistration, UiBuilder};
+use crate::unit::{ScriptSummary, ScriptUnit};
+
+/// 单条日志上限（字符）。
+const MAX_LOG_CHARS: usize = 4_096;
+/// 单个 KV 值上限（字节）。
+const MAX_KV_VALUE_BYTES: usize = 64 * 1024;
+/// 单个 KV 键上限（字符）。
+const MAX_KV_KEY_CHARS: usize = 256;
+/// 进度回调的终止标记：超时。
+const PROGRESS_DEADLINE: &str = "lingsense:deadline";
+/// 进度回调的终止标记：总操作数超限。
+const PROGRESS_OPERATIONS: &str = "lingsense:operations";
+
+/// 脚本调用通道。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InvocationChannel {
+    /// HTTP 直调。
+    Api,
+    /// 前端页面。
+    Frontend,
+    /// 系统启动装配。
+    System,
+}
+
+impl InvocationChannel {
+    /// 稳定的机器可读标识。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Api => "api",
+            Self::Frontend => "frontend",
+            Self::System => "system",
+        }
+    }
+
+    /// 由对外通道名解析；只接受 `api` 与 `frontend`。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "api" => Some(Self::Api),
+            "frontend" => Some(Self::Frontend),
+            "system" => Some(Self::System),
+            _ => None,
+        }
+    }
+}
+
+/// 日志级别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    /// 调试。
+    Debug,
+    /// 信息。
+    Info,
+    /// 警告。
+    Warn,
+    /// 错误。
+    Error,
+}
+
+impl LogLevel {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// 脚本日志。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptLog {
+    /// 级别。
+    pub level: LogLevel,
+    /// 内容。
+    pub message: String,
+}
+
+/// 一次脚本调用的结果。
+#[derive(Debug, Clone)]
+pub struct ScriptInvocation {
+    /// 脚本 ID。
+    pub script_id: String,
+    /// 入口函数。
+    pub entry: String,
+    /// 返回值（JSON）。
+    pub result: Value,
+    /// 脚本日志。
+    pub logs: Vec<ScriptLog>,
+    /// 墙钟耗时（毫秒）。
+    pub duration_ms: u64,
+    /// 累计操作数（近似值）。
+    pub operations: u64,
+}
+
+/// 共享的 Host 环境。
+pub(crate) struct HostEnv {
+    /// 默认限额。
+    pub limits: ScriptLimits,
+    /// 当前工作区。
+    pub workspace_id: Uuid,
+    /// KV 实现；未配置时 `kv.*` 返回错误。
+    pub kv: Option<Arc<dyn KvStore>>,
+    /// 已编译脚本。
+    pub scripts: RwLock<HashMap<String, Arc<ScriptUnit>>>,
+    /// 装载期 UI 注册表。
+    pub ui: Mutex<UiBuilder>,
+    /// 已构建的 Engine；脚本内部调用通过弱引用回到同一实例。
+    pub engine: OnceLock<Weak<Engine>>,
+}
+
+impl HostEnv {
+    /// 构造 Host 环境。
+    pub fn new(limits: ScriptLimits, workspace_id: Uuid, kv: Option<Arc<dyn KvStore>>) -> Self {
+        Self {
+            limits,
+            workspace_id,
+            kv,
+            scripts: RwLock::new(HashMap::new()),
+            ui: Mutex::new(UiBuilder::default()),
+            engine: OnceLock::new(),
+        }
+    }
+
+    /// 读取脚本单元的克隆引用。
+    pub fn script(&self, id: &str) -> Option<Arc<ScriptUnit>> {
+        self.scripts
+            .read()
+            .expect("script registry lock poisoned")
+            .get(id)
+            .cloned()
+    }
+
+    /// 全部脚本摘要，按加载顺序排序。
+    pub fn summaries(&self) -> Vec<ScriptSummary> {
+        let mut values: Vec<ScriptSummary> = self
+            .scripts
+            .read()
+            .expect("script registry lock poisoned")
+            .values()
+            .map(|unit| unit.summary())
+            .collect();
+        values.sort_by(|left, right| {
+            left.load_order
+                .cmp(&right.load_order)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        values
+    }
+}
+
+struct Frame {
+    unit: Arc<ScriptUnit>,
+    vm_ops: u64,
+}
+
+struct ActiveInvocation {
+    channel: InvocationChannel,
+    deadline: Instant,
+    timeout_ms: u64,
+    max_log_lines: usize,
+    frames: Vec<Frame>,
+    calls: usize,
+    total_ops: u64,
+    logs: Vec<ScriptLog>,
+}
+
+thread_local! {
+    static ACTIVE: RefCell<Option<ActiveInvocation>> = const { RefCell::new(None) };
+}
+
+/// 顶层调用守卫；离开作用域时清空线程本地状态。
+pub(crate) struct InvocationGuard;
+
+pub(crate) fn begin_invocation(
+    channel: InvocationChannel,
+    timeout_ms: u64,
+    max_log_lines: usize,
+) -> InvocationGuard {
+    ACTIVE.with(|cell| {
+        *cell.borrow_mut() = Some(ActiveInvocation {
+            channel,
+            deadline: Instant::now() + Duration::from_millis(timeout_ms),
+            timeout_ms,
+            max_log_lines,
+            frames: Vec::new(),
+            calls: 0,
+            total_ops: 0,
+            logs: Vec::new(),
+        });
+    });
+    InvocationGuard
+}
+
+impl Drop for InvocationGuard {
+    fn drop(&mut self) {
+        ACTIVE.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
+    }
+}
+
+fn with_active<T>(callback: impl FnOnce(&mut ActiveInvocation) -> T) -> Option<T> {
+    ACTIVE.with(|cell| cell.borrow_mut().as_mut().map(callback))
+}
+
+fn current_unit() -> Option<Arc<ScriptUnit>> {
+    with_active(|state| state.frames.last().map(|frame| Arc::clone(&frame.unit))).flatten()
+}
+
+pub(crate) fn take_logs() -> Vec<ScriptLog> {
+    with_active(|state| std::mem::take(&mut state.logs)).unwrap_or_default()
+}
+
+pub(crate) fn total_operations() -> u64 {
+    with_active(|state| state.total_ops).unwrap_or(0)
+}
+
+/// Host API 对象：作用域变量 `log`。
+#[derive(Clone, Copy)]
+struct LogApi;
+/// Host API 对象：作用域变量 `json`。
+#[derive(Clone, Copy)]
+struct JsonApi;
+/// Host API 对象：作用域变量 `time`。
+#[derive(Clone, Copy)]
+struct TimeApi;
+/// Host API 对象：作用域变量 `uuid`。
+#[derive(Clone, Copy)]
+struct UuidApi;
+/// Host API 对象：作用域变量 `platform`。
+#[derive(Clone, Copy)]
+struct PlatformApi;
+/// Host API 对象：作用域变量 `kv`。
+#[derive(Clone, Copy)]
+struct KvApi;
+/// Host API 对象：作用域变量 `script`。
+#[derive(Clone, Copy)]
+struct ScriptApi;
+/// Host API 对象：作用域变量 `ui`。
+#[derive(Clone, Copy)]
+struct UiApi;
+
+/// 把 Host API 对象注入脚本作用域。
+pub(crate) fn install_scope(scope: &mut Scope) {
+    scope.push("log", LogApi);
+    scope.push("json", JsonApi);
+    scope.push("time", TimeApi);
+    scope.push("uuid", UuidApi);
+    scope.push("platform", PlatformApi);
+    scope.push("kv", KvApi);
+    scope.push("script", ScriptApi);
+    scope.push("ui", UiApi);
+}
+
+/// 构建共享 Engine；Host API 在此一次性注册。
+pub(crate) fn build_engine(env: Arc<HostEnv>) -> Engine {
+    let mut engine = Engine::new();
+    // 单个脚本的上限按清单在 progress 中判定；Engine 只保留含嵌套调用的硬上限。
+    engine.set_max_operations(env.limits.max_total_operations);
+    engine.set_max_call_levels(env.limits.max_call_levels);
+    engine.set_max_expr_depths(env.limits.max_expr_depths, env.limits.max_expr_depths);
+    engine.set_max_variables(env.limits.max_variables);
+    engine.set_max_functions(env.limits.max_functions);
+    engine.set_max_string_size(env.limits.max_string_size);
+    engine.set_max_array_size(env.limits.max_array_size);
+    engine.set_max_map_size(env.limits.max_map_size);
+    engine.disable_symbol("eval");
+
+    let progress_env = Arc::clone(&env);
+    engine.on_progress(move |operations| progress(&progress_env, operations));
+    register_host_api(&mut engine, env);
+    engine
+}
+
+fn progress(env: &HostEnv, operations: u64) -> Option<Dynamic> {
+    with_active(|state| {
+        let mut per_script_limit = env.limits.max_operations;
+        if let Some(frame) = state.frames.last_mut() {
+            let delta = operations.saturating_sub(frame.vm_ops);
+            frame.vm_ops = operations;
+            state.total_ops = state.total_ops.saturating_add(delta);
+            per_script_limit = frame
+                .unit
+                .manifest
+                .limits
+                .max_operations
+                .unwrap_or(env.limits.max_operations);
+        }
+        if Instant::now() >= state.deadline {
+            return Some(Dynamic::from(PROGRESS_DEADLINE));
+        }
+        if operations > per_script_limit || state.total_ops > env.limits.max_total_operations {
+            return Some(Dynamic::from(PROGRESS_OPERATIONS));
+        }
+        None
+    })
+    .flatten()
+}
+
+/// 注册全部 Host API；方法名按第一个参数类型分派，脚本侧使用 `log.info(...)` 形式。
+fn register_host_api(engine: &mut Engine, env: Arc<HostEnv>) {
+    engine.register_fn(
+        "debug",
+        |_api: &mut LogApi, message: Dynamic| -> Result<(), Box<EvalAltResult>> {
+            record_log(LogLevel::Debug, dynamic_text(&message))
+        },
+    );
+    engine.register_fn(
+        "info",
+        |_api: &mut LogApi, message: Dynamic| -> Result<(), Box<EvalAltResult>> {
+            record_log(LogLevel::Info, dynamic_text(&message))
+        },
+    );
+    engine.register_fn(
+        "warn",
+        |_api: &mut LogApi, message: Dynamic| -> Result<(), Box<EvalAltResult>> {
+            record_log(LogLevel::Warn, dynamic_text(&message))
+        },
+    );
+    engine.register_fn(
+        "error",
+        |_api: &mut LogApi, message: Dynamic| -> Result<(), Box<EvalAltResult>> {
+            record_log(LogLevel::Error, dynamic_text(&message))
+        },
+    );
+
+    engine.register_fn(
+        "parse",
+        |_api: &mut JsonApi, text: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let value: Value = serde_json::from_str(text)
+                .map_err(|error| runtime_error(format!("json.parse failed: {error}")))?;
+            rhai::serde::to_dynamic(value)
+        },
+    );
+    engine.register_fn(
+        "stringify",
+        |_api: &mut JsonApi, value: Dynamic| -> Result<String, Box<EvalAltResult>> {
+            let json = serde_json::to_value(&value)
+                .map_err(|error| runtime_error(format!("json.stringify failed: {error}")))?;
+            serde_json::to_string(&json)
+                .map_err(|error| runtime_error(format!("json.stringify failed: {error}")))
+        },
+    );
+
+    engine.register_fn(
+        "now_ms",
+        |_api: &mut TimeApi| -> Result<i64, Box<EvalAltResult>> { Ok(now_ms()) },
+    );
+    engine.register_fn(
+        "v7",
+        |_api: &mut UuidApi| -> Result<String, Box<EvalAltResult>> {
+            Ok(Uuid::now_v7().to_string())
+        },
+    );
+
+    let platform_env = Arc::clone(&env);
+    engine.register_fn(
+        "info",
+        move |_api: &mut PlatformApi| -> Result<Dynamic, Box<EvalAltResult>> {
+            json_to_dynamic(json!({
+                "name": "LingSense",
+                "version": env!("CARGO_PKG_VERSION"),
+                "workspace_id": platform_env.workspace_id.to_string(),
+                "scripts": platform_env.scripts.read().map(|scripts| scripts.len()).unwrap_or(0),
+            }))
+        },
+    );
+
+    register_kv_api(engine, Arc::clone(&env));
+    register_script_api(engine, env);
+}
+
+fn register_kv_api(engine: &mut Engine, env: Arc<HostEnv>) {
+    let get_env = Arc::clone(&env);
+    engine.register_fn(
+        "get",
+        move |_api: &mut KvApi, key: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            validate_kv_key(key)?;
+            let unit = require_unit()?;
+            ensure_kv_permission(&unit)?;
+            let store = get_env
+                .kv
+                .as_ref()
+                .ok_or_else(|| runtime_error("kv store is not configured"))?;
+            let value = store
+                .get(get_env.workspace_id, &unit.manifest.id, key)
+                .map_err(|error| kv_error(&unit, error.to_string()))?;
+            match value {
+                Some(value) => json_to_dynamic(value),
+                None => Ok(Dynamic::UNIT),
+            }
+        },
+    );
+
+    let set_env = Arc::clone(&env);
+    engine.register_fn(
+        "set",
+        move |_api: &mut KvApi, key: &str, value: Dynamic| -> Result<(), Box<EvalAltResult>> {
+            validate_kv_key(key)?;
+            let unit = require_unit()?;
+            ensure_kv_permission(&unit)?;
+            let store = set_env
+                .kv
+                .as_ref()
+                .ok_or_else(|| runtime_error("kv store is not configured"))?;
+            let value = serde_json::to_value(&value)
+                .map_err(|error| runtime_error(format!("kv.set failed: {error}")))?;
+            let bytes = serde_json::to_vec(&value)
+                .map(|bytes| bytes.len())
+                .unwrap_or(0);
+            if bytes > MAX_KV_VALUE_BYTES {
+                return Err(runtime_error(format!(
+                    "kv.set value is {bytes} bytes, exceeding {MAX_KV_VALUE_BYTES} bytes"
+                )));
+            }
+            store
+                .set(set_env.workspace_id, &unit.manifest.id, key, value)
+                .map_err(|error| kv_error(&unit, error.to_string()))
+        },
+    );
+
+    let delete_env = Arc::clone(&env);
+    engine.register_fn(
+        "delete",
+        move |_api: &mut KvApi, key: &str| -> Result<bool, Box<EvalAltResult>> {
+            validate_kv_key(key)?;
+            let unit = require_unit()?;
+            ensure_kv_permission(&unit)?;
+            let store = delete_env
+                .kv
+                .as_ref()
+                .ok_or_else(|| runtime_error("kv store is not configured"))?;
+            store
+                .delete(delete_env.workspace_id, &unit.manifest.id, key)
+                .map_err(|error| kv_error(&unit, error.to_string()))
+        },
+    );
+
+    let list_env = Arc::clone(&env);
+    engine.register_fn(
+        "list",
+        move |_api: &mut KvApi| -> Result<Dynamic, Box<EvalAltResult>> {
+            list_keys(&list_env, None)
+        },
+    );
+    let list_prefix_env = Arc::clone(&env);
+    engine.register_fn(
+        "list",
+        move |_api: &mut KvApi, prefix: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            list_keys(&list_prefix_env, Some(prefix))
+        },
+    );
+}
+
+fn list_keys(env: &HostEnv, prefix: Option<&str>) -> Result<Dynamic, Box<EvalAltResult>> {
+    let unit = require_unit()?;
+    ensure_kv_permission(&unit)?;
+    if let Some(prefix) = prefix {
+        validate_kv_key(prefix)?;
+    }
+    let store = env
+        .kv
+        .as_ref()
+        .ok_or_else(|| runtime_error("kv store is not configured"))?;
+    let keys = store
+        .list(env.workspace_id, &unit.manifest.id, prefix)
+        .map_err(|error| kv_error(&unit, error.to_string()))?;
+    json_to_dynamic(json!(keys))
+}
+
+fn register_script_api(engine: &mut Engine, env: Arc<HostEnv>) {
+    let list_env = Arc::clone(&env);
+    engine.register_fn(
+        "list",
+        move |_api: &mut ScriptApi| -> Result<Dynamic, Box<EvalAltResult>> {
+            let unit = require_unit()?;
+            if unit.manifest.kind != ScriptKind::System {
+                return Err(runtime_error(
+                    "script.list is only available to system scripts",
+                ));
+            }
+            rhai::serde::to_dynamic(list_env.summaries())
+        },
+    );
+
+    let call_env = Arc::clone(&env);
+    engine.register_fn(
+        "invoke",
+        move |_api: &mut ScriptApi,
+              target: &str,
+              entry: &str,
+              args: Dynamic|
+              -> Result<Dynamic, Box<EvalAltResult>> {
+            call_script(&call_env, target, entry, args)
+        },
+    );
+
+    let menu_env = Arc::clone(&env);
+    engine.register_fn(
+        "menu",
+        move |_api: &mut UiApi, input: Dynamic| -> Result<(), Box<EvalAltResult>> {
+            let unit = require_system_unit()?;
+            let registration: MenuRegistration = rhai::serde::from_dynamic(&input)
+                .map_err(|error| runtime_error(format!("ui.menu input is invalid: {error}")))?;
+            let mut ui = menu_env.ui.lock().expect("ui registry lock poisoned");
+            ui.add_menu(&unit.manifest.id, registration)
+                .map_err(runtime_error)
+        },
+    );
+
+    let page_env = Arc::clone(&env);
+    engine.register_fn(
+        "page",
+        move |_api: &mut UiApi, input: Dynamic| -> Result<(), Box<EvalAltResult>> {
+            let unit = require_system_unit()?;
+            let registration: PageRegistration = rhai::serde::from_dynamic(&input)
+                .map_err(|error| runtime_error(format!("ui.page input is invalid: {error}")))?;
+            let mut ui = page_env.ui.lock().expect("ui registry lock poisoned");
+            ui.add_page(&unit.manifest.id, registration)
+                .map_err(runtime_error)
+        },
+    );
+}
+
+fn call_script(
+    env: &Arc<HostEnv>,
+    target: &str,
+    entry: &str,
+    args: Dynamic,
+) -> Result<Dynamic, Box<EvalAltResult>> {
+    let caller = require_unit()?;
+    if !caller.manifest.requires.iter().any(|item| item == target) {
+        return Err(runtime_error(format!(
+            "script `{}` did not declare dependency on `{target}`",
+            caller.manifest.id
+        )));
+    }
+    let target_unit = env
+        .script(target)
+        .ok_or_else(|| runtime_error(format!("script `{target}` not found")))?;
+    if target_unit.manifest.kind != ScriptKind::Script {
+        return Err(runtime_error(format!(
+            "script `{target}` is a system script and cannot be called"
+        )));
+    }
+    if !target_unit.manifest.entries().contains(&entry) {
+        return Err(runtime_error(format!(
+            "script `{target}` does not export entry `{entry}`"
+        )));
+    }
+
+    with_active(|state| {
+        state.calls += 1;
+        if state.calls > env.limits.max_calls {
+            return Err(runtime_error(format!(
+                "script `{}` exceeded max call count {}",
+                caller.manifest.id, env.limits.max_calls
+            )));
+        }
+        Ok(())
+    })
+    .unwrap_or_else(|| Err(runtime_error("script runtime is unavailable")))?;
+
+    let Some(engine) = env.engine.get().and_then(Weak::upgrade) else {
+        return Err(runtime_error("script engine is not ready"));
+    };
+    let args = serde_json::to_value(&args)
+        .map_err(|error| runtime_error(format!("script.call args are invalid: {error}")))?;
+    let result = execute_unit(
+        &engine,
+        env,
+        &target_unit,
+        entry,
+        args,
+        Some(&caller.manifest.id),
+    )
+    .map_err(|error| match error {
+        ScriptError::Timeout { .. } => Box::new(EvalAltResult::ErrorTerminated(
+            Dynamic::from(PROGRESS_DEADLINE),
+            Position::NONE,
+        )),
+        ScriptError::Runtime {
+            message, position, ..
+        } => {
+            let message = position
+                .map(|position| format!("{message} ({position})"))
+                .unwrap_or(message);
+            Box::new(EvalAltResult::ErrorRuntime(
+                Dynamic::from(message),
+                Position::NONE,
+            ))
+        }
+        other => Box::new(EvalAltResult::ErrorRuntime(
+            Dynamic::from(other.to_string()),
+            Position::NONE,
+        )),
+    })?;
+    json_to_dynamic(result)
+}
+
+fn require_unit() -> Result<Arc<ScriptUnit>, Box<EvalAltResult>> {
+    current_unit().ok_or_else(|| runtime_error("script context is missing"))
+}
+
+fn require_system_unit() -> Result<Arc<ScriptUnit>, Box<EvalAltResult>> {
+    let unit = require_unit()?;
+    if unit.manifest.kind != ScriptKind::System {
+        return Err(runtime_error(
+            "ui registration is only available to system scripts",
+        ));
+    }
+    Ok(unit)
+}
+
+fn ensure_kv_permission(unit: &ScriptUnit) -> Result<(), Box<EvalAltResult>> {
+    if !unit.manifest.permissions.kv {
+        return Err(runtime_error(format!(
+            "script `{}` did not declare the `kv` permission",
+            unit.manifest.id
+        )));
+    }
+    Ok(())
+}
+
+fn record_log(level: LogLevel, message: String) -> Result<(), Box<EvalAltResult>> {
+    let unit = require_unit()?;
+    let message = truncate_chars(&message, MAX_LOG_CHARS);
+    with_active(|state| {
+        if state.logs.len() < state.max_log_lines {
+            state.logs.push(ScriptLog {
+                level,
+                message: message.clone(),
+            });
+        }
+    });
+    tracing::debug!(
+        script = %unit.manifest.id,
+        level = level.as_str(),
+        message = %message,
+        "rhai script log"
+    );
+    Ok(())
+}
+
+fn dynamic_text(value: &Dynamic) -> String {
+    value
+        .as_immutable_string_ref()
+        .map(|text| text.to_string())
+        .unwrap_or_else(|_| value.to_string())
+}
+
+fn truncate_chars(value: &str, max: usize) -> String {
+    if value.chars().count() <= max {
+        return value.to_owned();
+    }
+    let mut truncated: String = value.chars().take(max).collect();
+    truncated.push('…');
+    truncated
+}
+
+fn validate_kv_key(key: &str) -> Result<(), Box<EvalAltResult>> {
+    if key.is_empty() || key.chars().count() > MAX_KV_KEY_CHARS {
+        return Err(runtime_error(format!(
+            "kv key must be 1..={MAX_KV_KEY_CHARS} characters"
+        )));
+    }
+    if key.chars().any(char::is_control) {
+        return Err(runtime_error("kv key must not contain control characters"));
+    }
+    Ok(())
+}
+
+fn kv_error(unit: &ScriptUnit, message: String) -> Box<EvalAltResult> {
+    runtime_error(format!(
+        "script `{}` kv call failed: {message}",
+        unit.manifest.id
+    ))
+}
+
+fn json_to_dynamic(value: Value) -> Result<Dynamic, Box<EvalAltResult>> {
+    rhai::serde::to_dynamic(value)
+}
+
+fn runtime_error(message: impl Into<String>) -> Box<EvalAltResult> {
+    Box::new(EvalAltResult::ErrorRuntime(
+        Dynamic::from(message.into()),
+        Position::NONE,
+    ))
+}
+
+/// 在已激活的调用上下文中执行一个脚本入口。
+pub(crate) fn execute_unit(
+    engine: &Engine,
+    env: &HostEnv,
+    unit: &Arc<ScriptUnit>,
+    entry: &str,
+    args: Value,
+    caller: Option<&str>,
+) -> Result<Value, ScriptError> {
+    let script_id = unit.manifest.id.clone();
+    enter(unit, env)?;
+
+    let outcome = (|| -> Result<Value, ScriptError> {
+        let (channel, deadline_ms, timeout_ms) = with_active(|state| {
+            (
+                state.channel,
+                state
+                    .deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_millis() as u64,
+                state.timeout_ms,
+            )
+        })
+        .unwrap_or((InvocationChannel::System, 0, env.limits.timeout_ms));
+
+        let ctx = json!({
+            "channel": channel.as_str(),
+            "script": script_id,
+            "entry": entry,
+            "caller": caller,
+            "workspace_id": env.workspace_id.to_string(),
+            "deadline_ms": deadline_ms,
+            "server_time_ms": now_ms(),
+        });
+        let ctx = rhai::serde::to_dynamic(ctx).map_err(|error| ScriptError::Runtime {
+            script: script_id.clone(),
+            message: format!("failed to build script context: {error}"),
+            position: None,
+        })?;
+        let args = rhai::serde::to_dynamic(args).map_err(|error| ScriptError::Runtime {
+            script: script_id.clone(),
+            message: format!("failed to convert arguments: {error}"),
+            position: None,
+        })?;
+
+        let mut scope = Scope::new();
+        install_scope(&mut scope);
+        let result = engine
+            .call_fn::<Dynamic>(&mut scope, &unit.ast, entry, (ctx, args))
+            .map_err(|error| map_eval_error(&script_id, timeout_ms, *error))?;
+
+        let value = serde_json::to_value(&result).map_err(|error| ScriptError::Runtime {
+            script: script_id.clone(),
+            message: format!("result is not JSON serializable: {error}"),
+            position: None,
+        })?;
+        let bytes = serde_json::to_vec(&value)
+            .map(|bytes| bytes.len())
+            .unwrap_or(0);
+        if bytes > env.limits.max_output_bytes {
+            return Err(ScriptError::OutputTooLarge {
+                script: script_id.clone(),
+                bytes,
+                max: env.limits.max_output_bytes,
+            });
+        }
+        Ok(value)
+    })();
+
+    leave();
+    outcome
+}
+
+fn enter(unit: &Arc<ScriptUnit>, env: &HostEnv) -> Result<(), ScriptError> {
+    with_active(|state| {
+        if state.frames.len() >= env.limits.max_call_depth {
+            return Err(ScriptError::CallDepth {
+                script: unit.manifest.id.clone(),
+                max: env.limits.max_call_depth,
+            });
+        }
+        if Instant::now() >= state.deadline {
+            return Err(ScriptError::Timeout {
+                script: unit.manifest.id.clone(),
+                timeout_ms: state.timeout_ms,
+            });
+        }
+        state.frames.push(Frame {
+            unit: Arc::clone(unit),
+            vm_ops: 0,
+        });
+        Ok(())
+    })
+    .unwrap_or_else(|| {
+        Err(ScriptError::Unavailable {
+            message: "script context is missing".to_owned(),
+        })
+    })
+}
+
+fn leave() {
+    with_active(|state| {
+        state.frames.pop();
+    });
+}
+
+fn map_eval_error(script: &str, timeout_ms: u64, error: EvalAltResult) -> ScriptError {
+    let position = error.position();
+    let position = (!position.is_none()).then(|| position.to_string());
+    match error {
+        EvalAltResult::ErrorTerminated(token, _) => {
+            let reason = token
+                .as_immutable_string_ref()
+                .map(|text| text.to_string())
+                .unwrap_or_default();
+            if reason == PROGRESS_DEADLINE {
+                ScriptError::Timeout {
+                    script: script.to_owned(),
+                    timeout_ms,
+                }
+            } else {
+                ScriptError::Runtime {
+                    script: script.to_owned(),
+                    message: "operation limit exceeded".to_owned(),
+                    position,
+                }
+            }
+        }
+        EvalAltResult::ErrorTooManyOperations(_) => ScriptError::Runtime {
+            script: script.to_owned(),
+            message: "operation limit exceeded".to_owned(),
+            position,
+        },
+        other => ScriptError::Runtime {
+            script: script.to_owned(),
+            message: other.to_string(),
+            position,
+        },
+    }
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0)
+}

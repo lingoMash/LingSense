@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "crates/lingsense-api",
+  "crates/lingsense-auth",
   "crates/lingsense-core",
   "crates/lingsense-llm",
   "crates/lingsense-mcp",
@@ -26,6 +27,7 @@ lingsense-api = { version = "0.1.0", path = "crates/lingsense-api" }
 lingsense-core = { version = "0.1.0", path = "crates/lingsense-core" }
 lingsense-llm = { version = "0.1.0", path = "crates/lingsense-llm" }
 lingsense-mq = { version = "0.1.0", path = "crates/lingsense-mq" }
+lingsense-rhai = { version = "0.1.0", path = "crates/lingsense-rhai" }
 lingsense-store = { version = "0.1.0", path = "crates/lingsense-store" }
 
 # 运行时与 Web 框架。
@@ -71,6 +73,9 @@ url = "2"
 # 对象存储：S3 协议客户端，MinIO 只是默认实现（PLAN §2.10）。
 object_store = { version = "=0.14.2", default-features = false, features = ["aws"] }
 
+# 脚本引擎：业务脚本与系统脚本；`sync` 允许 Engine 跨线程复用，`serde` 负责 Dynamic ↔ JSON。
+rhai = { version = "=1.27.0", features = ["sync", "serde"] }
+
 # 观测。
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter"] }
@@ -80,6 +85,9 @@ metrics-exporter-prometheus = "0.19.0"
 # 错误处理。
 anyhow = "1.0.105"
 thiserror = "2.0.21"
+
+# 异步 trait：认证服务需要在 trait object 后保持 object-safe。
+async-trait = "=0.1.92"
 
 # 测试替身。
 wiremock = "0.6.5"

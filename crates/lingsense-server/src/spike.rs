@@ -83,7 +83,7 @@ struct SseState {
     finished: bool,
 }
 
-/// 把归一化事件编码为 SSE，结束时写入 usage_records。
+/// 把归一化事件编码为 SSE，结束时写入 sys_usage_records。
 fn sse_events(
     stream: ChatStream,
     database: Database,

@@ -5,3 +5,9 @@
 .env
 .env.*
 *.log
+
+# 前端基础配置入库（只放非敏感默认值，凭据仍走环境变量）
+!web/.env
+!web/.env.dev
+!web/.env.prod
+!web/.env.test

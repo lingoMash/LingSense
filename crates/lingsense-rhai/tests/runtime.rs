@@ -1,0 +1,465 @@
+//! 脚本运行时集成测试：加载顺序、系统脚本注册、跨脚本调用、KV 与限额。
+
+mod support;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use lingsense_core::i18n::Locale;
+use lingsense_core::kv::KvStore;
+use lingsense_rhai::{
+    InvocationChannel, ScriptError, ScriptLimits, ScriptRuntime, ScriptRuntimeConfig,
+};
+use serde_json::json;
+use support::MemoryKv;
+use uuid::Uuid;
+
+/// 临时脚本根目录，测试结束时清理。
+struct TempRoot {
+    path: PathBuf,
+}
+
+impl TempRoot {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("lingsense-rhai-{}", Uuid::now_v7()));
+        fs::create_dir_all(&path).expect("create temp root");
+        Self { path }
+    }
+
+    fn package(&self, name: &str, manifest: &str, source: &str) {
+        let directory = self.path.join(name);
+        fs::create_dir_all(&directory).expect("create package dir");
+        fs::write(directory.join("manifest.toml"), manifest).expect("write manifest");
+        fs::write(directory.join("main.rhai"), source).expect("write script");
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn workspace() -> Uuid {
+    Uuid::now_v7()
+}
+
+fn write_standard_packages(root: &TempRoot) {
+    root.package(
+        "system_navigation",
+        r#"
+kind = "system"
+id = "system_navigation"
+name = "扩展脚本导航"
+name_en = "Extension navigation"
+version = "0.1.0"
+load_order = 0
+"#,
+        r#"
+fn init(ctx, args) {
+    ui.menu(#{ key: "extensions", title: "扩展脚本", title_en: "Extensions", icon: "icon-park-outline:extension", order: 10 });
+    let scripts = script.list();
+    for item in scripts {
+        if item.kind == "script" && item.exposure.contains("frontend") {
+            ui.page(#{
+                key: item.id,
+                title: item.name,
+                title_en: item.name_en,
+                path: "/extensions/" + item.id,
+                script: item.id,
+                menu: "extensions",
+                order: 10,
+                view: "json",
+                inputs: [#{ name: "args", label: "参数", label_en: "Arguments", kind: "json", default_value: #{} }]
+            });
+        }
+    }
+}
+"#,
+    );
+
+    root.package(
+        "demo_echo",
+        r#"
+kind = "script"
+id = "demo_echo"
+name = "回显"
+name_en = "Echo"
+version = "0.1.0"
+load_order = 10
+exposure = ["api", "frontend"]
+"#,
+        r#"
+fn run(ctx, args) {
+    log.info("echo invoked");
+    #{
+        echo: args,
+        script: ctx.script,
+        channel: ctx.channel,
+        now_ms: time.now_ms(),
+        trace_id: uuid.v7()
+    }
+}
+"#,
+    );
+
+    root.package(
+        "demo_caller",
+        r#"
+kind = "script"
+id = "demo_caller"
+name = "调用方"
+name_en = "Caller"
+version = "0.1.0"
+load_order = 20
+requires = ["demo_echo"]
+exposure = ["api", "frontend"]
+"#,
+        r#"
+fn run(ctx, args) {
+    let echoed = script.invoke("demo_echo", "run", #{ name: args.name, from: "demo_caller" });
+    #{ inner: echoed, caller: ctx.script }
+}
+"#,
+    );
+
+    root.package(
+        "demo_kv",
+        r#"
+kind = "script"
+id = "demo_kv"
+name = "KV"
+version = "0.1.0"
+load_order = 30
+exposure = ["api"]
+permissions = { kv = true }
+"#,
+        r#"
+fn run(ctx, args) {
+    let previous = kv.get("last");
+    kv.set("last", #{ value: args.value, at: time.now_ms() });
+    #{ previous: previous, keys: kv.list() }
+}
+"#,
+    );
+}
+
+fn config(root: &TempRoot, kv: Arc<dyn KvStore>) -> ScriptRuntimeConfig {
+    ScriptRuntimeConfig::new(root.path(), workspace(), ScriptLimits::default()).with_kv(kv)
+}
+
+#[test]
+fn loads_scripts_in_dependency_order_and_registers_ui() {
+    let root = TempRoot::new();
+    write_standard_packages(&root);
+    let runtime =
+        ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))).expect("load scripts");
+
+    assert_eq!(
+        runtime.load_order(),
+        ["system_navigation", "demo_echo", "demo_caller", "demo_kv"]
+    );
+
+    let zh = runtime.navigation(Locale::ZhCn);
+    assert_eq!(zh.menus.len(), 1);
+    assert_eq!(zh.menus[0].key, "extensions");
+    assert_eq!(zh.menus[0].path, "/extensions");
+    assert_eq!(zh.pages.len(), 2, "只应为 frontend 脚本注册页面");
+    assert!(zh.pages.iter().any(|page| page.script == "demo_echo"));
+    assert!(zh.pages.iter().any(|page| page.script == "demo_caller"));
+    assert!(
+        zh.pages
+            .iter()
+            .all(|page| page.menu.as_deref() == Some("extensions"))
+    );
+
+    let en = runtime.navigation(Locale::EnUs);
+    assert_eq!(en.menus[0].title, "Extensions");
+    assert!(en.pages.iter().any(|page| page.title == "Echo"));
+}
+
+#[tokio::test]
+async fn invokes_script_and_collects_logs_and_context() {
+    let root = TempRoot::new();
+    write_standard_packages(&root);
+    let runtime =
+        ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))).expect("load scripts");
+
+    let result = runtime
+        .invoke(
+            "demo_echo",
+            None,
+            json!({ "name": "LingSense" }),
+            InvocationChannel::Api,
+        )
+        .await
+        .expect("invoke echo");
+
+    assert_eq!(result.script_id, "demo_echo");
+    assert_eq!(result.entry, "run");
+    assert_eq!(result.result["echo"]["name"], "LingSense");
+    assert_eq!(result.result["script"], "demo_echo");
+    assert_eq!(result.result["channel"], "api");
+    assert!(result.result["now_ms"].as_i64().unwrap_or_default() > 0);
+    assert!(result.result["trace_id"].as_str().is_some());
+    assert_eq!(result.logs.len(), 1);
+    assert_eq!(result.logs[0].level, lingsense_rhai::LogLevel::Info);
+    assert!(result.operations > 0);
+}
+
+#[tokio::test]
+async fn cross_script_calls_share_context_and_result() {
+    let root = TempRoot::new();
+    write_standard_packages(&root);
+    let runtime =
+        ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))).expect("load scripts");
+
+    let result = runtime
+        .invoke(
+            "demo_caller",
+            None,
+            json!({ "name": "Rhai" }),
+            InvocationChannel::Frontend,
+        )
+        .await
+        .expect("invoke caller");
+
+    assert_eq!(result.result["caller"], "demo_caller");
+    assert_eq!(result.result["inner"]["echo"]["name"], "Rhai");
+    assert_eq!(result.result["inner"]["echo"]["from"], "demo_caller");
+}
+
+#[tokio::test]
+async fn kv_roundtrip_uses_workspace_and_package_namespace() {
+    let root = TempRoot::new();
+    write_standard_packages(&root);
+    let runtime =
+        ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))).expect("load scripts");
+
+    let first = runtime
+        .invoke(
+            "demo_kv",
+            None,
+            json!({ "value": 1 }),
+            InvocationChannel::Api,
+        )
+        .await
+        .expect("first kv invoke");
+    assert_eq!(first.result["keys"], json!(["last"]));
+    assert!(first.result["previous"].is_null());
+
+    let second = runtime
+        .invoke(
+            "demo_kv",
+            None,
+            json!({ "value": 2 }),
+            InvocationChannel::Api,
+        )
+        .await
+        .expect("second kv invoke");
+    assert_eq!(second.result["previous"]["value"], 1);
+}
+
+#[tokio::test]
+async fn rejects_undeclared_dependency_at_runtime() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_sneaky",
+        r#"
+kind = "script"
+id = "demo_sneaky"
+name = "Sneaky"
+version = "0.1.0"
+exposure = ["api"]
+"#,
+        r#"
+fn run(ctx, args) {
+    script.invoke("demo_echo", "run", #{});
+}
+"#,
+    );
+    root.package(
+        "demo_echo",
+        r#"
+kind = "script"
+id = "demo_echo"
+name = "Echo"
+version = "0.1.0"
+exposure = ["api"]
+"#,
+        r#"
+fn run(ctx, args) { #{ ok: true } }
+"#,
+    );
+    let runtime =
+        ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))).expect("load scripts");
+
+    let error = runtime
+        .invoke("demo_sneaky", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect_err("undeclared dependency must fail");
+    assert!(matches!(error, ScriptError::Runtime { .. }));
+}
+
+#[tokio::test]
+async fn enforces_timeout_and_operation_limits() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_slow",
+        r#"
+kind = "script"
+id = "demo_slow"
+name = "Slow"
+version = "0.1.0"
+exposure = ["api"]
+limits = { timeout_ms = 50 }
+"#,
+        r#"
+fn run(ctx, args) {
+    let i = 0;
+    while true { i += 1; }
+}
+"#,
+    );
+    root.package(
+        "demo_busy",
+        r#"
+kind = "script"
+id = "demo_busy"
+name = "Busy"
+version = "0.1.0"
+exposure = ["api"]
+limits = { max_operations = 500 }
+"#,
+        r#"
+fn run(ctx, args) {
+    let i = 0;
+    while i < 100000 { i += 1; }
+    i
+}
+"#,
+    );
+
+    let limits = ScriptLimits {
+        timeout_ms: 5_000,
+        max_operations: 10_000_000,
+        max_total_operations: 100_000_000,
+        ..ScriptLimits::default()
+    };
+    let runtime = ScriptRuntime::load(
+        ScriptRuntimeConfig::new(root.path(), workspace(), limits)
+            .with_kv(Arc::new(MemoryKv::default())),
+    )
+    .expect("load scripts");
+
+    let timeout = runtime
+        .invoke("demo_slow", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect_err("timeout expected");
+    assert!(
+        matches!(timeout, ScriptError::Timeout { .. }),
+        "{timeout:?}"
+    );
+
+    let busy = runtime
+        .invoke("demo_busy", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect_err("operation limit expected");
+    assert!(matches!(busy, ScriptError::Runtime { .. }), "{busy:?}");
+}
+
+#[test]
+fn rejects_cycle_and_missing_entry_at_load() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_a",
+        r#"
+kind = "script"
+id = "demo_a"
+name = "A"
+version = "0.1.0"
+requires = ["demo_b"]
+exposure = ["api"]
+"#,
+        "fn run(ctx, args) { 1 }",
+    );
+    root.package(
+        "demo_b",
+        r#"
+kind = "script"
+id = "demo_b"
+name = "B"
+version = "0.1.0"
+requires = ["demo_a"]
+exposure = ["api"]
+"#,
+        "fn run(ctx, args) { 1 }",
+    );
+
+    let error = match ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))) {
+        Ok(_) => panic!("cycle must fail"),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(error, ScriptError::DependencyCycle { .. }),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn rejects_invalid_ui_references_at_load() {
+    let root = TempRoot::new();
+    root.package(
+        "system_bad",
+        r#"
+kind = "system"
+id = "system_bad"
+name = "Bad navigation"
+version = "0.1.0"
+"#,
+        r#"
+fn init(ctx, args) {
+    ui.menu(#{ key: "extensions", title: "扩展" });
+    ui.page(#{ key: "extensions.missing", title: "缺失", path: "/extensions/missing", script: "demo_missing", menu: "extensions" });
+}
+"#,
+    );
+
+    let error = match ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))) {
+        Ok(_) => panic!("invalid ui reference must fail"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, ScriptError::Ui { .. }), "{error:?}");
+}
+
+#[test]
+fn rejects_entry_with_wrong_signature() {
+    for source in ["fn run(ctx) { 1 }", "fn run(context, args) { 1 }"] {
+        let root = TempRoot::new();
+        root.package(
+            "demo_bad",
+            r#"
+kind = "script"
+id = "demo_bad"
+name = "Bad"
+version = "0.1.0"
+exposure = ["api"]
+"#,
+            source,
+        );
+
+        let error = match ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))) {
+            Ok(_) => panic!("wrong signature must fail: {source}"),
+            Err(error) => error,
+        };
+        assert!(
+            matches!(error, ScriptError::EntryMissing { .. }),
+            "{source}: {error:?}"
+        );
+    }
+}

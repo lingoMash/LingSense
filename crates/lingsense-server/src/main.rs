@@ -9,7 +9,8 @@ use lingsense_api::AppState;
 use lingsense_core::config::{AppConfig, ModelConfig};
 use lingsense_llm::{ChatModel, OpenAiChatModel, OpenAiModelConfig};
 use lingsense_mq::Nats;
-use lingsense_store::{BlobClient, Cache, Database};
+use lingsense_rhai::{ScriptLimits, ScriptRuntime, ScriptRuntimeConfig};
+use lingsense_store::{BlobClient, Cache, Database, PgScriptKv, WorkspaceScope};
 use serde::Deserialize;
 
 mod spike;
@@ -60,11 +61,32 @@ async fn main() -> Result<()> {
     .await
     .context("failed to connect to MinIO")?;
 
+    let script_limits = ScriptLimits {
+        timeout_ms: config.scripts.timeout_ms,
+        max_operations: config.scripts.max_operations,
+        ..ScriptLimits::default()
+    };
+    let script_config = ScriptRuntimeConfig::new(
+        Path::new(&config.scripts.dir),
+        WorkspaceScope::bootstrap().workspace_id(),
+        script_limits,
+    )
+    .with_kv(Arc::new(PgScriptKv::new(
+        database.clone(),
+        tokio::runtime::Handle::current(),
+    )));
+    // 系统脚本在启动时装配菜单/页面，可能调用同步 Host API，因此放到阻塞线程池。
+    let scripts = tokio::task::spawn_blocking(move || ScriptRuntime::load(script_config))
+        .await
+        .context("script loading task failed")?
+        .context("failed to load Rhai scripts")?;
+
     let state = AppState {
         database,
         cache,
         nats,
         blob,
+        scripts: Arc::new(scripts),
         probe_timeout,
         metrics: lingsense_api::metrics::install(),
     };
@@ -187,6 +209,19 @@ fn apply_env(config: &mut AppConfig) -> Result<()> {
     if let Ok(value) = std::env::var("MODEL_TIMEOUT_MS") {
         config.model.timeout_ms = value.parse().context("MODEL_TIMEOUT_MS must be a number")?;
     }
+    if let Ok(value) = std::env::var("SCRIPTS_DIR") {
+        config.scripts.dir = value;
+    }
+    if let Ok(value) = std::env::var("SCRIPTS_TIMEOUT_MS") {
+        config.scripts.timeout_ms = value
+            .parse()
+            .context("SCRIPTS_TIMEOUT_MS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("SCRIPTS_MAX_OPERATIONS") {
+        config.scripts.max_operations = value
+            .parse()
+            .context("SCRIPTS_MAX_OPERATIONS must be a number")?;
+    }
     Ok(())
 }
 
@@ -211,6 +246,9 @@ fn validate(config: &AppConfig) -> Result<()> {
         bail!(
             "blob.access_key / blob.secret_key are empty: set config/local.toml or S3_ACCESS_KEY / S3_SECRET_KEY"
         );
+    }
+    if config.scripts.dir.trim().is_empty() {
+        bail!("scripts.dir is empty: set config/default.toml or SCRIPTS_DIR");
     }
     Ok(())
 }

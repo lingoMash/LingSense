@@ -20,6 +20,8 @@ pub struct AppConfig {
     pub blob: BlobConfig,
     /// 模型接入配置。
     pub model: ModelConfig,
+    /// Rhai 脚本配置。
+    pub scripts: ScriptsConfig,
 }
 
 /// HTTP 服务配置。
@@ -125,6 +127,28 @@ impl Default for ModelConfig {
             api_key: String::new(),
             name: "gpt-4o-mini".to_owned(),
             timeout_ms: 60_000,
+        }
+    }
+}
+
+/// Rhai 脚本运行时配置。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScriptsConfig {
+    /// 脚本根目录；相对当前工作目录。
+    pub dir: String,
+    /// 单次调用默认超时（毫秒）。
+    pub timeout_ms: u64,
+    /// 单个脚本默认最大操作数。
+    pub max_operations: u64,
+}
+
+impl Default for ScriptsConfig {
+    fn default() -> Self {
+        Self {
+            dir: "scripts".to_owned(),
+            timeout_ms: 5_000,
+            max_operations: 200_000,
         }
     }
 }

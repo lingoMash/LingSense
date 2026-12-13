@@ -98,6 +98,16 @@ const METRICS: &[MetricSpec] = &[
         help: "Authorization denials",
     },
     MetricSpec {
+        name: "lingsense_script_invocations_total",
+        kind: MetricKind::Counter,
+        help: "Script invocations by script, entry, channel and status",
+    },
+    MetricSpec {
+        name: "lingsense_script_duration_seconds",
+        kind: MetricKind::Histogram,
+        help: "Script invocation duration in seconds",
+    },
+    MetricSpec {
         name: "lingsense_rhai_ops",
         kind: MetricKind::Counter,
         help: "Rhai operation count",
@@ -267,6 +277,8 @@ mod tests {
             "lingsense_tool_calls_total",
             "lingsense_scheduler_is_leader",
             "lingsense_budget_exceeded_total",
+            "lingsense_script_invocations_total",
+            "lingsense_script_duration_seconds",
         ] {
             assert!(
                 body.contains(&format!("# TYPE {name} ")),

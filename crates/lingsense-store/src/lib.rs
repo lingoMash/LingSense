@@ -14,6 +14,7 @@
 pub mod blob;
 pub mod db;
 pub mod error;
+pub mod kv;
 pub mod redis;
 
 mod repository;
@@ -22,9 +23,10 @@ mod scope;
 pub use blob::BlobClient;
 pub use db::{Database, MigrationStatus};
 pub use error::StoreError;
+pub use kv::PgScriptKv;
 pub use redis::Cache;
 pub use repository::{
-    AuditEntry, AuditLog, AuditRepository, UsageRecordInput, UsageRepository, Workspace,
-    WorkspaceRepository,
+    AuditEntry, AuditLog, AuditRepository, KvRepository, UsageRecordInput, UsageRepository,
+    Workspace, WorkspaceRepository,
 };
 pub use scope::{DEFAULT_WORKSPACE_ID, WorkspaceScope};

@@ -7,7 +7,7 @@ use crate::db::Database;
 use crate::error::StoreError;
 use crate::scope::WorkspaceScope;
 
-/// 一条待写入的模型用量。
+/// 一条待写入的模型用量，写入 `sys_usage_records`。
 #[derive(Debug, Clone)]
 pub struct UsageRecordInput {
     /// 所属 run；直调或 spike 通道为空。
@@ -41,7 +41,7 @@ impl<'a> UsageRepository<'a> {
     pub async fn record(&self, input: UsageRecordInput) -> Result<Uuid, StoreError> {
         let id = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO usage_records
+            "INSERT INTO sys_usage_records
                  (id, workspace_id, run_id, actor_id, model, input_tokens, output_tokens, estimated)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
         )

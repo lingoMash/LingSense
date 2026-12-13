@@ -9,7 +9,7 @@ use crate::db::Database;
 use crate::error::StoreError;
 use crate::scope::WorkspaceScope;
 
-/// 一条待写入的审计事件。
+/// 一条待写入的审计事件，写入 `sys_audit_logs`。
 #[derive(Debug, Clone)]
 pub struct AuditEntry {
     /// 操作者；删除用户后可替换为不可逆散列。
@@ -46,7 +46,7 @@ impl AuditEntry {
     }
 }
 
-/// 审计记录读取结果。
+/// 审计记录读取结果，对应 `sys_audit_logs` 表。
 #[derive(Debug, Clone)]
 pub struct AuditLog {
     /// 审计记录 ID。
@@ -87,7 +87,7 @@ impl<'a> AuditRepository<'a> {
     pub async fn record(&self, entry: AuditEntry) -> Result<Uuid, StoreError> {
         let id = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO audit_logs (id, workspace_id, actor, action, target, detail_json)
+            "INSERT INTO sys_audit_logs (id, workspace_id, actor, action, target, detail_json)
              VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(id)
@@ -105,7 +105,7 @@ impl<'a> AuditRepository<'a> {
     pub async fn list_recent(&self, limit: i64) -> Result<Vec<AuditLog>, StoreError> {
         let rows = sqlx::query_as::<_, AuditRow>(
             "SELECT id, actor, action, target, detail_json, created_at
-             FROM audit_logs
+             FROM sys_audit_logs
              WHERE workspace_id = $1
              ORDER BY created_at DESC, id DESC
              LIMIT $2",
@@ -118,6 +118,7 @@ impl<'a> AuditRepository<'a> {
     }
 }
 
+/// `sys_audit_logs` 行映射。
 #[derive(sqlx::FromRow)]
 struct AuditRow {
     id: Uuid,

@@ -1,0 +1,9 @@
+kind = "script"
+id = "demo_echo"
+name = "回显"
+name_en = "Echo"
+version = "0.1.0"
+description = "回显入参，并返回调用上下文、平台信息与服务器时间，用于验证前后端链路。"
+description_en = "Echoes arguments and returns call context, platform info and server time."
+load_order = 10
+exposure = ["api", "frontend"]

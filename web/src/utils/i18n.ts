@@ -1,0 +1,31 @@
+import type { NDateLocale, NLocale } from 'naive-ui'
+import { i18n } from '@/modules/i18n'
+import { dateZhCN, zhCN } from 'naive-ui'
+
+export function setLocale(locale: App.lang) {
+  i18n.global.locale.value = locale
+}
+
+export const $t = i18n.global.t
+
+/**
+ * 路由标题：动态脚本路由（menu-/page- 前缀）直接使用后端已本地化的标题，
+ * 内置路由走 `route.<name>` 文案，缺失时回退到路由声明。
+ */
+export function routeLabel(name: unknown, fallback: string) {
+  const value = String(name ?? '')
+  if (value.startsWith('menu-') || value.startsWith('page-'))
+    return fallback
+  return String($t(`route.${value}`, fallback))
+}
+
+export const naiveI18nOptions: Record<App.lang, { locale: NLocale | null, dateLocale: NDateLocale | null }> = {
+  zhCN: {
+    locale: zhCN,
+    dateLocale: dateZhCN,
+  },
+  enUS: {
+    locale: null,
+    dateLocale: null,
+  },
+}

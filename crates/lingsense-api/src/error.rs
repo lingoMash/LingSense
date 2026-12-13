@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use lingsense_core::error::{ErrorCode, ErrorEnvelope};
 use lingsense_core::i18n::Locale;
+use serde_json::Value;
 
 use crate::request_id::RequestId;
 
@@ -20,6 +21,18 @@ impl ApiError {
             locale.error_message(code),
             request_id.0.clone(),
         ))
+    }
+
+    /// 附加结构化细节。
+    pub fn with_details(mut self, details: Value) -> Self {
+        self.0 = self.0.with_details(details);
+        self
+    }
+
+    /// 覆盖可重试标记。
+    pub fn with_retryable(mut self, retryable: bool) -> Self {
+        self.0 = self.0.with_retryable(retryable);
+        self
     }
 }
 

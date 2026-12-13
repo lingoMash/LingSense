@@ -8,13 +8,17 @@ pub mod locale;
 pub mod metrics;
 pub mod openapi;
 pub mod request_id;
+pub mod scripts;
+
+use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::Extension;
 use axum::middleware;
-use axum::routing::get;
+use axum::routing::{get, post};
 use lingsense_core::error::ErrorCode;
 use lingsense_mq::Nats;
+use lingsense_rhai::ScriptRuntime;
 use lingsense_store::{BlobClient, Cache, Database};
 use metrics_exporter_prometheus::PrometheusHandle;
 
@@ -33,6 +37,8 @@ pub struct AppState {
     pub nats: Nats,
     /// 对象存储连接。
     pub blob: BlobClient,
+    /// 脚本运行时。
+    pub scripts: Arc<ScriptRuntime>,
     /// 单个就绪探针的超时时间。
     pub probe_timeout: std::time::Duration,
     /// Prometheus 渲染句柄。
@@ -46,6 +52,9 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(health::readyz))
         .route("/metrics", get(metrics::export))
         .route("/api-docs/openapi.json", get(openapi::openapi_json))
+        .route("/api/v1/ui/navigation", get(scripts::navigation))
+        .route("/api/v1/scripts", get(scripts::list))
+        .route("/api/v1/scripts/{id}/invoke", post(scripts::invoke))
         .fallback(not_found)
         .layer(middleware::from_fn(request_id::layer))
         .with_state(state)

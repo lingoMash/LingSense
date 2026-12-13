@@ -9,7 +9,7 @@ use crate::db::Database;
 use crate::error::StoreError;
 use crate::scope::WorkspaceScope;
 
-/// 当前工作区信息。
+/// 工作区实体，对应 `sys_workspaces` 表。
 #[derive(Debug, Clone)]
 pub struct Workspace {
     /// 工作区 ID。
@@ -43,7 +43,7 @@ impl<'a> WorkspaceRepository<'a> {
     pub async fn current(&self) -> Result<Option<Workspace>, StoreError> {
         let row = sqlx::query_as::<_, WorkspaceRow>(
             "SELECT id, name, settings, authz_version, created_at, updated_at
-             FROM workspaces
+             FROM sys_workspaces
              WHERE id = $1",
         )
         .bind(self.inner.scope().workspace_id())
@@ -53,6 +53,7 @@ impl<'a> WorkspaceRepository<'a> {
     }
 }
 
+/// `sys_workspaces` 行映射。
 #[derive(sqlx::FromRow)]
 struct WorkspaceRow {
     id: Uuid,

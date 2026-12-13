@@ -1,3 +1,20 @@
-//! Rhai 业务包与服务包运行时：编译缓存、Engine 池、Host API、`service.call`、限额与热更新。
+//! Rhai 脚本运行时：清单、加载顺序、Host API、跨脚本调用、菜单/页面注册与限额。
 //!
-//! 脚本执行放在阻塞线程池中，Host API 以同步接口暴露 async 能力（PLAN §2.3）。
+//! 脚本分两类：`system` 在启动时装配平台（注册菜单/页面），`script` 对外提供入口。
+//! 脚本执行放在阻塞线程池中，Host API 以同步接口暴露基础设施能力（PLAN §2.3、§4）。
+
+pub mod error;
+mod host;
+mod limits;
+pub mod manifest;
+mod runtime;
+pub mod ui;
+mod unit;
+
+pub use error::{ScriptError, ScriptErrorKind};
+pub use host::{InvocationChannel, LogLevel, ScriptInvocation, ScriptLog};
+pub use limits::{ManifestLimits, ScriptLimits};
+pub use manifest::{Exposure, ScriptKind, ScriptManifest, ScriptPermissions};
+pub use runtime::{ScriptRuntime, ScriptRuntimeConfig};
+pub use ui::{InputKind, NavInput, NavMenu, NavPage, Navigation, PageView};
+pub use unit::ScriptSummary;

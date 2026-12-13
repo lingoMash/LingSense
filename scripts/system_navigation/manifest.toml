@@ -1,0 +1,9 @@
+# 系统级脚本：启动时读取脚本注册表，生成「扩展脚本」菜单与页面。
+kind = "system"
+id = "system_navigation"
+name = "扩展脚本导航"
+name_en = "Extension navigation"
+version = "0.1.0"
+description = "把暴露给前端的业务脚本注册为统一菜单与页面。"
+description_en = "Registers frontend-exposed business scripts as menus and pages."
+load_order = 0

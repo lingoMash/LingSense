@@ -1,0 +1,10 @@
+kind = "script"
+id = "demo_kv"
+name = "脚本 KV"
+name_en = "Script KV"
+version = "0.1.0"
+description = "演示通过 Platform 基础设施读写脚本 KV：按 workspace + package 命名空间隔离。"
+description_en = "Demonstrates the platform KV infrastructure scoped by workspace and package."
+load_order = 30
+exposure = ["api", "frontend"]
+permissions = { kv = true }

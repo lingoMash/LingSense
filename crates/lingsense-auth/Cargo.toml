@@ -1,0 +1,17 @@
+[package]
+name = "lingsense-auth"
+description = "认证与授权契约：登录态、主体快照、工具码与单次授权判定。"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+lingsense-core.workspace = true
+
+[lints]
+workspace = true

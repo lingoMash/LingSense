@@ -24,6 +24,7 @@ lingsense-api.workspace = true
 lingsense-core.workspace = true
 lingsense-llm.workspace = true
 lingsense-mq.workspace = true
+lingsense-rhai.workspace = true
 lingsense-store.workspace = true
 
 [lints]

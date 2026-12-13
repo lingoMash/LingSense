@@ -13,13 +13,24 @@ use utoipa::OpenApi;
         version = "0.1.0",
         description = "Agent 后台框架接口；错误信封见 PLAN §7.3"
     ),
-    paths(crate::health::healthz, crate::health::readyz),
+    paths(
+        crate::health::healthz,
+        crate::health::readyz,
+        crate::scripts::navigation,
+        crate::scripts::list,
+        crate::scripts::invoke,
+    ),
     components(schemas(
         crate::health::Health,
         crate::health::Readiness,
         crate::health::Checks,
         crate::health::CheckResult,
         crate::health::ProbeState,
+        crate::scripts::ScriptListResponse,
+        crate::scripts::ScriptInfo,
+        crate::scripts::InvokeScriptRequest,
+        crate::scripts::InvokeScriptResponse,
+        crate::scripts::ScriptLogInfo,
     ))
 )]
 pub struct ApiDoc;

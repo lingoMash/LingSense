@@ -1,0 +1,14 @@
+# 业务脚本：接收前端表单参数，校验后调用 demo_echo 并写入 KV。
+kind = "script"
+id = "demo_form"
+name = "表单互动"
+name_en = "Form interaction"
+version = "0.1.0"
+description = "接收前端表单参数，校验后调用 demo_echo、写入 KV，并返回回执与统计。"
+description_en = "Receives frontend form input, validates it, calls demo_echo, persists stats in KV and returns a receipt."
+load_order = 15
+requires = ["demo_echo"]
+entry = "submit"
+entries = ["submit", "stats"]
+exposure = ["api", "frontend"]
+permissions = { kv = true }

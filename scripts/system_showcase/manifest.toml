@@ -1,0 +1,9 @@
+# 系统级脚本：注册「互动示例」菜单与表单页面，把前端表单绑定到 demo_form。
+kind = "system"
+id = "system_showcase"
+name = "互动示例导航"
+name_en = "Showcase navigation"
+version = "0.1.0"
+description = "注册前端表单页，演示页面参数经由 Host API 进入业务脚本。"
+description_en = "Registers a form page demonstrating frontend input flowing into a business script."
+load_order = 10

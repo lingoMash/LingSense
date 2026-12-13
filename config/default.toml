@@ -1,23 +1,23 @@
 # 默认配置：本地 compose 与单机部署的基线值；生产环境用环境变量覆盖。
-# 与 WSL 中的 Docker 通信使用 127.0.0.1：Windows 下 localhost 会优先解析到 ::1，
-# 而 WSL 的端口转发只覆盖 IPv4。
+# 中间件通过 WSL 主机名 wslpc 访问（Windows 下 localhost 会优先解析到 ::1，
+# 而 WSL 的端口转发只覆盖 IPv4）。
 [server]
 bind = "0.0.0.0:8080"
 probe_timeout_ms = 2000
 
 [database]
-url = "postgres://lemon:lemon@127.0.0.1:5432/lingsense"
+url = "postgres://lemon:lemon@wslpc:5432/lingsense"
 max_connections = 10
 
 [redis]
-url = "redis://:123123@127.0.0.1:6379"
+url = "redis://:123123@wslpc:6379"
 
 [nats]
-url = "nats://lemon:lemon@127.0.0.1:4222"
+url = "nats://lemon:lemon@wslpc:4222"
 stream = "LINGSENSE_RUNS"
 
 [blob]
-endpoint = "http://127.0.0.1:9000"
+endpoint = "http://wslpc:9000"
 bucket = "lingsense"
 # 凭据只从 config/local.toml 或环境变量注入，不写入默认配置。
 access_key = ""
@@ -30,3 +30,9 @@ name = "gpt-4o-mini"
 timeout_ms = 60000
 # api_key 只从 config/local.toml 或 MODEL_API_KEY 注入；为空时 /spike/chat 不启用。
 api_key = ""
+
+[scripts]
+# 系统脚本与业务脚本的根目录；启动时按 manifest 的加载顺序编译并装配。
+dir = "scripts"
+timeout_ms = 5000
+max_operations = 200000

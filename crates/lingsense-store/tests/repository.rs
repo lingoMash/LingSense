@@ -4,7 +4,12 @@
 //! `DATABASE_URL=postgres://lemon:lemon@localhost:5432/lingsense \
 //!  cargo test -p lingsense-store --test repository -- --ignored`
 
-use lingsense_store::{AuditEntry, AuditRepository, Database, WorkspaceRepository, WorkspaceScope};
+use lingsense_core::kv::KvStore;
+use lingsense_store::{
+    AuditEntry, AuditRepository, Database, KvRepository, PgScriptKv, WorkspaceRepository,
+    WorkspaceScope,
+};
+use serde_json::json;
 use sqlx::Connection;
 use uuid::Uuid;
 
@@ -70,7 +75,7 @@ async fn workspace_scope_isolates_reads_and_writes() {
     let mut connection = sqlx::PgConnection::connect(&url)
         .await
         .expect("直连 PostgreSQL 失败");
-    sqlx::query("INSERT INTO workspaces (id, name) VALUES ($1, $2)")
+    sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, $2)")
         .bind(other_workspace)
         .bind("scope-test")
         .execute(&mut connection)
@@ -129,13 +134,111 @@ async fn workspace_scope_isolates_reads_and_writes() {
         .expect("默认工作区应存在");
     assert_ne!(default_workspace_row.id, other_workspace);
 
-    // audit_logs 对 workspace 是 RESTRICT，先清审计再删测试工作区。
-    sqlx::query("DELETE FROM audit_logs WHERE workspace_id = $1")
+    // sys_audit_logs 对 workspace 是 RESTRICT，先清审计再删测试工作区。
+    sqlx::query("DELETE FROM sys_audit_logs WHERE workspace_id = $1")
         .bind(other_workspace)
         .execute(&mut connection)
         .await
         .expect("清理测试审计失败");
-    sqlx::query("DELETE FROM workspaces WHERE id = $1")
+    sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
+        .bind(other_workspace)
+        .execute(&mut connection)
+        .await
+        .expect("清理测试工作区失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn kv_roundtrip_and_blocking_bridge_are_scoped() {
+    let url = database_url();
+    let database = Database::connect(&url, 5).await.expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let other_workspace = Uuid::now_v7();
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, $2)")
+        .bind(other_workspace)
+        .bind("kv-test")
+        .execute(&mut connection)
+        .await
+        .expect("创建测试工作区失败");
+
+    let default_scope = WorkspaceScope::bootstrap();
+    let other_scope = WorkspaceScope::new(other_workspace);
+    let default_kv = KvRepository::new(&database, &default_scope);
+    let other_kv = KvRepository::new(&database, &other_scope);
+    let package = format!("test.kv.{}", Uuid::now_v7());
+
+    default_kv
+        .set(&package, "alpha", &json!({ "value": 1 }))
+        .await
+        .expect("写入默认工作区 KV 失败");
+    default_kv
+        .set(&package, "beta", &json!({ "value": 2 }))
+        .await
+        .expect("写入默认工作区 KV 失败");
+
+    assert_eq!(
+        default_kv
+            .get(&package, "alpha")
+            .await
+            .expect("读取默认工作区 KV 失败"),
+        Some(json!({ "value": 1 }))
+    );
+    assert_eq!(
+        default_kv
+            .list(&package, Some("a"))
+            .await
+            .expect("列出默认工作区 KV 失败"),
+        vec!["alpha".to_owned()]
+    );
+    assert!(
+        other_kv
+            .get(&package, "alpha")
+            .await
+            .expect("读取测试工作区 KV 失败")
+            .is_none(),
+        "跨工作区不可见"
+    );
+
+    // 同步桥接必须在阻塞线程中调用，模拟 Rhai Host API。
+    let bridge = PgScriptKv::new(database.clone(), tokio::runtime::Handle::current());
+    let workspace_id = default_scope.workspace_id();
+    let package_clone = package.clone();
+    tokio::task::spawn_blocking(move || {
+        bridge
+            .set(workspace_id, &package_clone, "gamma", json!(3))
+            .expect("桥接写入失败");
+        bridge
+            .get(workspace_id, &package_clone, "gamma")
+            .expect("桥接读取失败")
+    })
+    .await
+    .expect("阻塞任务失败")
+    .expect("桥接结果失败");
+    assert_eq!(
+        default_kv
+            .get(&package, "gamma")
+            .await
+            .expect("读取桥接写入失败"),
+        Some(json!(3))
+    );
+
+    assert!(
+        default_kv
+            .delete(&package, "alpha")
+            .await
+            .expect("删除 KV 失败")
+    );
+    sqlx::query("DELETE FROM sys_tool_kv WHERE workspace_id IN ($1, $2)")
+        .bind(default_scope.workspace_id())
+        .bind(other_workspace)
+        .execute(&mut connection)
+        .await
+        .expect("清理 KV 失败");
+    sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
         .bind(other_workspace)
         .execute(&mut connection)
         .await
