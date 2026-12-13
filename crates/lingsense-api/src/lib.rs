@@ -3,6 +3,7 @@
 //! 前端直调与 run 通道共用同一套 Schema、权限、限额与审计（PLAN §3.3）。
 
 pub mod auth;
+pub mod envelope;
 pub mod error;
 pub mod health;
 pub mod locale;
@@ -68,7 +69,9 @@ pub fn router(state: AppState) -> Router {
         .merge(system::router())
         .route("/api/v1/scripts", get(scripts::list))
         .route("/api/v1/scripts/{id}/invoke", post(scripts::invoke))
+        .method_not_allowed_fallback(method_not_allowed)
         .fallback(not_found)
+        .layer(middleware::from_fn(envelope::layer))
         .layer(middleware::from_fn_with_state(ids, request_id::layer))
         .with_state(state)
 }
@@ -79,4 +82,12 @@ async fn not_found(
     RequestLocale(locale): RequestLocale,
 ) -> ApiError {
     ApiError::new(&request_id, ErrorCode::NotFound, locale)
+}
+
+/// 方法不匹配：避免框架返回不带信封的纯文本 405。
+async fn method_not_allowed(
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+) -> ApiError {
+    ApiError::new(&request_id, ErrorCode::MethodNotAllowed, locale)
 }

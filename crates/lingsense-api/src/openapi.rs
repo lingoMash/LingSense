@@ -11,7 +11,7 @@ use utoipa::OpenApi;
     info(
         title = "LingSense API",
         version = "0.1.0",
-        description = "Agent 后台框架接口；错误信封见 PLAN §7.3"
+        description = "业务 API 统一响应：成功 { code, data, requestId }，失败 { code, error_code, message, requestId, retryable }；路径中的 200 body 描述 data 内容"
     ),
     paths(
         crate::health::healthz,
@@ -26,6 +26,9 @@ use utoipa::OpenApi;
         crate::scripts::invoke,
     ),
     components(schemas(
+        crate::envelope::ApiSuccessEnvelope,
+        lingsense_core::error::ErrorEnvelope,
+        lingsense_core::error::ErrorCode,
         crate::health::Health,
         crate::health::Readiness,
         crate::health::Checks,

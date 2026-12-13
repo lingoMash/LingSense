@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { CheckResult, HealthStatus, Readiness } from '@/service/api/lingsense'
 import { fetchHealth, fetchReadiness } from '@/service'
+import { formatDateTime } from '@/utils'
 
 const { t } = useI18n()
 
@@ -76,7 +77,7 @@ async function load() {
     errorMessage.value = (error as Error).message
   }
   finally {
-    updatedAt.value = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'medium' }).format(new Date())
+    updatedAt.value = formatDateTime(Date.now(), { timeStyle: 'medium' })
     loading.value = false
   }
 }

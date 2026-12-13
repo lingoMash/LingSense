@@ -4,11 +4,11 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{Extension, Path, Query, State};
 use axum::routing::{get, post, put};
-use chrono::{DateTime, Utc};
 use lingsense_auth::{Principal, ToolCode};
 use lingsense_core::error::ErrorCode;
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::SnowflakeId;
+use lingsense_core::time::to_millis;
 use lingsense_store::{
     SysAuditEntry, SysDepartmentInput, SysDepartmentRepository, SysDictItemInput,
     SysDictRepository, SysDictTypeInput, SysMenuInput, SysMenuRepository, SysParameterInput,
@@ -23,7 +23,7 @@ use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::auth::{Authenticated, require_permission};
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiJson};
 use crate::locale::RequestLocale;
 use crate::request_id::RequestId;
 
@@ -713,10 +713,6 @@ fn default_true() -> bool {
     true
 }
 
-fn ms(value: DateTime<Utc>) -> i64 {
-    value.timestamp_millis()
-}
-
 fn scope(principal: &Principal) -> WorkspaceScope {
     WorkspaceScope::new(principal.workspace_id())
 }
@@ -912,8 +908,8 @@ fn user_dto(item: lingsense_store::SysUserListItem) -> UserDto {
             })
             .collect(),
         version: item.user.version,
-        created_at: ms(item.user.created_at),
-        updated_at: ms(item.user.updated_at),
+        created_at: to_millis(item.user.created_at),
+        updated_at: to_millis(item.user.updated_at),
     }
 }
 
@@ -946,8 +942,8 @@ fn user_detail_dto(item: lingsense_store::SysUserDetail) -> UserDto {
             })
             .collect(),
         version: item.user.version,
-        created_at: ms(item.user.created_at),
-        updated_at: ms(item.user.updated_at),
+        created_at: to_millis(item.user.created_at),
+        updated_at: to_millis(item.user.updated_at),
     }
 }
 
@@ -1037,7 +1033,7 @@ pub async fn create_user(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Json(payload): Json<CreateUserPayload>,
+    ApiJson(payload): ApiJson<CreateUserPayload>,
 ) -> Result<Json<UserDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_CREATE)?;
     if payload.is_super_admin && !principal.is_super_admin() {
@@ -1109,7 +1105,7 @@ pub async fn update_user(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
-    Json(payload): Json<UpdateUserPayload>,
+    ApiJson(payload): ApiJson<UpdateUserPayload>,
 ) -> Result<Json<UserDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_UPDATE)?;
     let repo = SysUserRepository::new(&state.database, &scope(&principal));
@@ -1186,7 +1182,7 @@ pub async fn update_user_status(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
-    Json(payload): Json<UserStatusPayload>,
+    ApiJson(payload): ApiJson<UserStatusPayload>,
 ) -> Result<Json<Value>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_STATUS)?;
     validate_status(&request_id, locale, &payload.status)?;
@@ -1233,7 +1229,7 @@ pub async fn reset_user_password(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
-    Json(payload): Json<ResetPasswordPayload>,
+    ApiJson(payload): ApiJson<ResetPasswordPayload>,
 ) -> Result<Json<Value>, ApiError> {
     require_permission(
         &request_id,
@@ -1433,8 +1429,8 @@ fn department_dto(item: lingsense_store::SysDepartment) -> DepartmentDto {
         status: item.status,
         is_system: item.is_system,
         version: item.version,
-        created_at: ms(item.created_at),
-        updated_at: ms(item.updated_at),
+        created_at: to_millis(item.created_at),
+        updated_at: to_millis(item.updated_at),
     }
 }
 
@@ -1473,7 +1469,7 @@ pub async fn create_department(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Json(payload): Json<DepartmentPayload>,
+    ApiJson(payload): ApiJson<DepartmentPayload>,
 ) -> Result<Json<DepartmentDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_DEPT_CREATE)?;
     validate_status(&request_id, locale, &payload.status)?;
@@ -1521,7 +1517,7 @@ pub async fn update_department(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
-    Json(payload): Json<DepartmentPayload>,
+    ApiJson(payload): ApiJson<DepartmentPayload>,
 ) -> Result<Json<DepartmentDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_DEPT_UPDATE)?;
     validate_status(&request_id, locale, &payload.status)?;
@@ -1605,8 +1601,8 @@ fn position_dto(item: lingsense_store::SysPosition) -> PositionDto {
         sort: item.sort,
         status: item.status,
         version: item.version,
-        created_at: ms(item.created_at),
-        updated_at: ms(item.updated_at),
+        created_at: to_millis(item.created_at),
+        updated_at: to_millis(item.updated_at),
     }
 }
 
@@ -1657,7 +1653,7 @@ pub async fn create_position(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Json(payload): Json<PositionPayload>,
+    ApiJson(payload): ApiJson<PositionPayload>,
 ) -> Result<Json<PositionDto>, ApiError> {
     require_permission(
         &request_id,
@@ -1718,7 +1714,7 @@ pub async fn update_position(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
-    Json(payload): Json<PositionPayload>,
+    ApiJson(payload): ApiJson<PositionPayload>,
 ) -> Result<Json<PositionDto>, ApiError> {
     require_permission(
         &request_id,
@@ -1821,8 +1817,8 @@ fn role_dto(item: lingsense_store::SysRole) -> RoleDto {
         status: item.status,
         is_system: item.is_system,
         version: item.version,
-        created_at: ms(item.created_at),
-        updated_at: ms(item.updated_at),
+        created_at: to_millis(item.created_at),
+        updated_at: to_millis(item.updated_at),
     }
 }
 
@@ -1928,7 +1924,7 @@ pub async fn create_role(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Json(payload): Json<RolePayload>,
+    ApiJson(payload): ApiJson<RolePayload>,
 ) -> Result<Json<RoleDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_CREATE)?;
     validate_code(&request_id, locale, &payload.code, "code", 32, false)?;
@@ -1979,7 +1975,7 @@ pub async fn update_role(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
-    Json(payload): Json<RolePayload>,
+    ApiJson(payload): ApiJson<RolePayload>,
 ) -> Result<Json<RoleDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_UPDATE)?;
     let repo = SysRoleRepository::new(&state.database, &scope(&principal));
@@ -2042,7 +2038,7 @@ pub async fn grant_role(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
-    Json(payload): Json<RoleGrantPayload>,
+    ApiJson(payload): ApiJson<RoleGrantPayload>,
 ) -> Result<Json<RoleDetailDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_GRANT)?;
     validate_data_scope(&request_id, locale, &payload.data_scope)?;
@@ -2221,8 +2217,8 @@ fn dict_type_dto(item: lingsense_store::SysDictType) -> DictTypeDto {
         is_system: item.is_system,
         remark: item.remark,
         version: item.version,
-        created_at: ms(item.created_at),
-        updated_at: ms(item.updated_at),
+        created_at: to_millis(item.created_at),
+        updated_at: to_millis(item.updated_at),
     }
 }
 
@@ -2237,8 +2233,8 @@ fn dict_item_dto(item: lingsense_store::SysDictItem) -> DictItemDto {
         status: item.status,
         is_system: item.is_system,
         version: item.version,
-        created_at: ms(item.created_at),
-        updated_at: ms(item.updated_at),
+        created_at: to_millis(item.created_at),
+        updated_at: to_millis(item.updated_at),
     }
 }
 
@@ -2289,7 +2285,7 @@ pub async fn create_dict_type(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Json(payload): Json<DictTypePayload>,
+    ApiJson(payload): ApiJson<DictTypePayload>,
 ) -> Result<Json<DictTypeDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_CREATE)?;
     validate_code(&request_id, locale, &payload.code, "code", 64, true)?;
@@ -2332,7 +2328,7 @@ pub async fn update_dict_type(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
-    Json(payload): Json<DictTypePayload>,
+    ApiJson(payload): ApiJson<DictTypePayload>,
 ) -> Result<Json<DictTypeDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_UPDATE)?;
     validate_code(&request_id, locale, &payload.code, "code", 64, true)?;
@@ -2457,7 +2453,7 @@ pub async fn create_dict_item(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Json(payload): Json<DictItemPayload>,
+    ApiJson(payload): ApiJson<DictItemPayload>,
 ) -> Result<Json<DictItemDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_CREATE)?;
     validate_dict_item(&request_id, locale, &payload)?;
@@ -2500,7 +2496,7 @@ pub async fn update_dict_item(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
-    Json(payload): Json<DictItemPayload>,
+    ApiJson(payload): ApiJson<DictItemPayload>,
 ) -> Result<Json<DictItemDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_DICT_UPDATE)?;
     validate_dict_item(&request_id, locale, &payload)?;
@@ -2603,8 +2599,8 @@ fn parameter_dto(item: lingsense_store::SysParameter) -> ParameterDto {
         is_secret: item.is_secret,
         remark: item.remark,
         version: item.version,
-        created_at: ms(item.created_at),
-        updated_at: ms(item.updated_at),
+        created_at: to_millis(item.created_at),
+        updated_at: to_millis(item.updated_at),
     }
 }
 
@@ -2650,7 +2646,7 @@ pub async fn create_parameter(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Json(payload): Json<ParameterPayload>,
+    ApiJson(payload): ApiJson<ParameterPayload>,
 ) -> Result<Json<ParameterDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_PARAM_CREATE)?;
     validate_code(&request_id, locale, &payload.key, "key", 64, true)?;
@@ -2699,7 +2695,7 @@ pub async fn update_parameter(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
-    Json(payload): Json<ParameterPayload>,
+    ApiJson(payload): ApiJson<ParameterPayload>,
 ) -> Result<Json<ParameterDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_PARAM_UPDATE)?;
     validate_code(&request_id, locale, &payload.key, "key", 64, true)?;
@@ -2829,8 +2825,8 @@ fn menu_dto(item: lingsense_store::SysMenu) -> MenuDto {
         keep_alive: item.keep_alive,
         is_system: item.is_system,
         version: item.version,
-        created_at: ms(item.created_at),
-        updated_at: ms(item.updated_at),
+        created_at: to_millis(item.created_at),
+        updated_at: to_millis(item.updated_at),
     }
 }
 
@@ -2869,7 +2865,7 @@ pub async fn create_menu(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Json(payload): Json<MenuPayload>,
+    ApiJson(payload): ApiJson<MenuPayload>,
 ) -> Result<Json<MenuDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_MENU_CREATE)?;
     validate_menu(&request_id, locale, &payload)?;
@@ -2902,7 +2898,7 @@ pub async fn update_menu(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
-    Json(payload): Json<MenuPayload>,
+    ApiJson(payload): ApiJson<MenuPayload>,
 ) -> Result<Json<MenuDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_MENU_UPDATE)?;
     let repo = SysMenuRepository::new(&state.database, &scope(&principal));

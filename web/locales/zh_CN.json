@@ -80,7 +80,25 @@
     "503": "服务不可用",
     "504": "网关超时",
     "505": "http版本不支持该请求",
-    "defaultTip": "请求错误"
+    "defaultTip": "请求错误",
+    "networkTip": "网络请求失败，请稍后重试"
+  },
+  "error": {
+    "invalid_arguments": "请求参数不合法",
+    "unauthorized": "未认证",
+    "forbidden": "无权限执行该操作",
+    "not_found": "资源不存在",
+    "method_not_allowed": "请求方法不受支持",
+    "conflict": "状态冲突",
+    "rate_limited": "请求过于频繁",
+    "quota_exceeded": "配额已耗尽",
+    "budget_exceeded": "预算已耗尽",
+    "approval_required": "需要人工审批",
+    "approval_expired": "审批已过期",
+    "run_canceled": "运行已取消",
+    "upstream_error": "上游服务错误",
+    "tool_error": "工具执行失败",
+    "internal": "服务内部错误"
   },
   "components": {
     "iconSelector": {

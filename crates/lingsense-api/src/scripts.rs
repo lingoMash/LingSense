@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 
 use crate::AppState;
 use crate::auth::{Authenticated, require_permission};
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiJson};
 use crate::locale::RequestLocale;
 use crate::request_id::RequestId;
 
@@ -187,7 +187,7 @@ pub async fn invoke(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Json(body): Json<InvokeScriptRequest>,
+    ApiJson(body): ApiJson<InvokeScriptRequest>,
 ) -> Result<Json<InvokeScriptResponse>, ApiError> {
     let tool = ToolCode::for_script(id.clone()).map_err(|_| {
         ApiError::new(&request_id, ErrorCode::InvalidArguments, locale)
@@ -286,8 +286,8 @@ mod tests {
 
         for (error, expected) in cases {
             let mapped = script_error(&request_id, Locale::ZhCn, &error);
-            assert_eq!(mapped.0.error.code, expected, "{error:?}");
-            assert_eq!(mapped.0.error.request_id, "req-1");
+            assert_eq!(mapped.0.error_code, expected, "{error:?}");
+            assert_eq!(mapped.0.request_id, "req-1");
         }
     }
 }

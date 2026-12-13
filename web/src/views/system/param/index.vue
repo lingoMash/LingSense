@@ -5,7 +5,7 @@ import type { ParameterRecord } from '@/service/api/system'
 import { createParameter, deleteParameter, fetchParameters, updateParameter } from '@/service'
 import { usePermission } from '@/hooks'
 import { useAuthStore } from '@/store'
-import { sumColumnWidth } from '@/utils'
+import { formatDateTime, sumColumnWidth } from '@/utils'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -84,7 +84,7 @@ const columns = computed<DataTableColumns<ParameterRecord>>(() => [
     title: t('system.param.updatedAt'),
     key: 'updatedAt',
     width: 180,
-    render: row => h('span', { class: 'cell-mono' }, formatTime(row.updatedAt)),
+    render: row => h('span', { class: 'cell-mono' }, formatDateTime(row.updatedAt)),
   },
   {
     title: t('system.common.actions'),
@@ -189,12 +189,6 @@ function confirmDelete(row: ParameterRecord) {
       }
     },
   })
-}
-
-function formatTime(value?: number) {
-  if (!value)
-    return '-'
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
 }
 </script>
 

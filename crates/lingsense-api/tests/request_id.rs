@@ -5,9 +5,9 @@ use axum::body::Body;
 use axum::extract::Extension;
 use axum::http::{Request, StatusCode, header};
 use axum::middleware;
-use axum::routing::get;
+use axum::routing::{get, post};
 use http_body_util::BodyExt;
-use lingsense_api::error::ApiError;
+use lingsense_api::error::{ApiError, ApiJson};
 use lingsense_api::locale::RequestLocale;
 use lingsense_api::request_id::{self, REQUEST_ID_HEADER, RequestId};
 use lingsense_core::error::ErrorCode;
@@ -51,9 +51,10 @@ async fn echoes_supplied_request_id_in_header_and_body() {
 
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["error"]["code"], "not_found");
-    assert_eq!(json["error"]["request_id"], "req-abc");
-    assert_eq!(json["error"]["retryable"], false);
+    assert_eq!(json["code"], 404);
+    assert_eq!(json["error_code"], "not_found");
+    assert_eq!(json["requestId"], "req-abc");
+    assert_eq!(json["retryable"], false);
 }
 
 #[tokio::test]
@@ -77,10 +78,7 @@ async fn localizes_error_message_from_accept_language() {
 
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            json["error"]["message"], expected,
-            "用例：{accept_language:?}"
-        );
+        assert_eq!(json["message"], expected, "用例：{accept_language:?}");
     }
 }
 
@@ -112,5 +110,44 @@ async fn generates_request_id_when_header_is_invalid() {
 
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["error"]["request_id"], header);
+    assert_eq!(json["requestId"], header);
+}
+
+#[tokio::test]
+async fn rejects_invalid_json_with_error_envelope() {
+    #[derive(serde::Deserialize)]
+    struct Payload {
+        #[allow(dead_code)]
+        name: String,
+    }
+
+    async fn accept(_payload: ApiJson<Payload>) -> StatusCode {
+        StatusCode::NO_CONTENT
+    }
+
+    let ids = IdGenerator::new(0).expect("valid node id");
+    let app = Router::new()
+        .route("/accept", post(accept))
+        .layer(middleware::from_fn_with_state(ids, request_id::layer));
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/accept")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(REQUEST_ID_HEADER, "req-json")
+                .body(Body::from(r#"{"name": 1}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["code"], 400);
+    assert_eq!(json["error_code"], "invalid_arguments");
+    assert_eq!(json["requestId"], "req-json");
+    assert_eq!(json["details"]["reason"], "invalid_json");
 }

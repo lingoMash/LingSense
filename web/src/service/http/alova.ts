@@ -1,14 +1,15 @@
-import { local } from '@/utils'
+import { $t, local } from '@/utils'
 import { createAlova } from 'alova'
 import adapterFetch from 'alova/fetch'
 import VueHook from 'alova/vue'
 import { DEFAULT_ALOVA_OPTIONS } from './config'
-import { handleResponseError, handleServiceResult } from './handle'
+import { handleEnvelopeError, handleResponseError, handleServiceResult, isErrorEnvelope, unwrapSuccess } from './handle'
 
 /**
  * 创建 LingSense 请求实例。
  *
- * 后端约定（PLAN §7.3）：成功直接返回业务 JSON，失败返回 `{ error: { code, message, request_id } }`。
+ * 后端约定：成功返回 `{ code, data, requestId }`，失败返回
+ * `{ code, error_code, message, requestId, retryable }`。
  * 鉴权头按本地 accessToken 注入；JWT 登录在 S12 落地。
  */
 export function createAlovaInstance(alovaConfig: Service.AlovaConfig) {
@@ -39,12 +40,17 @@ export function createAlovaInstance(alovaConfig: Service.AlovaConfig) {
         if (method.meta?.isBlob)
           return handleServiceResult({ data: await response.blob() })
 
-        const data = await response.json().catch(() => null)
-        return handleServiceResult({ data })
+        const body = await response.json().catch(() => null)
+        // 202 等 2xx 状态也可能携带错误信封，不能只按 response.ok 判定成功。
+        if (isErrorEnvelope(body)) {
+          const error = handleEnvelopeError(response.status, body)
+          return handleServiceResult({ ...error }, false)
+        }
+        return handleServiceResult(unwrapSuccess(body))
       },
       onError: (error, method) => {
-        const tip = `[${method.type}] - [${method.url}] - ${error.message}`
-        window.$message?.warning(tip)
+        console.error(`[${method.type}] - [${method.url}]`, error)
+        window.$message?.warning($t('http.networkTip'))
       },
     },
   })

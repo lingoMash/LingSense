@@ -5,7 +5,7 @@ import type { DepartmentRecord } from '@/service/api/system'
 import { createDepartment, deleteDepartment, fetchDepartments, updateDepartment } from '@/service'
 import { usePermission } from '@/hooks'
 import { useDictStore } from '@/store'
-import { sumColumnWidth } from '@/utils'
+import { formatDateTime, sumColumnWidth } from '@/utils'
 
 interface DepartmentNode extends DepartmentRecord {
   children?: DepartmentNode[]
@@ -93,7 +93,7 @@ const columns = computed<DataTableColumns<DepartmentNode>>(() => [
     title: t('system.common.createdAt'),
     key: 'createdAt',
     width: 180,
-    render: row => h('span', { class: 'cell-mono' }, formatTime(row.createdAt)),
+    render: row => h('span', { class: 'cell-mono' }, formatDateTime(row.createdAt)),
   },
   {
     title: t('system.common.actions'),
@@ -245,12 +245,6 @@ function buildParentOptions(
       label: item.name,
       children: buildParentOptions(list, item.id, excludeId),
     }))
-}
-
-function formatTime(value?: number) {
-  if (!value)
-    return '-'
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
 }
 </script>
 

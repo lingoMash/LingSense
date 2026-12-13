@@ -397,7 +397,25 @@
     "503": "Service unavailable",
     "504": "Gateway timeout",
     "505": "HTTP version not supported for this request",
-    "defaultTip": "Request error"
+    "defaultTip": "Request error",
+    "networkTip": "Network request failed. Please try again."
+  },
+  "error": {
+    "invalid_arguments": "Invalid request arguments",
+    "unauthorized": "Authentication required",
+    "forbidden": "Permission denied",
+    "not_found": "Resource not found",
+    "method_not_allowed": "Method not allowed",
+    "conflict": "Conflict",
+    "rate_limited": "Too many requests",
+    "quota_exceeded": "Quota exceeded",
+    "budget_exceeded": "Budget exceeded",
+    "approval_required": "Approval required",
+    "approval_expired": "Approval expired",
+    "run_canceled": "Run canceled",
+    "upstream_error": "Upstream service error",
+    "tool_error": "Tool execution failed",
+    "internal": "Internal server error"
   },
   "components": {
     "iconSelector": {

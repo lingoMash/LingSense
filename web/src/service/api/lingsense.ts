@@ -1,4 +1,4 @@
-import { local } from '@/utils'
+import { $t, local } from '@/utils'
 import { request } from '../http'
 
 /** `/healthz` 响应：进程存活与版本。 */
@@ -282,16 +282,15 @@ function parseSseBlock(block: string): SpikeEvent | null {
   return { event: event as SpikeEvent['event'], data }
 }
 
-/** 解析对话接口的错误信封，保留 request_id 便于排查。 */
+/** 解析对话接口的错误信封，保留 requestId 便于排查。 */
 async function parseChatError(response: Response) {
   try {
     const body = await response.json()
-    const error = body?.error
-    if (error?.message)
-      return new Error(error.request_id ? `${error.message} (${error.request_id})` : error.message)
+    if (body?.message)
+      return new Error(body.requestId ? `${body.message} (${body.requestId})` : body.message)
   }
   catch {
     // 非 JSON 响应走状态码兜底
   }
-  return new Error(`spike chat failed with HTTP ${response.status}`)
+  return new Error($t('http.defaultTip'))
 }

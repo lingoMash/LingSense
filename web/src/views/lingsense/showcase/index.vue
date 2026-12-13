@@ -2,6 +2,7 @@
 import type { NavigationInput, NavigationPage, ScriptLog } from '@/service/api/lingsense'
 import { invokeScript } from '@/service'
 import { useRouteStore } from '@/store'
+import { formatDateTime } from '@/utils'
 import ResultView from '../script/result-view.vue'
 
 /** 独立页面绑定的统计入口；与 demo_form 的 entries 对齐。 */
@@ -29,7 +30,7 @@ const lastSummary = computed(() => {
   const last = stats.value.last
   if (!last)
     return t('lingsense.showcase.noSubmission')
-  const at = typeof last.at_ms === 'number' ? new Date(last.at_ms).toLocaleString() : '—'
+  const at = typeof last.at_ms === 'number' ? formatDateTime(last.at_ms) : '—'
   return `${last.name ?? '—'} · ${at}`
 })
 

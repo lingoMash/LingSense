@@ -1,13 +1,74 @@
-import { $t, local } from '@/utils'
+import { $t, currentLocale, local, te } from '@/utils'
 
-/** 后端统一错误信封（PLAN §7.3）：`{ error: { code, message, request_id, retryable } }` */
+/** 后端错误信封：与成功信封同层，额外携带业务码与说明。 */
 interface ErrorEnvelopeBody {
-  error?: {
-    code?: string
-    message?: string
-    request_id?: string
-    retryable?: boolean
+  code?: number
+  error_code?: string
+  message?: string
+  requestId?: string
+  retryable?: boolean
+}
+
+/** 后端成功信封：`{ code, data, requestId }`。 */
+interface SuccessEnvelopeBody<T = any> {
+  code?: number
+  data?: T
+  requestId?: string
+}
+
+/** 判定响应体是否为错误信封。 */
+export function isErrorEnvelope(body: any): boolean {
+  return Boolean(
+    body
+    && typeof body === 'object'
+    && typeof body.code === 'number'
+    && typeof body.error_code === 'string',
+  )
+}
+
+/** 判定响应体是否为成功信封。 */
+export function isSuccessEnvelope(body: any): boolean {
+  return Boolean(
+    body
+    && typeof body === 'object'
+    && typeof body.code === 'number'
+    && 'data' in body
+    && 'requestId' in body,
+  )
+}
+
+/**
+ * 错误文案解析顺序（AGENTS 10-i18n-time）：
+ * `error.<error_code>` 命中 → 中文环境使用后端 message → `http.<status>` → 通用兜底。
+ */
+function resolveMessage(errorCode: string | undefined, status: number, backendMessage?: string) {
+  if (errorCode && te(`error.${errorCode}`))
+    return $t(`error.${errorCode}`)
+  if (currentLocale() === 'zhCN' && backendMessage)
+    return backendMessage
+  if (te(`http.${status}`))
+    return $t(`http.${status}`)
+  return $t('http.defaultTip')
+}
+
+/** 由 HTTP 状态与响应体构造统一请求错误。 */
+export function toRequestError(status: number, body: any): Service.RequestError {
+  const envelope = body as ErrorEnvelopeBody | null
+  return {
+    errorType: 'Response Error',
+    code: envelope?.error_code ?? String(envelope?.code ?? status),
+    message: resolveMessage(envelope?.error_code, status, envelope?.message),
+    requestId: envelope?.requestId,
+    data: body,
   }
+}
+
+/** 解包成功信封；非信封响应（运维探针等）原样返回。 */
+export function unwrapSuccess(body: any): { data: any, requestId?: string } {
+  if (!isSuccessEnvelope(body))
+    return { data: body }
+  const envelope = body as SuccessEnvelopeBody
+  return { data: envelope.data, requestId: envelope.requestId }
 }
 
 /**
@@ -21,30 +82,15 @@ export async function handleResponseError(response: Response): Promise<Service.R
     if (!window.location.hash.startsWith('#/login'))
       window.location.hash = '#/login'
   }
-  let code: Service.RequestCode = String(response.status)
-  let message = $t('http.defaultTip')
-  let requestId: string | undefined
-  let data: any = null
-  try {
-    const body = await response.json()
-    data = body
-    const envelope = body as ErrorEnvelopeBody
-    if (envelope?.error) {
-      code = envelope.error.code ?? code
-      message = envelope.error.message ?? message
-      requestId = envelope.error.request_id
-    }
-  }
-  catch {
-    // 非 JSON 响应：保留状态码文案
-  }
-  const error: Service.RequestError = {
-    errorType: 'Response Error',
-    code,
-    message,
-    requestId,
-    data,
-  }
+  const body = await response.json().catch(() => null)
+  const error = toRequestError(response.status, body)
+  showError(error)
+  return error
+}
+
+/** 2xx 响应携带错误信封（如 202 approval_required）时按失败处理。 */
+export function handleEnvelopeError(status: number, body: any): Service.RequestError {
+  const error = toRequestError(status, body)
   showError(error)
   return error
 }

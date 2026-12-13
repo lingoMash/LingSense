@@ -4,7 +4,7 @@ import { NButton } from 'naive-ui'
 import type { PositionRecord } from '@/service/api/system'
 import { createPosition, deletePosition, fetchPositions, updatePosition } from '@/service'
 import { usePermission } from '@/hooks'
-import { sumColumnWidth } from '@/utils'
+import { formatDateTime, sumColumnWidth } from '@/utils'
 
 const { t } = useI18n()
 const { hasPermission } = usePermission()
@@ -79,7 +79,7 @@ const columns = computed<DataTableColumns<PositionRecord>>(() => [
     title: t('system.common.createdAt'),
     key: 'createdAt',
     width: 180,
-    render: row => h('span', { class: 'cell-mono' }, formatTime(row.createdAt)),
+    render: row => h('span', { class: 'cell-mono' }, formatDateTime(row.createdAt)),
   },
   {
     title: t('system.common.actions'),
@@ -186,12 +186,6 @@ function confirmDelete(row: PositionRecord) {
       }
     },
   })
-}
-
-function formatTime(value?: number) {
-  if (!value)
-    return '-'
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
 }
 </script>
 

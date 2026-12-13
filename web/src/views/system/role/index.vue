@@ -15,7 +15,7 @@ import {
 } from '@/service'
 import { usePermission } from '@/hooks'
 import { useAuthStore, useDictStore } from '@/store'
-import { sumColumnWidth } from '@/utils'
+import { formatDateTime, sumColumnWidth } from '@/utils'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -117,7 +117,7 @@ const columns = computed<DataTableColumns<RoleRecord>>(() => [
     title: t('system.common.createdAt'),
     key: 'createdAt',
     width: 180,
-    render: row => h('span', { class: 'cell-mono' }, formatTime(row.createdAt)),
+    render: row => h('span', { class: 'cell-mono' }, formatDateTime(row.createdAt)),
   },
   {
     title: t('system.common.actions'),
@@ -402,12 +402,6 @@ function collectKeys(nodes: TreeOption[]): string[] {
     String(node.key),
     ...(Array.isArray(node.children) ? collectKeys(node.children) : []),
   ])
-}
-
-function formatTime(value?: number) {
-  if (!value)
-    return '-'
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
 }
 </script>
 

@@ -20,7 +20,7 @@ pnpm build    # 产物 dist/，由 rust-embed 内嵌进单二进制（PLAN S10�
 
 ## 与后端约定
 
-- 成功响应直接返回业务 JSON；失败返回统一信封 `{ error: { code, message, request_id, retryable } }`（PLAN §7.3）。
+- `/api/v1` 统一响应信封：成功 `{ code, data, requestId }`，失败 `{ code, error_code, message, requestId, retryable }`，其中 `code` 为 HTTP 状态码，`error_code` 为稳定业务码，前端按 `error.<error_code>` 映射双语文案。`/healthz`、`/readyz`、`/metrics`、`/api-docs` 与 SSE 保持原始契约。
 - 已实现 opaque token 登录：`POST /api/v1/auth/login`，受保护接口携带 `Authorization: Bearer <token>`；开发期也需要登录，默认超级管理员由后端启动引导创建。
 - 菜单与按钮由 `GET /api/v1/ui/navigation` 与 `GET /api/v1/me` 下发；系统管理页面（用户、部门、角色、岗位、字典、参数、菜单）不再写死在 `staticRoutes`。
 - 现有平台页面：

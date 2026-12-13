@@ -17,7 +17,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 
 use crate::AppState;
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiJson};
 use crate::locale::RequestLocale;
 use crate::request_id::RequestId;
 
@@ -183,7 +183,7 @@ pub async fn login(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     headers: HeaderMap,
-    Json(payload): Json<LoginPayload>,
+    ApiJson(payload): ApiJson<LoginPayload>,
 ) -> Result<Json<LoginResponse>, ApiError> {
     let session = state
         .auth
@@ -214,7 +214,7 @@ pub async fn login(
     post,
     path = "/api/v1/auth/logout",
     tag = "auth",
-    responses((status = 204, description = "已登出"))
+    responses((status = 200, description = "已登出", body = crate::envelope::ApiSuccessEnvelope))
 )]
 pub async fn logout(
     State(state): State<AppState>,
@@ -255,14 +255,14 @@ pub async fn me(
     path = "/api/v1/auth/change-password",
     tag = "auth",
     request_body = ChangePasswordPayload,
-    responses((status = 204, description = "密码已修改"))
+    responses((status = 200, description = "密码已修改", body = crate::envelope::ApiSuccessEnvelope))
 )]
 pub async fn change_password(
     State(state): State<AppState>,
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-    Json(payload): Json<ChangePasswordPayload>,
+    ApiJson(payload): ApiJson<ChangePasswordPayload>,
 ) -> Result<(), ApiError> {
     state
         .auth
