@@ -9,7 +9,7 @@ use crate::scope::WorkspaceScope;
 
 /// 一条待写入的模型用量，写入 `sys_usage_records`。
 #[derive(Debug, Clone)]
-pub struct UsageRecordInput {
+pub struct SysUsageRecordInput {
     /// 所属 run；直调或 spike 通道为空。
     pub run_id: Option<Uuid>,
     /// 触发调用的用户；系统任务为空。
@@ -25,11 +25,11 @@ pub struct UsageRecordInput {
 }
 
 /// 用量台账写入；workspace_id 只取自范围条件。
-pub struct UsageRepository<'a> {
+pub struct SysUsageRepository<'a> {
     inner: Repository<'a>,
 }
 
-impl<'a> UsageRepository<'a> {
+impl<'a> SysUsageRepository<'a> {
     /// 由数据访问层入口与范围条件构造。
     pub fn new(database: &'a Database, scope: &WorkspaceScope) -> Self {
         Self {
@@ -38,7 +38,7 @@ impl<'a> UsageRepository<'a> {
     }
 
     /// 追加一条用量记录，返回记录 ID。
-    pub async fn record(&self, input: UsageRecordInput) -> Result<Uuid, StoreError> {
+    pub async fn record(&self, input: SysUsageRecordInput) -> Result<Uuid, StoreError> {
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO sys_usage_records

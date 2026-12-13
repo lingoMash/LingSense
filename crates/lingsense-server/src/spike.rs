@@ -16,7 +16,7 @@ use lingsense_api::locale::RequestLocale;
 use lingsense_api::request_id::{self, RequestId};
 use lingsense_core::error::ErrorCode;
 use lingsense_llm::{ChatEvent, ChatModel, ChatRequest, ChatStream};
-use lingsense_store::{Database, UsageRecordInput, UsageRepository, WorkspaceScope};
+use lingsense_store::{Database, SysUsageRecordInput, SysUsageRepository, WorkspaceScope};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -163,8 +163,8 @@ fn sse_events(
 async fn record_usage(database: Database, model: String, usage: Option<(u64, u64, bool)>) {
     let (input_tokens, output_tokens, estimated) = usage.unwrap_or((0, 0, true));
     let scope = WorkspaceScope::bootstrap();
-    let result = UsageRepository::new(&database, &scope)
-        .record(UsageRecordInput {
+    let result = SysUsageRepository::new(&database, &scope)
+        .record(SysUsageRecordInput {
             run_id: None,
             actor_id: None,
             model,

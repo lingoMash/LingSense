@@ -11,7 +11,7 @@ use crate::scope::WorkspaceScope;
 
 /// 一条待写入的审计事件，写入 `sys_audit_logs`。
 #[derive(Debug, Clone)]
-pub struct AuditEntry {
+pub struct SysAuditEntry {
     /// 操作者；删除用户后可替换为不可逆散列。
     pub actor: String,
     /// 动作标识，点分命名，如 `system.migrate`。
@@ -22,7 +22,7 @@ pub struct AuditEntry {
     pub detail: Value,
 }
 
-impl AuditEntry {
+impl SysAuditEntry {
     /// 以操作者与动作创建事件；对象为空、细节为空对象。
     pub fn new(actor: impl Into<String>, action: impl Into<String>) -> Self {
         Self {
@@ -48,7 +48,7 @@ impl AuditEntry {
 
 /// 审计记录读取结果，对应 `sys_audit_logs` 表。
 #[derive(Debug, Clone)]
-pub struct AuditLog {
+pub struct SysAuditLog {
     /// 审计记录 ID。
     pub id: Uuid,
     /// 操作者。
@@ -64,17 +64,17 @@ pub struct AuditLog {
 }
 
 /// 审计日志读写；写入的 workspace_id 只取自范围条件。
-pub struct AuditRepository<'a> {
+pub struct SysAuditRepository<'a> {
     inner: Repository<'a>,
 }
 
-impl<'a> AuditRepository<'a> {
+impl<'a> SysAuditRepository<'a> {
     /// 由数据访问层入口与范围条件构造；缺少范围条件时无法通过编译。
     ///
     /// ```compile_fail
-    /// # use lingsense_store::{AuditRepository, Database};
+    /// # use lingsense_store::{SysAuditRepository, Database};
     /// # fn demo(db: &Database) {
-    /// let _ = AuditRepository::new(db);
+    /// let _ = SysAuditRepository::new(db);
     /// # }
     /// ```
     pub fn new(database: &'a Database, scope: &WorkspaceScope) -> Self {
@@ -84,7 +84,7 @@ impl<'a> AuditRepository<'a> {
     }
 
     /// 追加一条审计事件，返回记录 ID。
-    pub async fn record(&self, entry: AuditEntry) -> Result<Uuid, StoreError> {
+    pub async fn record(&self, entry: SysAuditEntry) -> Result<Uuid, StoreError> {
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO sys_audit_logs (id, workspace_id, actor, action, target, detail_json)
@@ -102,8 +102,8 @@ impl<'a> AuditRepository<'a> {
     }
 
     /// 按时间倒序读取当前范围内的审计记录；`limit` 收敛到 1..=500。
-    pub async fn list_recent(&self, limit: i64) -> Result<Vec<AuditLog>, StoreError> {
-        let rows = sqlx::query_as::<_, AuditRow>(
+    pub async fn list_recent(&self, limit: i64) -> Result<Vec<SysAuditLog>, StoreError> {
+        let rows = sqlx::query_as::<_, SysAuditLogRow>(
             "SELECT id, actor, action, target, detail_json, created_at
              FROM sys_audit_logs
              WHERE workspace_id = $1
@@ -114,13 +114,13 @@ impl<'a> AuditRepository<'a> {
         .bind(limit.clamp(1, 500))
         .fetch_all(self.inner.pool())
         .await?;
-        Ok(rows.into_iter().map(AuditLog::from).collect())
+        Ok(rows.into_iter().map(SysAuditLog::from).collect())
     }
 }
 
 /// `sys_audit_logs` 行映射。
 #[derive(sqlx::FromRow)]
-struct AuditRow {
+struct SysAuditLogRow {
     id: Uuid,
     actor: String,
     action: String,
@@ -129,8 +129,8 @@ struct AuditRow {
     created_at: DateTime<Utc>,
 }
 
-impl From<AuditRow> for AuditLog {
-    fn from(row: AuditRow) -> Self {
+impl From<SysAuditLogRow> for SysAuditLog {
+    fn from(row: SysAuditLogRow) -> Self {
         Self {
             id: row.id,
             actor: row.actor,

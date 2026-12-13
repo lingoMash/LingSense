@@ -6,8 +6,8 @@
 
 use lingsense_core::kv::KvStore;
 use lingsense_store::{
-    AuditEntry, AuditRepository, Database, KvRepository, PgScriptKv, WorkspaceRepository,
-    WorkspaceScope,
+    Database, PgScriptKv, SysAuditEntry, SysAuditRepository, SysToolKvRepository,
+    SysWorkspaceRepository, WorkspaceScope,
 };
 use serde_json::json;
 use sqlx::Connection;
@@ -84,15 +84,15 @@ async fn workspace_scope_isolates_reads_and_writes() {
 
     let default_scope = WorkspaceScope::bootstrap();
     let other_scope = WorkspaceScope::new(other_workspace);
-    let default_audit = AuditRepository::new(&database, &default_scope);
-    let other_audit = AuditRepository::new(&database, &other_scope);
+    let default_audit = SysAuditRepository::new(&database, &default_scope);
+    let other_audit = SysAuditRepository::new(&database, &other_scope);
 
     default_audit
-        .record(AuditEntry::new("test", "test.scope.default"))
+        .record(SysAuditEntry::new("test", "test.scope.default"))
         .await
         .expect("写入默认工作区审计失败");
     other_audit
-        .record(AuditEntry::new("test", "test.scope.other"))
+        .record(SysAuditEntry::new("test", "test.scope.other"))
         .await
         .expect("写入测试工作区审计失败");
 
@@ -120,14 +120,14 @@ async fn workspace_scope_isolates_reads_and_writes() {
     assert_eq!(other_logs.len(), 1, "测试工作区只应读到自己的审计");
     assert_eq!(other_logs[0].action, "test.scope.other");
 
-    let other_workspace_row = WorkspaceRepository::new(&database, &other_scope)
+    let other_workspace_row = SysWorkspaceRepository::new(&database, &other_scope)
         .current()
         .await
         .expect("读取测试工作区失败")
         .expect("测试工作区应存在");
     assert_eq!(other_workspace_row.name, "scope-test");
 
-    let default_workspace_row = WorkspaceRepository::new(&database, &default_scope)
+    let default_workspace_row = SysWorkspaceRepository::new(&database, &default_scope)
         .current()
         .await
         .expect("读取默认工作区失败")
@@ -167,8 +167,8 @@ async fn kv_roundtrip_and_blocking_bridge_are_scoped() {
 
     let default_scope = WorkspaceScope::bootstrap();
     let other_scope = WorkspaceScope::new(other_workspace);
-    let default_kv = KvRepository::new(&database, &default_scope);
-    let other_kv = KvRepository::new(&database, &other_scope);
+    let default_kv = SysToolKvRepository::new(&database, &default_scope);
+    let other_kv = SysToolKvRepository::new(&database, &other_scope);
     let package = format!("test.kv.{}", Uuid::now_v7());
 
     default_kv

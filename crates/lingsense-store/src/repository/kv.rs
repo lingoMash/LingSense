@@ -11,11 +11,11 @@ use crate::scope::WorkspaceScope;
 const MAX_LIST_KEYS: i64 = 1_000;
 
 /// 脚本 KV 读写，底层表 `sys_tool_kv`；workspace_id 只取自范围条件。
-pub struct KvRepository<'a> {
+pub struct SysToolKvRepository<'a> {
     inner: Repository<'a>,
 }
 
-impl<'a> KvRepository<'a> {
+impl<'a> SysToolKvRepository<'a> {
     /// 由数据访问层入口与范围条件构造。
     pub fn new(database: &'a Database, scope: &WorkspaceScope) -> Self {
         Self {

@@ -8,7 +8,7 @@ use tokio::runtime::Handle;
 use uuid::Uuid;
 
 use crate::db::Database;
-use crate::repository::KvRepository;
+use crate::repository::SysToolKvRepository;
 use crate::scope::WorkspaceScope;
 
 /// 基于 PostgreSQL 的脚本 KV 实现。
@@ -26,13 +26,13 @@ impl PgScriptKv {
     /// 在一个工作区范围内运行异步仓储调用。
     fn run<T, F>(&self, workspace_id: Uuid, operation: F) -> Result<T, KvError>
     where
-        F: AsyncFnOnce(&KvRepository<'_>) -> Result<T, crate::error::StoreError>,
+        F: AsyncFnOnce(&SysToolKvRepository<'_>) -> Result<T, crate::error::StoreError>,
     {
         let database = self.database.clone();
         let scope = WorkspaceScope::new(workspace_id);
         self.handle
             .block_on(async move {
-                let repository = KvRepository::new(&database, &scope);
+                let repository = SysToolKvRepository::new(&database, &scope);
                 operation(&repository).await
             })
             .map_err(|error| KvError::new(error.to_string()))

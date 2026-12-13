@@ -11,6 +11,8 @@
 ## 16. 命名
 
 - 类型 / 枚举 `UpperCamelCase`，函数 / 变量 / 模块 `snake_case`，常量 `SCREAMING_SNAKE_CASE`（以项目所用语言的主流风格为准）。
+- 数据表对应的 domain 类型按表名转 `UpperCamelCase`，系统表保留 `Sys` 前缀：`sys_users` → `SysUser`，`sys_member_roles` → `SysMemberRole`；Repository、行映射与表输入类型沿用同一前缀，如 `SysUserRepository`、`SysUsageRecordInput`。
+- HTTP DTO 与领域命令不强制带 `Sys` 前缀，避免对外契约暴露存储命名。
 
 ## 17. 格式与静态检查
 

@@ -26,7 +26,7 @@ pub use error::StoreError;
 pub use kv::PgScriptKv;
 pub use redis::Cache;
 pub use repository::{
-    AuditEntry, AuditLog, AuditRepository, KvRepository, UsageRecordInput, UsageRepository,
-    Workspace, WorkspaceRepository,
+    SysAuditEntry, SysAuditLog, SysAuditRepository, SysToolKvRepository, SysUsageRecordInput,
+    SysUsageRepository, SysWorkspace, SysWorkspaceRepository,
 };
 pub use scope::{DEFAULT_WORKSPACE_ID, WorkspaceScope};

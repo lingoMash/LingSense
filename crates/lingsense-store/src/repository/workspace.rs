@@ -11,7 +11,7 @@ use crate::scope::WorkspaceScope;
 
 /// 工作区实体，对应 `sys_workspaces` 表。
 #[derive(Debug, Clone)]
-pub struct Workspace {
+pub struct SysWorkspace {
     /// 工作区 ID。
     pub id: Uuid,
     /// 工作区名称。
@@ -27,11 +27,11 @@ pub struct Workspace {
 }
 
 /// 工作区查询；范围由构造时注入的 [`WorkspaceScope`] 决定。
-pub struct WorkspaceRepository<'a> {
+pub struct SysWorkspaceRepository<'a> {
     inner: Repository<'a>,
 }
 
-impl<'a> WorkspaceRepository<'a> {
+impl<'a> SysWorkspaceRepository<'a> {
     /// 由数据访问层入口与范围条件构造。
     pub fn new(database: &'a Database, scope: &WorkspaceScope) -> Self {
         Self {
@@ -40,8 +40,8 @@ impl<'a> WorkspaceRepository<'a> {
     }
 
     /// 读取范围条件指向的工作区；不存在时返回 `None`。
-    pub async fn current(&self) -> Result<Option<Workspace>, StoreError> {
-        let row = sqlx::query_as::<_, WorkspaceRow>(
+    pub async fn current(&self) -> Result<Option<SysWorkspace>, StoreError> {
+        let row = sqlx::query_as::<_, SysWorkspaceRow>(
             "SELECT id, name, settings, authz_version, created_at, updated_at
              FROM sys_workspaces
              WHERE id = $1",
@@ -49,13 +49,13 @@ impl<'a> WorkspaceRepository<'a> {
         .bind(self.inner.scope().workspace_id())
         .fetch_optional(self.inner.pool())
         .await?;
-        Ok(row.map(Workspace::from))
+        Ok(row.map(SysWorkspace::from))
     }
 }
 
 /// `sys_workspaces` 行映射。
 #[derive(sqlx::FromRow)]
-struct WorkspaceRow {
+struct SysWorkspaceRow {
     id: Uuid,
     name: String,
     settings: Value,
@@ -64,8 +64,8 @@ struct WorkspaceRow {
     updated_at: DateTime<Utc>,
 }
 
-impl From<WorkspaceRow> for Workspace {
-    fn from(row: WorkspaceRow) -> Self {
+impl From<SysWorkspaceRow> for SysWorkspace {
+    fn from(row: SysWorkspaceRow) -> Self {
         Self {
             id: row.id,
             name: row.name,

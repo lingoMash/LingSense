@@ -8,10 +8,10 @@ mod kv;
 mod usage;
 mod workspace;
 
-pub use audit::{AuditEntry, AuditLog, AuditRepository};
-pub use kv::KvRepository;
-pub use usage::{UsageRecordInput, UsageRepository};
-pub use workspace::{Workspace, WorkspaceRepository};
+pub use audit::{SysAuditEntry, SysAuditLog, SysAuditRepository};
+pub use kv::SysToolKvRepository;
+pub use usage::{SysUsageRecordInput, SysUsageRepository};
+pub use workspace::{SysWorkspace, SysWorkspaceRepository};
 
 use sqlx::PgPool;
 
