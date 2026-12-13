@@ -17,6 +17,7 @@
 
 ## 项目文档索引
 
-- **开发计划**（分层里程碑、步骤依赖、验证命令与可观测证据）— 开始或推进实现任务时读 [PLAN.md](PLAN.md) 与 [docs/dev-steps.md](docs/dev-steps.md)。
-- **开源推广方案**（当前阶段、渠道、步骤与发布门禁）— 涉及发布、推广、渠道与增长时读 [docs/market/open-source-promotion-plan.md](docs/market/open-source-promotion-plan.md)。
-- **领域上下文**（权限、数据范围、工具等术语）— 涉及领域术语与权限模型时读 [CONTEXT.md](CONTEXT.md)。
+- **开发计划**（定位、用户、边界、路线图与出口条件）— 开始或推进实现任务时读 [PLAN.md](PLAN.md)；计划变更只改这一份，不再恢复分章计划。
+- **脚本扩展标准**（清单、加载顺序、Host API、菜单/页面注册、跨脚本调用）— 编写或修改 `scripts/` 时以 `crates/lingsense-rhai` 的模块文档与 [manifest.rs](crates/lingsense-rhai/src/manifest.rs)、[host.rs](crates/lingsense-rhai/src/host.rs) 为准；独立标准文档在 P2 产出。
+- **权限模型**（成员、角色、权限码、数据范围、审计）— 实现权限判定前以迁移与代码为准；`docs/authz.md` 在 P1 产出。
+- **领域上下文**（权限、数据范围、脚本包、工具等术语）— `CONTEXT.md` 在 P1 随权限模型一起产出。
