@@ -86,8 +86,8 @@ export const useRouteStore = defineStore('route-store', {
       // Generate the route cache
       this.cacheRoutes = generateCacheRoutes(rowRoutes)
 
-      // 登录后默认落地到首个可见页面
-      this.firstPagePath = rowRoutes.find(route => route.menuType === 'page' && !route.hide)?.path ?? '/'
+      // 登录后默认落地到首个可见页面；没有可见页面时落到 403，避免根路径重定向自循环
+      this.firstPagePath = rowRoutes.find(route => route.menuType === 'page' && !route.hide)?.path ?? '/403'
 
       this.isInitAuthRoute = true
     },
@@ -104,7 +104,7 @@ export const useRouteStore = defineStore('route-store', {
       router.addRoute(createRoutes(rowRoutes))
       this.menus = createMenus(rowRoutes)
       this.cacheRoutes = generateCacheRoutes(rowRoutes)
-      this.firstPagePath = rowRoutes.find(route => route.menuType === 'page' && !route.hide)?.path ?? '/'
+      this.firstPagePath = rowRoutes.find(route => route.menuType === 'page' && !route.hide)?.path ?? '/403'
       this.isInitAuthRoute = true
       await router.replace(current)
     },

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import type { DataTableColumns, FormInst, FormRules, TreeSelectOption } from 'naive-ui'
 import { NButton, NDropdown, NSwitch } from 'naive-ui'
-import type { DepartmentRecord, PositionRecord, RoleRecord, UserRecord } from '@/service/api/system'
+import type { DepartmentRecord, PositionRecord, RoleBrief, UserRecord } from '@/service/api/system'
 import {
   createUser,
   deleteUser,
-  fetchAllRoles,
-  fetchDepartments,
+  fetchAssignableRoles,
   fetchPositions,
+  fetchUserDeptOptions,
   fetchUsers,
   resetUserPassword,
   updateUser,
@@ -32,9 +32,15 @@ const status = ref<string | null>(null)
 const deptId = ref<string | null>(null)
 
 const departments = ref<DepartmentRecord[]>([])
-const roles = ref<RoleRecord[]>([])
+const roles = ref<RoleBrief[]>([])
 const positions = ref<PositionRecord[]>([])
 const statusOptions = ref<Array<{ label: string, value: string, tagType: string }>>([])
+
+const canReadDept = computed(() => hasPermission('sys_dept_read'))
+const canReadPosition = computed(() => hasPermission('sys_position_read'))
+const canAssignRole = computed(() => hasPermission('sys_user_create') || hasPermission('sys_user_update'))
+// 部门筛选需要部门读权限；新增/编辑表单只需用户写权限即可选择范围内部门
+const canLoadDeptOptions = computed(() => canReadDept.value || canAssignRole.value)
 
 const deptOptions = computed<TreeSelectOption[]>(() => buildDeptOptions(departments.value, null))
 const roleOptions = computed(() => roles.value.map(role => ({ label: role.name, value: role.id })))
@@ -184,15 +190,15 @@ async function loadDict() {
 
 async function loadOptions() {
   const [deptResult, roleResult, positionResult] = await Promise.all([
-    fetchDepartments(),
-    fetchAllRoles(),
-    fetchPositions({ page: 1, pageSize: 100 }),
+    canLoadDeptOptions.value ? fetchUserDeptOptions() : Promise.resolve(null),
+    canAssignRole.value ? fetchAssignableRoles() : Promise.resolve(null),
+    canReadPosition.value ? fetchPositions({ page: 1, pageSize: 100 }) : Promise.resolve(null),
   ])
-  if (deptResult.isSuccess && deptResult.data)
+  if (deptResult?.isSuccess && deptResult.data)
     departments.value = deptResult.data
-  if (roleResult.isSuccess && roleResult.data)
+  if (roleResult?.isSuccess && roleResult.data)
     roles.value = roleResult.data
-  if (positionResult.isSuccess && positionResult.data)
+  if (positionResult?.isSuccess && positionResult.data)
     positions.value = positionResult.data.items
 }
 
@@ -397,6 +403,7 @@ function buildDeptOptions(list: DepartmentRecord[], parentId: string | null): Tr
             @update:value="search"
           />
           <n-tree-select
+            v-if="canReadDept"
             v-model:value="deptId"
             class="filter-select filter-dept"
             size="small"
@@ -449,13 +456,13 @@ function buildDeptOptions(list: DepartmentRecord[], parentId: string | null): Tr
             <n-form-item-gi :label="t('system.user.email')">
               <n-input v-model:value="form.email" placeholder="name@example.com" />
             </n-form-item-gi>
-            <n-form-item-gi :label="t('system.user.dept')">
+            <n-form-item-gi v-if="canLoadDeptOptions" :label="t('system.user.dept')">
               <n-tree-select v-model:value="form.deptId" clearable :options="deptOptions" :placeholder="t('system.common.select')" />
             </n-form-item-gi>
-            <n-form-item-gi :label="t('system.user.roles')">
+            <n-form-item-gi v-if="canAssignRole" :label="t('system.user.roles')">
               <n-select v-model:value="form.roleIds" multiple :options="roleOptions" :placeholder="t('system.common.select')" />
             </n-form-item-gi>
-            <n-form-item-gi :label="t('system.user.positions')">
+            <n-form-item-gi v-if="canReadPosition" :label="t('system.user.positions')">
               <n-select v-model:value="form.positionIds" multiple :options="positionOptions" :placeholder="t('system.common.select')" />
             </n-form-item-gi>
             <n-form-item-gi :label="t('system.user.status')">

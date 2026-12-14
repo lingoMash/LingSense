@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { DataTableColumns, FormInst, FormRules, TreeOption } from 'naive-ui'
 import { NButton } from 'naive-ui'
-import type { DepartmentRecord, MenuRecord, RoleRecord } from '@/service/api/system'
+import type { DepartmentRecord, MenuRecord, RoleRecord, RoleVisibility } from '@/service/api/system'
 import {
   createRole,
   deleteRole,
@@ -34,6 +34,10 @@ const statusOptions = [
   { label: t('system.common.disabled'), value: 'disabled' },
 ]
 const dataScopeOptions = ref<Array<{ label: string, value: string }>>([])
+const visibilityOptions = computed(() => [
+  { label: t('system.role.visibilityDept'), value: 'dept' },
+  { label: t('system.role.visibilityDeptAndChildren'), value: 'dept_and_children' },
+])
 
 const departments = ref<DepartmentRecord[]>([])
 const menus = ref<MenuRecord[]>([])
@@ -41,35 +45,42 @@ const deptTree = computed<TreeOption[]>(() => buildDeptTree(departments.value, n
 const menuTree = computed<TreeOption[]>(() => buildMenuTree(menus.value, null))
 const allDeptKeys = computed(() => collectKeys(deptTree.value))
 const allMenuKeys = computed(() => collectKeys(menuTree.value))
+const menuParentMap = computed(() => buildParentMap(menus.value))
+const deptParentMap = computed(() => buildParentMap(departments.value))
+
+type PermissionTab = 'menu' | 'dept'
 
 const drawerVisible = ref(false)
+const activeTab = ref<PermissionTab>('menu')
 const saving = ref(false)
 const editing = ref<RoleRecord | null>(null)
 const formRef = ref<FormInst | null>(null)
 const form = reactive({
   code: '',
   name: '',
+  // 英文名不再在表单展示，保留原值随更新回传，避免清空历史数据。
   nameEn: '',
   sort: 10,
   dataScope: 'self' as RoleRecord['dataScope'],
+  visibility: 'dept' as RoleVisibility,
   status: 'active' as 'active' | 'disabled',
-  deptIds: [] as string[],
-  linked: true,
-  expandAll: false,
 })
-const formExpandedKeys = ref<Array<string | number>>([])
+const permission = reactive({
+  menuIds: [] as string[],
+  deptIds: [] as string[],
+  menuLinked: true,
+  deptLinked: true,
+  menuExpandAll: false,
+  deptExpandAll: false,
+})
+const menuExpandedKeys = ref<Array<string | number>>([])
+const deptExpandedKeys = ref<Array<string | number>>([])
 
-const grantVisible = ref(false)
-const grantSaving = ref(false)
-const grantRoleRecord = ref<RoleRecord | null>(null)
-const grantMenuIds = ref<Array<string | number>>([])
-const grantDataScope = ref<RoleRecord['dataScope']>('self')
-const grantDeptIds = ref<string[]>([])
-const grantLinked = ref(true)
-const grantExpandAll = ref(false)
-const grantExpandedKeys = ref<Array<string | number>>([])
+const canGrant = computed(() => hasPermission('sys_role_grant'))
+const drawerTitle = computed(() => (editing.value ? t('system.role.editTitle') : t('system.role.create')))
 
 const dataScopeLabel = computed(() => Object.fromEntries(dataScopeOptions.value.map(item => [item.value, item.label])))
+const visibilityLabel = computed(() => Object.fromEntries(visibilityOptions.value.map(item => [item.value, item.label])))
 
 const rules = computed<FormRules>(() => ({
   code: [{ required: true, message: t('system.role.codeRule'), trigger: ['blur', 'input'] }],
@@ -90,15 +101,20 @@ const columns = computed<DataTableColumns<RoleRecord>>(() => [
       ]),
       h('div', { class: 'cell-sub-row' }, [
         h('span', { class: 'cell-mono' }, row.code),
-        row.nameEn ? h('span', { class: 'cell-sub' }, row.nameEn) : null,
       ]),
     ]),
   },
   {
     title: t('system.role.dataScope'),
     key: 'dataScope',
-    width: 180,
+    width: 150,
     render: row => h('span', { class: 'cell-text' }, dataScopeLabel.value[row.dataScope] ?? row.dataScope),
+  },
+  {
+    title: t('system.role.roleVisibility'),
+    key: 'visibility',
+    width: 140,
+    render: row => h('span', { class: 'cell-text' }, visibilityLabel.value[row.visibility] ?? row.visibility),
   },
   {
     title: t('system.common.sort'),
@@ -122,14 +138,11 @@ const columns = computed<DataTableColumns<RoleRecord>>(() => [
   {
     title: t('system.common.actions'),
     key: 'actions',
-    width: 180,
+    width: 120,
     fixed: 'right',
     render: row => h('div', { class: 'row-actions' }, [
       hasPermission('sys_role_update')
         ? h(NButton, { text: true, type: 'primary', size: 'small', disabled: isProtected(row), onClick: () => openEdit(row) }, { default: () => t('system.common.edit') })
-        : null,
-      hasPermission('sys_role_grant')
-        ? h(NButton, { text: true, type: 'primary', size: 'small', disabled: isProtected(row), onClick: () => openGrant(row) }, { default: () => t('system.role.grant') })
         : null,
       hasPermission('sys_role_delete')
         ? h(NButton, { text: true, type: 'error', size: 'small', disabled: row.isSystem || isProtected(row), onClick: () => confirmDelete(row) }, { default: () => t('system.common.delete') })
@@ -208,44 +221,64 @@ function search() {
 
 function openCreate() {
   editing.value = null
+  activeTab.value = 'menu'
   Object.assign(form, {
     code: '',
     name: '',
     nameEn: '',
     sort: 10,
     dataScope: 'self',
+    visibility: 'dept',
     status: 'active',
-    deptIds: [],
-    linked: true,
-    expandAll: false,
   })
-  formExpandedKeys.value = []
+  resetPermission()
   drawerVisible.value = true
 }
 
-function openEdit(row: RoleRecord) {
+async function openEdit(row: RoleRecord) {
   editing.value = row
+  activeTab.value = 'menu'
   Object.assign(form, {
     code: row.code,
     name: row.name,
     nameEn: row.nameEn ?? '',
     sort: row.sort,
     dataScope: row.dataScope,
+    visibility: row.visibility,
     status: row.status,
-    deptIds: [],
-    linked: true,
-    expandAll: false,
   })
-  formExpandedKeys.value = []
+  resetPermission()
   drawerVisible.value = true
-  fetchRole(row.id).then(({ isSuccess, data }) => {
-    if (isSuccess && data)
-      form.deptIds = data.deptIds
-  })
+  if (!menus.value.length || !departments.value.length)
+    await loadOptions()
+  const { isSuccess, data } = await fetchRole(row.id)
+  if (!isSuccess || !data || editing.value?.id !== row.id)
+    return
+  editing.value = data.role
+  form.dataScope = data.role.dataScope
+  form.visibility = data.role.visibility
+  permission.menuIds = data.menuIds
+  permission.deptIds = data.deptIds
+}
+
+function resetPermission() {
+  permission.menuIds = []
+  permission.deptIds = []
+  permission.menuLinked = false
+  permission.deptLinked = false
+  permission.menuExpandAll = false
+  permission.deptExpandAll = false
+  menuExpandedKeys.value = []
+  deptExpandedKeys.value = []
 }
 
 async function submit() {
   await formRef.value?.validate()
+  if (form.dataScope === 'custom' && canGrant.value && !permission.deptIds.length) {
+    activeTab.value = 'dept'
+    window.$message?.warning(t('system.role.customDeptRule'))
+    return
+  }
   saving.value = true
   try {
     const payload = {
@@ -254,89 +287,48 @@ async function submit() {
       nameEn: form.nameEn || null,
       sort: form.sort,
       dataScope: form.dataScope,
+      visibility: form.visibility,
       status: form.status,
     }
     if (editing.value) {
       const result = await updateRole(editing.value.id, { ...payload, version: editing.value.version })
-      if (result.isSuccess) {
-        const detail = await fetchRole(editing.value.id)
-        if (detail.isSuccess && detail.data) {
-          const grant = await grantRole(editing.value.id, {
-            menuIds: detail.data.menuIds,
-            dataScope: form.dataScope,
-            deptIds: form.dataScope === 'custom' ? form.deptIds : [],
-            version: detail.data.role.version,
-          })
-          if (grant.isSuccess) {
-            window.$message?.success(t('system.common.saved'))
-            drawerVisible.value = false
-            loadRoles()
-          }
-          return
-        }
-        window.$message?.success(t('system.common.saved'))
-        drawerVisible.value = false
-        loadRoles()
-      }
+      if (!result.isSuccess || !result.data)
+        return
+      editing.value = result.data
+      if (canGrant.value && !(await savePermission(result.data.id, result.data.version)))
+        return
+      finishSave()
       return
     }
     const result = await createRole(payload)
-    if (result.isSuccess && result.data) {
-      const created = result.data
-      const detail = await fetchRole(created.id)
-      if (detail.isSuccess && detail.data) {
-        await grantRole(created.id, {
-          menuIds: [],
-          dataScope: form.dataScope,
-          deptIds: form.dataScope === 'custom' ? form.deptIds : [],
-          version: detail.data.role.version,
-        })
-      }
-      window.$message?.success(t('system.common.saved'))
-      drawerVisible.value = false
-      loadRoles()
+    if (!result.isSuccess || !result.data)
+      return
+    if (canGrant.value && !(await savePermission(result.data.id, result.data.version))) {
+      // 角色已创建但授权失败：切换为编辑态，重试时不会重复创建
+      editing.value = result.data
+      return
     }
+    finishSave()
   }
   finally {
     saving.value = false
   }
 }
 
-async function openGrant(row: RoleRecord) {
-  const { isSuccess, data } = await fetchRole(row.id)
-  if (!isSuccess || !data)
-    return
-  grantRoleRecord.value = row
-  grantMenuIds.value = data.menuIds
-  grantDataScope.value = data.role.dataScope
-  grantDeptIds.value = data.deptIds
-  grantExpandedKeys.value = []
-  grantVisible.value = true
+async function savePermission(id: string, version: number) {
+  const result = await grantRole(id, {
+    menuIds: permission.menuIds,
+    dataScope: form.dataScope,
+    deptIds: form.dataScope === 'custom' ? permission.deptIds : [],
+    version,
+  })
+  return result.isSuccess
 }
 
-async function submitGrant() {
-  if (!grantRoleRecord.value)
-    return
-  grantSaving.value = true
-  try {
-    const detail = await fetchRole(grantRoleRecord.value.id)
-    if (!detail.isSuccess || !detail.data)
-      return
-    const result = await grantRole(grantRoleRecord.value.id, {
-      menuIds: grantMenuIds.value as string[],
-      dataScope: grantDataScope.value,
-      deptIds: grantDataScope.value === 'custom' ? grantDeptIds.value : [],
-      version: detail.data.role.version,
-    })
-    if (result.isSuccess) {
-      window.$message?.success(t('system.common.saved'))
-      grantVisible.value = false
-      loadRoles()
-    }
-  }
-  finally {
-    grantSaving.value = false
-  }
+function finishSave() {
+  window.$message?.success(t('system.common.saved'))
+  drawerVisible.value = false
+  loadRoles()
 }
 
 function confirmDelete(row: RoleRecord) {
@@ -359,15 +351,111 @@ function isProtected(row: RoleRecord) {
   return row.isSystem && !authStore.isSuperAdmin
 }
 
-function toggleFormExpand(value: boolean) {
-  form.expandAll = value
-  formExpandedKeys.value = value ? allDeptKeys.value : []
+function toggleMenuExpand(value: boolean) {
+  permission.menuExpandAll = value
+  menuExpandedKeys.value = value ? allMenuKeys.value : []
 }
 
-function toggleGrantExpand(value: boolean) {
-  grantExpandAll.value = value
-  grantExpandedKeys.value = value ? allMenuKeys.value : []
+function toggleDeptExpand(value: boolean) {
+  permission.deptExpandAll = value
+  deptExpandedKeys.value = value ? allDeptKeys.value : []
 }
+
+function toggleMenuAll() {
+  permission.menuIds = permission.menuIds.length ? [] : [...allMenuKeys.value]
+}
+
+function buildParentMap(list: Array<{ id: string, parentId?: string | null }>) {
+  const map = new Map<string, string>()
+  for (const item of list) {
+    if (item.parentId)
+      map.set(item.id, item.parentId)
+  }
+  return map
+}
+
+function collectAncestorKeys(keys: string[], parentMap: Map<string, string>) {
+  const ancestors = new Set<string>()
+  for (const key of keys) {
+    let parent = parentMap.get(key)
+    while (parent) {
+      ancestors.add(parent)
+      parent = parentMap.get(parent)
+    }
+  }
+  return ancestors
+}
+
+/** 收集选中节点的全部后代，保证联动开启后“看到的就是保存的”。 */
+function collectDescendantKeys(keys: string[], parentMap: Map<string, string>) {
+  const selected = new Set(keys)
+  const descendants = new Set<string>()
+  for (const key of parentMap.keys()) {
+    let parent = parentMap.get(key)
+    while (parent) {
+      if (selected.has(parent)) {
+        descendants.add(key)
+        break
+      }
+      parent = parentMap.get(parent)
+    }
+  }
+  return descendants
+}
+
+/**
+ * 联动只作用于本次点击：勾选时扩展整棵子树（菜单额外补齐上级），取消时收缩子树。
+ * 切换开关本身不改变已有勾选，保存内容与树上的勾选状态完全一致。
+ */
+function applyLinkedCheck(
+  key: string,
+  selected: string[],
+  parentMap: Map<string, string>,
+  action: 'check' | 'uncheck',
+  withAncestors: boolean,
+) {
+  const affected = new Set([key, ...collectDescendantKeys([key], parentMap)])
+  if (action === 'check' && withAncestors) {
+    for (const ancestor of collectAncestorKeys([key], parentMap))
+      affected.add(ancestor)
+  }
+  const next = new Set(selected)
+  for (const item of affected) {
+    if (action === 'check')
+      next.add(item)
+    else
+      next.delete(item)
+  }
+  return [...next]
+}
+
+interface TreeCheckMeta {
+  node: TreeOption | null
+  action: 'check' | 'uncheck'
+}
+
+function onMenuChecked(keys: Array<string | number>, _options: Array<TreeOption | null>, meta: TreeCheckMeta) {
+  const selected = keys.map(String)
+  if (!permission.menuLinked || !meta.node) {
+    permission.menuIds = selected
+    return
+  }
+  permission.menuIds = applyLinkedCheck(String(meta.node.key), selected, menuParentMap.value, meta.action, true)
+}
+
+/** 部门只做子树展开，不补齐上级，避免放大数据范围。 */
+function onDeptChecked(keys: Array<string | number>, _options: Array<TreeOption | null>, meta: TreeCheckMeta) {
+  const selected = keys.map(String)
+  if (!permission.deptLinked || !meta.node) {
+    permission.deptIds = selected
+    return
+  }
+  permission.deptIds = applyLinkedCheck(String(meta.node.key), selected, deptParentMap.value, meta.action, false)
+}
+
+/** 计数即保存结果。 */
+const menuSubmitCount = computed(() => permission.menuIds.length)
+const deptSubmitCount = computed(() => permission.deptIds.length)
 
 function buildDeptTree(list: DepartmentRecord[], parentId: string | null): TreeOption[] {
   return list
@@ -483,8 +571,8 @@ function collectKeys(nodes: TreeOption[]): string[] {
       />
     </n-card>
 
-    <n-drawer v-model:show="drawerVisible" :width="560" placement="right">
-      <n-drawer-content :title="editing ? t('system.role.editTitle') : t('system.role.create')" closable>
+    <n-drawer v-model:show="drawerVisible" :width="680" placement="right">
+      <n-drawer-content :title="drawerTitle" closable>
         <n-form ref="formRef" :model="form" :rules="rules" label-placement="top">
           <n-grid :cols="2" :x-gap="16">
             <n-form-item-gi :label="t('system.role.name')" path="name">
@@ -493,49 +581,122 @@ function collectKeys(nodes: TreeOption[]): string[] {
             <n-form-item-gi :label="t('system.role.code')" path="code">
               <n-input v-model:value="form.code" :disabled="Boolean(editing)" placeholder="user_readonly" />
             </n-form-item-gi>
-            <n-form-item-gi :label="t('system.role.nameEn')">
-              <n-input v-model:value="form.nameEn" placeholder="User Readonly" />
+            <n-form-item-gi :label="t('system.role.roleVisibility')">
+              <template #label>
+                <span class="label-with-help">
+                  {{ t('system.role.roleVisibility') }}
+                  <HelpInfo :message="t('system.role.roleVisibilityHint')" />
+                </span>
+              </template>
+              <n-select v-model:value="form.visibility" :options="visibilityOptions" />
+            </n-form-item-gi>
+            <n-form-item-gi :label="t('system.role.dataScope')">
+              <template #label>
+                <span class="label-with-help">
+                  {{ t('system.role.dataScope') }}
+                  <HelpInfo :message="t('system.role.dataScopeHint')" />
+                </span>
+              </template>
+              <n-select v-model:value="form.dataScope" :options="dataScopeOptions" />
             </n-form-item-gi>
             <n-form-item-gi :label="t('system.common.sort')">
               <n-input-number v-model:value="form.sort" :min="0" class="w-full" />
             </n-form-item-gi>
-            <n-form-item-gi :label="t('system.role.dataScope')">
-              <n-select v-model:value="form.dataScope" :options="dataScopeOptions" />
-            </n-form-item-gi>
             <n-form-item-gi :label="t('system.common.status')">
               <n-select v-model:value="form.status" :options="statusOptions" />
             </n-form-item-gi>
-            <n-form-item-gi v-if="form.dataScope === 'custom'" :label="t('system.role.customDept')" :span="2">
-              <n-space align="center" :size="18" class="tree-toolbar">
+          </n-grid>
+        </n-form>
+
+        <n-tabs v-if="canGrant" v-model:value="activeTab" type="line" animated class="perm-tabs">
+          <n-tab-pane name="menu" :tab="t('system.role.grant')">
+            <div class="tree-toolbar">
+              <n-space align="center" :size="18" wrap>
                 <n-space align="center" :size="6">
-                  <n-switch v-model:value="form.linked" size="small" />
+                  <n-switch v-model:value="permission.menuLinked" size="small" />
                   <n-text depth="3">
                     {{ t('system.role.parentChildLinked') }}
                   </n-text>
                 </n-space>
                 <n-space align="center" :size="6">
-                  <n-switch :value="form.expandAll" size="small" @update:value="toggleFormExpand" />
+                  <n-switch :value="permission.menuExpandAll" size="small" @update:value="toggleMenuExpand" />
                   <n-text depth="3">
                     {{ t('system.role.expandCollapse') }}
                   </n-text>
                 </n-space>
-                <n-text depth="3" class="tree-toolbar-hint">
-                  {{ t('system.role.treeToolbarHint') }}
-                </n-text>
+                <NButton size="tiny" @click="toggleMenuAll">
+                  {{ permission.menuIds.length ? t('system.common.clear') : t('system.common.selectAll') }}
+                </NButton>
               </n-space>
+              <n-text depth="3" class="tree-count">
+                {{ t('system.role.selectedCount') }} {{ menuSubmitCount }}
+              </n-text>
+            </div>
+            <n-text depth="3" class="tree-hint">
+              {{ t('system.role.menuTreeHint') }}
+            </n-text>
+            <n-scrollbar style="max-height: 400px;">
               <n-tree
                 block-line
                 checkable
-                :cascade="form.linked"
-                :data="deptTree"
-                :checked-keys="form.deptIds"
-                :expanded-keys="formExpandedKeys"
-                @update:checked-keys="(keys: Array<string | number>) => (form.deptIds = keys as string[])"
-                @update:expanded-keys="(keys: Array<string | number>) => (formExpandedKeys = keys)"
+                :data="menuTree"
+                :checked-keys="permission.menuIds"
+                :expanded-keys="menuExpandedKeys"
+                @update:checked-keys="onMenuChecked"
+                @update:expanded-keys="(keys: Array<string | number>) => (menuExpandedKeys = keys)"
               />
-            </n-form-item-gi>
-          </n-grid>
-        </n-form>
+            </n-scrollbar>
+            <n-text v-if="!authStore.isSuperAdmin" depth="3" class="tree-hint">
+              {{ t('system.role.grantHint') }}
+            </n-text>
+          </n-tab-pane>
+          <n-tab-pane name="dept" :tab="t('system.role.customDept')">
+            <template v-if="form.dataScope === 'custom'">
+              <div class="tree-toolbar">
+                <n-space align="center" :size="18" wrap>
+                  <n-space align="center" :size="6">
+                    <n-switch v-model:value="permission.deptLinked" size="small" />
+                    <n-text depth="3">
+                      {{ t('system.role.parentChildLinked') }}
+                    </n-text>
+                  </n-space>
+                  <n-space align="center" :size="6">
+                    <n-switch :value="permission.deptExpandAll" size="small" @update:value="toggleDeptExpand" />
+                    <n-text depth="3">
+                      {{ t('system.role.expandCollapse') }}
+                    </n-text>
+                  </n-space>
+                </n-space>
+                <n-text depth="3" class="tree-count">
+                  {{ t('system.role.selectedDeptCount') }} {{ deptSubmitCount }}
+                </n-text>
+              </div>
+              <n-text depth="3" class="tree-hint">
+                {{ t('system.role.deptTreeHint') }}
+              </n-text>
+              <n-scrollbar style="max-height: 400px;">
+                <n-tree
+                  block-line
+                  checkable
+                  :data="deptTree"
+                  :checked-keys="permission.deptIds"
+                  :expanded-keys="deptExpandedKeys"
+                  @update:checked-keys="onDeptChecked"
+                  @update:expanded-keys="(keys: Array<string | number>) => (deptExpandedKeys = keys)"
+                />
+              </n-scrollbar>
+            </template>
+            <n-alert v-else type="info" :bordered="false">
+              <div class="dept-empty">
+                <n-text>{{ t('system.role.customDeptEmpty') }}</n-text>
+                <NButton size="tiny" @click="form.dataScope = 'custom'">
+                  {{ t('system.role.useCustomScope') }}
+                </NButton>
+              </div>
+            </n-alert>
+          </n-tab-pane>
+        </n-tabs>
+
         <template #footer>
           <n-space justify="end">
             <NButton @click="drawerVisible = false">
@@ -548,74 +709,14 @@ function collectKeys(nodes: TreeOption[]): string[] {
         </template>
       </n-drawer-content>
     </n-drawer>
-
-    <n-modal v-model:show="grantVisible" preset="card" :title="t('system.role.grant')" style="width: 880px;">
-      <div class="grant-layout">
-        <n-card :bordered="false" size="small" class="grant-panel">
-          <n-space align="center" :size="18" class="tree-toolbar">
-            <n-space align="center" :size="6">
-              <n-switch v-model:value="grantLinked" size="small" />
-              <n-text depth="3">
-                {{ t('system.role.parentChildLinked') }}
-              </n-text>
-            </n-space>
-            <n-space align="center" :size="6">
-              <n-switch :value="grantExpandAll" size="small" @update:value="toggleGrantExpand" />
-              <n-text depth="3">
-                {{ t('system.role.expandCollapse') }}
-              </n-text>
-            </n-space>
-            <NButton size="tiny" @click="grantMenuIds = grantMenuIds.length ? [] : allMenuKeys">
-              {{ grantMenuIds.length ? t('system.common.clear') : t('system.common.selectAll') }}
-            </NButton>
-          </n-space>
-          <n-scrollbar style="max-height: 480px;">
-            <n-tree
-              block-line
-              checkable
-              :cascade="grantLinked"
-              :data="menuTree"
-              :checked-keys="grantMenuIds"
-              :expanded-keys="grantExpandedKeys"
-              @update:checked-keys="(keys: Array<string | number>) => (grantMenuIds = keys)"
-              @update:expanded-keys="(keys: Array<string | number>) => (grantExpandedKeys = keys)"
-            />
-          </n-scrollbar>
-        </n-card>
-        <n-card :bordered="false" size="small" class="grant-panel">
-          <n-descriptions :column="1" size="small" bordered>
-            <n-descriptions-item :label="t('system.role.roleName')">
-              {{ grantRoleRecord?.name }}
-            </n-descriptions-item>
-            <n-descriptions-item :label="t('system.role.selectedCount')">
-              {{ grantMenuIds.length }}
-            </n-descriptions-item>
-            <n-descriptions-item :label="t('system.role.dataScope')">
-              {{ dataScopeLabel[grantDataScope] ?? grantDataScope }}
-            </n-descriptions-item>
-          </n-descriptions>
-          <n-alert type="warning" :bordered="false" style="margin-top: 12px;">
-            {{ t('system.role.grantHint') }}
-          </n-alert>
-        </n-card>
-      </div>
-      <template #footer>
-        <n-space justify="end">
-          <NButton @click="grantVisible = false">
-            {{ t('system.common.cancel') }}
-          </NButton>
-          <NButton type="primary" :loading="grantSaving" @click="submitGrant">
-            {{ t('system.common.save') }}
-          </NButton>
-        </n-space>
-      </template>
-    </n-modal>
   </div>
 </template>
 
 <style scoped>
-.tree-toolbar { margin-bottom: 8px; }
-.tree-toolbar-hint { margin-left: auto; font-size: 12px; }
-.grant-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(260px, .8fr); gap: 16px; }
-.grant-panel { background: var(--action-color); }
+.perm-tabs { margin-top: 8px; }
+.label-with-help { display: inline-flex; align-items: center; gap: 4px; }
+.tree-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.tree-count { margin-left: auto; font-size: 12px; }
+.tree-hint { display: block; margin-bottom: 8px; font-size: 12px; line-height: 1.6; }
+.dept-empty { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 </style>

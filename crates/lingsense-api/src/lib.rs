@@ -3,18 +3,22 @@
 //! 前端直调与 run 通道共用同一套 Schema、权限、限额与审计（PLAN §3.3）。
 
 pub mod auth;
+pub mod client_ip;
 pub mod envelope;
 pub mod error;
 pub mod file;
 pub mod health;
 pub mod locale;
+pub mod log;
 pub mod metrics;
+pub mod online;
 pub mod openapi;
 pub mod query;
 pub mod request_id;
 pub mod scripts;
 pub mod system;
 pub mod ui;
+pub mod whitelist;
 
 use std::sync::Arc;
 
@@ -56,6 +60,10 @@ pub struct AppState {
     pub scripts: Arc<ScriptRuntime>,
     /// 认证服务。
     pub auth: Arc<dyn AuthService>,
+    /// 免登录 URL 白名单。
+    pub url_whitelist: Arc<whitelist::UrlWhitelist>,
+    /// 可信反向代理；为空时忽略一切转发头。
+    pub trusted_proxies: Arc<client_ip::TrustedProxies>,
     /// 单个就绪探针的超时时间。
     pub probe_timeout: std::time::Duration,
     /// 单文件上传大小上限（字节）。
@@ -67,6 +75,7 @@ pub struct AppState {
 /// 组装全部路由：所有响应都带 `x-request-id`，未匹配路由返回统一错误信封。
 pub fn router(state: AppState) -> Router {
     let ids = state.database.id_generator();
+    let gate = whitelist::Gate::new(state.url_whitelist.clone(), state.auth.clone());
     // multipart 边界与字段头需要少量额外空间；超限由上传流与提取器统一返回 413。
     let upload_limit = usize::try_from(state.max_upload_bytes)
         .unwrap_or(usize::MAX)
@@ -83,12 +92,15 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/ui/navigation", get(ui::navigation))
         .route("/api/v1/ui/dicts/{code}", get(ui::dict_items))
         .merge(system::router())
+        .merge(log::router())
+        .merge(online::router())
         .merge(file::router().layer(DefaultBodyLimit::max(upload_limit)))
         .route("/api/v1/scripts", get(scripts::list))
         .route("/api/v1/scripts/{id}/invoke", post(scripts::invoke))
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(not_found)
         .layer(middleware::from_fn(envelope::layer))
+        .layer(middleware::from_fn_with_state(gate, whitelist::layer))
         .layer(middleware::from_fn_with_state(ids, request_id::layer))
         .with_state(state)
 }

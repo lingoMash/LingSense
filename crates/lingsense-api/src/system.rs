@@ -10,11 +10,11 @@ use lingsense_core::i18n::Locale;
 use lingsense_core::id::SnowflakeId;
 use lingsense_core::time::to_millis;
 use lingsense_store::{
-    SysAuditEntry, SysDepartmentInput, SysDepartmentRepository, SysDictItemInput,
-    SysDictRepository, SysDictTypeInput, SysMenuInput, SysMenuRepository, SysParameterInput,
-    SysParameterRepository, SysPositionInput, SysPositionRepository, SysRoleGrant, SysRoleInput,
-    SysRoleRepository, SysUserInput, SysUserListFilter, SysUserRepository, SysUserUpdate,
-    WorkspaceScope, WriteResult,
+    DataScope, RoleQueryScope, RoleVisibilityFilter, SysAuditEntry, SysDepartmentInput,
+    SysDepartmentRepository, SysDictItemInput, SysDictRepository, SysDictTypeInput, SysMenuInput,
+    SysMenuRepository, SysParameterInput, SysParameterRepository, SysPositionInput,
+    SysPositionRepository, SysRoleGrant, SysRoleInput, SysRoleRepository, SysUserInput,
+    SysUserListFilter, SysUserRepository, SysUserUpdate, WorkspaceScope, WriteResult,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ use unicode_normalization::UnicodeNormalization;
 use utoipa::ToSchema;
 
 use crate::AppState;
-use crate::auth::{Authenticated, require_permission};
+use crate::auth::{Authenticated, ScopedPrincipal, require_permission};
 use crate::error::{ApiError, ApiJson};
 use crate::locale::RequestLocale;
 use crate::query::{ApiQuery, ListQuery, PageResponse};
@@ -32,6 +32,14 @@ use crate::request_id::RequestId;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/system/users", get(list_users).post(create_user))
+        .route(
+            "/api/v1/system/users/role-options",
+            get(list_user_role_options),
+        )
+        .route(
+            "/api/v1/system/users/dept-options",
+            get(list_user_dept_options),
+        )
         .route(
             "/api/v1/system/users/{id}",
             get(get_user).put(update_user).delete(delete_user),
@@ -253,6 +261,8 @@ pub struct DepartmentDto {
     pub status: String,
     /// 系统内置。
     pub is_system: bool,
+    /// 当前操作者是否可维护该部门（数据范围 + 系统部门保护）。
+    pub manageable: bool,
     /// 版本。
     pub version: i64,
     /// 创建时间（毫秒）。
@@ -350,8 +360,10 @@ pub struct RoleDto {
     pub name_en: Option<String>,
     /// 排序。
     pub sort: i32,
-    /// 数据范围。
+    /// 数据可见性（数据范围）。
     pub data_scope: String,
+    /// 角色可见性：dept 本部门 / dept_and_children 部门及以下。
+    pub visibility: String,
     /// 状态。
     pub status: String,
     /// 系统内置。
@@ -390,9 +402,12 @@ pub struct RolePayload {
     /// 排序。
     #[serde(default)]
     pub sort: i32,
-    /// 数据范围。
+    /// 数据可见性（数据范围）。
     #[serde(default = "default_self_scope")]
     pub data_scope: String,
+    /// 角色可见性：dept 本部门 / dept_and_children 部门及以下；默认本部门。
+    #[serde(default = "default_role_visibility")]
+    pub visibility: String,
     /// 状态。
     #[serde(default = "default_active")]
     pub status: String,
@@ -658,6 +673,10 @@ fn default_self_scope() -> String {
     "self".to_owned()
 }
 
+fn default_role_visibility() -> String {
+    "dept".to_owned()
+}
+
 fn default_tag_type() -> String {
     "default".to_owned()
 }
@@ -830,6 +849,30 @@ fn validate_data_scope(
     }
 }
 
+/// 角色可见性只决定哪些部门能看到并使用该角色，与数据可见性无关。
+fn validate_role_visibility(
+    request_id: &RequestId,
+    locale: Locale,
+    value: &str,
+) -> Result<(), ApiError> {
+    if matches!(value, "dept" | "dept_and_children") {
+        Ok(())
+    } else {
+        Err(
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": "visibility" })),
+        )
+    }
+}
+
+/// 当前主体的角色查询范围：角色可见性与数据可见性的交集。
+fn role_query_scope(principal: &Principal, data_scope: DataScope) -> RoleQueryScope {
+    RoleQueryScope::new(
+        RoleVisibilityFilter::new(principal.is_super_admin(), principal.dept_id()),
+        data_scope,
+    )
+}
+
 fn user_dto(item: lingsense_store::SysUserListItem) -> UserDto {
     UserDto {
         id: item.user.id,
@@ -912,22 +955,22 @@ fn forbidden(request_id: &RequestId, locale: Locale, reason: &str) -> ApiError {
 )]
 pub async fn list_users(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     ApiQuery(query): ApiQuery<ListQuery>,
 ) -> Result<Json<PageResponse<UserDto>>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_READ)?;
     let page = query.page_params();
-    let visibility = principal.visibility();
     let filter = SysUserListFilter {
         keyword: query.filter("keyword").map(str::to_owned),
         status: query.filter("status").map(str::to_owned),
         dept_id: query.snowflake_filter(&request_id, locale, "deptId")?,
         page,
-        all_scope: visibility.all,
-        dept_scope_ids: visibility.dept_ids.clone(),
-        self_id: visibility.self_id,
+        data_scope,
     };
     let repo = SysUserRepository::new(&state.database, &scope(&principal));
     let (items, total) = repo
@@ -951,13 +994,20 @@ pub async fn list_users(
 )]
 pub async fn get_user(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
 ) -> Result<Json<UserDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_READ)?;
     let repo = SysUserRepository::new(&state.database, &scope(&principal));
+    repo.find_visible(id, &data_scope)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
     let detail = repo
         .detail(id)
         .await
@@ -976,7 +1026,10 @@ pub async fn get_user(
 )]
 pub async fn create_user(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     ApiJson(payload): ApiJson<CreateUserPayload>,
@@ -988,6 +1041,7 @@ pub async fn create_user(
     validate_status(&request_id, locale, &payload.status)?;
     let username = validate_username(&request_id, locale, &payload.username)?;
     let nickname = validate_name(&request_id, locale, &payload.nickname, "nickname", 80)?;
+    ensure_user_dept_in_scope(&data_scope, None, payload.dept_id, &request_id, locale)?;
     ensure_assignable_roles(&state, &principal, &payload.role_ids, &request_id, locale).await?;
     let password_hash = resolve_password(
         &state,
@@ -1036,6 +1090,89 @@ pub async fn create_user(
     Ok(Json(user_detail_dto(detail)))
 }
 
+/// 用户表单可分配的角色选项。
+///
+/// 与角色管理列表不同：这里只要求用户读权限，并按操作者授权过滤，
+/// 使拥有 `sys_user_create` / `sys_user_update` 但没有 `sys_role_read` 的账号
+/// 也能在用户表单中分配自己有权授予的角色。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/users/role-options",
+    tag = "system",
+    responses((status = 200, description = "可分配角色", body = Vec<RoleBrief>))
+)]
+pub async fn list_user_role_options(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+) -> Result<Json<Vec<RoleBrief>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_READ)?;
+    let repo = SysRoleRepository::new(&state.database, &scope(&principal));
+    let tools: Vec<String> = principal
+        .permissions()
+        .iter()
+        .map(|tool| tool.as_str().to_owned())
+        .collect();
+    let visibility = RoleVisibilityFilter::new(principal.is_super_admin(), principal.dept_id());
+    let roles = repo
+        .list_assignable(&visibility, &tools, principal.permissions().has_wildcard())
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    Ok(Json(
+        roles
+            .into_iter()
+            .map(|role| RoleBrief {
+                id: role.id,
+                code: role.code,
+                name: role.name,
+            })
+            .collect(),
+    ))
+}
+
+/// 用户表单与筛选用可用的部门选项。
+///
+/// 只返回当前主体数据范围内的部门；范围内部门的上级若不在范围内，
+/// `parentId` 置空，使前端可直接按多棵根树渲染。
+#[utoipa::path(
+    get,
+    path = "/api/v1/system/users/dept-options",
+    tag = "system",
+    responses((status = 200, description = "数据范围内的部门选项", body = Vec<DepartmentDto>))
+)]
+pub async fn list_user_dept_options(
+    State(state): State<AppState>,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+) -> Result<Json<Vec<DepartmentDto>>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_READ)?;
+    let repo = SysDepartmentRepository::new(&state.database, &scope(&principal));
+    let items = repo
+        .list_all()
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    let visible: std::collections::HashSet<SnowflakeId> = if data_scope.all {
+        items.iter().map(|item| item.id).collect()
+    } else {
+        data_scope.dept_ids.iter().copied().collect()
+    };
+    let options = items
+        .into_iter()
+        .filter_map(|item| {
+            let manageable = dept_manageable(&principal, &data_scope, &item);
+            let mut dto = department_dto(item, manageable);
+            dto.parent_id = scoped_parent(dto.id, dto.parent_id, &visible)?;
+            Some(dto)
+        })
+        .collect();
+    Ok(Json(options))
+}
+
 /// 更新用户。
 #[utoipa::path(
     put,
@@ -1047,7 +1184,10 @@ pub async fn create_user(
 )]
 pub async fn update_user(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
@@ -1056,7 +1196,7 @@ pub async fn update_user(
     require_permission(&request_id, locale, &principal, ToolCode::SYS_USER_UPDATE)?;
     let repo = SysUserRepository::new(&state.database, &scope(&principal));
     let target = repo
-        .find(id)
+        .find_visible(id, &data_scope)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?
         .ok_or_else(|| not_found(&request_id, locale))?;
@@ -1066,6 +1206,13 @@ pub async fn update_user(
     }
     validate_status(&request_id, locale, &payload.status)?;
     let nickname = validate_name(&request_id, locale, &payload.nickname, "nickname", 80)?;
+    ensure_user_dept_in_scope(
+        &data_scope,
+        target.dept_id,
+        payload.dept_id,
+        &request_id,
+        locale,
+    )?;
     ensure_assignable_roles(&state, &principal, &payload.role_ids, &request_id, locale).await?;
     let audit = audit(
         &principal,
@@ -1124,7 +1271,10 @@ pub async fn update_user(
 )]
 pub async fn update_user_status(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
@@ -1134,7 +1284,7 @@ pub async fn update_user_status(
     validate_status(&request_id, locale, &payload.status)?;
     let repo = SysUserRepository::new(&state.database, &scope(&principal));
     let target = repo
-        .find(id)
+        .find_visible(id, &data_scope)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?
         .ok_or_else(|| not_found(&request_id, locale))?;
@@ -1171,7 +1321,10 @@ pub async fn update_user_status(
 )]
 pub async fn reset_user_password(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
@@ -1185,7 +1338,7 @@ pub async fn reset_user_password(
     )?;
     let repo = SysUserRepository::new(&state.database, &scope(&principal));
     let target = repo
-        .find(id)
+        .find_visible(id, &data_scope)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?
         .ok_or_else(|| not_found(&request_id, locale))?;
@@ -1227,7 +1380,10 @@ pub async fn reset_user_password(
 )]
 pub async fn delete_user(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
@@ -1238,7 +1394,7 @@ pub async fn delete_user(
     }
     let repo = SysUserRepository::new(&state.database, &scope(&principal));
     let target = repo
-        .find(id)
+        .find_visible(id, &data_scope)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?
         .ok_or_else(|| not_found(&request_id, locale))?;
@@ -1363,7 +1519,7 @@ async fn revoke_user_sessions(state: &AppState, principal: &Principal, user_id: 
     }
 }
 
-fn department_dto(item: lingsense_store::SysDepartment) -> DepartmentDto {
+fn department_dto(item: lingsense_store::SysDepartment, manageable: bool) -> DepartmentDto {
     DepartmentDto {
         id: item.id,
         parent_id: item.parent_id,
@@ -1374,10 +1530,23 @@ fn department_dto(item: lingsense_store::SysDepartment) -> DepartmentDto {
         sort: item.sort,
         status: item.status,
         is_system: item.is_system,
+        manageable,
         version: item.version,
         created_at: to_millis(item.created_at),
         updated_at: to_millis(item.updated_at),
     }
+}
+
+/// 部门写范围：目标部门必须在数据范围内，系统部门仅超级管理员可维护。
+fn dept_manageable(
+    principal: &Principal,
+    data_scope: &DataScope,
+    item: &lingsense_store::SysDepartment,
+) -> bool {
+    if item.is_system && !principal.is_super_admin() {
+        return false;
+    }
+    data_scope.all || data_scope.dept_ids.contains(&item.id)
 }
 
 /// 部门列表（扁平，前端组树）。
@@ -1389,7 +1558,10 @@ fn department_dto(item: lingsense_store::SysDepartment) -> DepartmentDto {
 )]
 pub async fn list_departments(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
 ) -> Result<Json<Vec<DepartmentDto>>, ApiError> {
@@ -1399,7 +1571,15 @@ pub async fn list_departments(
         .list_all()
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
-    Ok(Json(items.into_iter().map(department_dto).collect()))
+    Ok(Json(
+        items
+            .into_iter()
+            .map(|item| {
+                let manageable = dept_manageable(&principal, &data_scope, &item);
+                department_dto(item, manageable)
+            })
+            .collect(),
+    ))
 }
 
 /// 新增部门。
@@ -1412,7 +1592,10 @@ pub async fn list_departments(
 )]
 pub async fn create_department(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     ApiJson(payload): ApiJson<DepartmentPayload>,
@@ -1441,11 +1624,13 @@ pub async fn create_department(
                 sort: payload.sort,
                 status: payload.status,
             },
+            &data_scope,
             &audit,
         )
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
-    Ok(Json(department_dto(created)))
+    let manageable = dept_manageable(&principal, &data_scope, &created);
+    Ok(Json(department_dto(created, manageable)))
 }
 
 /// 更新部门。
@@ -1459,7 +1644,10 @@ pub async fn create_department(
 )]
 pub async fn update_department(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
@@ -1468,6 +1656,19 @@ pub async fn update_department(
     require_permission(&request_id, locale, &principal, ToolCode::SYS_DEPT_UPDATE)?;
     validate_status(&request_id, locale, &payload.status)?;
     let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
+    let repo = SysDepartmentRepository::new(&state.database, &scope(&principal));
+    let target = repo
+        .find_visible(id, &data_scope)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    if target.is_system && !principal.is_super_admin() {
+        return Err(forbidden(
+            &request_id,
+            locale,
+            "system department protection",
+        ));
+    }
     let audit = audit(
         &principal,
         "system.dept.update",
@@ -1479,7 +1680,6 @@ pub async fn update_department(
             "status": payload.status.clone(),
         }),
     );
-    let repo = SysDepartmentRepository::new(&state.database, &scope(&principal));
     let result = repo
         .update(
             id,
@@ -1492,12 +1692,16 @@ pub async fn update_department(
                 sort: payload.sort,
                 status: payload.status,
             },
+            &data_scope,
             &audit,
         )
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
     match result {
-        WriteResult::Ok(item) => Ok(Json(department_dto(item))),
+        WriteResult::Ok(item) => {
+            let manageable = dept_manageable(&principal, &data_scope, &item);
+            Ok(Json(department_dto(item, manageable)))
+        }
         WriteResult::NotFound => Err(not_found(&request_id, locale)),
         WriteResult::Conflict => Err(conflict(&request_id, locale)),
     }
@@ -1513,21 +1717,28 @@ pub async fn update_department(
 )]
 pub async fn delete_department(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
 ) -> Result<Json<Value>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_DEPT_DELETE)?;
+    let repo = SysDepartmentRepository::new(&state.database, &scope(&principal));
+    repo.find_visible(id, &data_scope)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
     let audit = audit(
         &principal,
         "system.dept.delete",
         format!("department:{id}"),
         json!({}),
     );
-    let repo = SysDepartmentRepository::new(&state.database, &scope(&principal));
     let result = repo
-        .delete(id, &audit)
+        .delete(id, &data_scope, &audit)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
     match result {
@@ -1754,6 +1965,7 @@ fn role_dto(item: lingsense_store::SysRole) -> RoleDto {
         name_en: item.name_en,
         sort: item.sort,
         data_scope: item.data_scope,
+        visibility: item.visibility,
         status: item.status,
         is_system: item.is_system,
         version: item.version,
@@ -1779,7 +1991,10 @@ fn role_detail_dto(item: lingsense_store::SysRoleDetail) -> RoleDetailDto {
 )]
 pub async fn list_roles(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     ApiQuery(query): ApiQuery<ListQuery>,
@@ -1787,8 +2002,14 @@ pub async fn list_roles(
     require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_READ)?;
     let page = query.page_params();
     let repo = SysRoleRepository::new(&state.database, &scope(&principal));
+    let query_scope = role_query_scope(&principal, data_scope);
     let (items, total) = repo
-        .list(query.filter("keyword"), query.filter("status"), page)
+        .list(
+            query.filter("keyword"),
+            query.filter("status"),
+            &query_scope,
+            page,
+        )
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
     Ok(Json(PageResponse::new(
@@ -1807,14 +2028,17 @@ pub async fn list_roles(
 )]
 pub async fn list_all_roles(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
 ) -> Result<Json<Vec<RoleDto>>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_READ)?;
     let repo = SysRoleRepository::new(&state.database, &scope(&principal));
     let items = repo
-        .list_all()
+        .list_all(&role_query_scope(&principal, data_scope))
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
     Ok(Json(items.into_iter().map(role_dto).collect()))
@@ -1830,7 +2054,10 @@ pub async fn list_all_roles(
 )]
 pub async fn get_role(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
@@ -1838,7 +2065,7 @@ pub async fn get_role(
     require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_READ)?;
     let repo = SysRoleRepository::new(&state.database, &scope(&principal));
     let detail = repo
-        .detail(id)
+        .detail(id, &role_query_scope(&principal, data_scope))
         .await
         .map_err(|error| map_store(&request_id, locale, error))?
         .ok_or_else(|| not_found(&request_id, locale))?;
@@ -1864,6 +2091,7 @@ pub async fn create_role(
     validate_code(&request_id, locale, &payload.code, "code", 32, false)?;
     validate_status(&request_id, locale, &payload.status)?;
     validate_data_scope(&request_id, locale, &payload.data_scope)?;
+    validate_role_visibility(&request_id, locale, &payload.visibility)?;
     ensure_data_scope_allowed(&principal, &payload.data_scope, &[], &request_id, locale)?;
     let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
     let audit = audit(
@@ -1874,6 +2102,7 @@ pub async fn create_role(
             "code": payload.code.clone(),
             "name": name.clone(),
             "dataScope": payload.data_scope.clone(),
+            "visibility": payload.visibility.clone(),
         }),
     );
     let repo = SysRoleRepository::new(&state.database, &scope(&principal));
@@ -1885,6 +2114,7 @@ pub async fn create_role(
                 name_en: payload.name_en,
                 sort: payload.sort,
                 data_scope: payload.data_scope,
+                visibility: payload.visibility,
                 status: payload.status,
             },
             &audit,
@@ -1905,7 +2135,10 @@ pub async fn create_role(
 )]
 pub async fn update_role(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
@@ -1914,7 +2147,7 @@ pub async fn update_role(
     require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_UPDATE)?;
     let repo = SysRoleRepository::new(&state.database, &scope(&principal));
     let role = repo
-        .find(id)
+        .find_visible(id, &role_query_scope(&principal, data_scope))
         .await
         .map_err(|error| map_store(&request_id, locale, error))?
         .ok_or_else(|| not_found(&request_id, locale))?;
@@ -1922,6 +2155,7 @@ pub async fn update_role(
     validate_code(&request_id, locale, &payload.code, "code", 32, false)?;
     validate_status(&request_id, locale, &payload.status)?;
     validate_data_scope(&request_id, locale, &payload.data_scope)?;
+    validate_role_visibility(&request_id, locale, &payload.visibility)?;
     ensure_data_scope_allowed(&principal, &payload.data_scope, &[], &request_id, locale)?;
     let name = validate_name(&request_id, locale, &payload.name, "name", 80)?;
     let audit = audit(
@@ -1931,6 +2165,7 @@ pub async fn update_role(
         json!({
             "name": name.clone(),
             "dataScope": payload.data_scope.clone(),
+            "visibility": payload.visibility.clone(),
             "status": payload.status.clone(),
         }),
     );
@@ -1944,6 +2179,7 @@ pub async fn update_role(
                 name_en: payload.name_en,
                 sort: payload.sort,
                 data_scope: payload.data_scope,
+                visibility: payload.visibility,
                 status: payload.status,
             },
             &audit,
@@ -1968,7 +2204,10 @@ pub async fn update_role(
 )]
 pub async fn grant_role(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
@@ -1985,7 +2224,7 @@ pub async fn grant_role(
     )?;
     let repo = SysRoleRepository::new(&state.database, &scope(&principal));
     let role = repo
-        .find(id)
+        .find_visible(id, &role_query_scope(&principal, data_scope))
         .await
         .map_err(|error| map_store(&request_id, locale, error))?
         .ok_or_else(|| not_found(&request_id, locale))?;
@@ -2031,7 +2270,10 @@ pub async fn grant_role(
 )]
 pub async fn delete_role(
     State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
+    ScopedPrincipal {
+        principal,
+        data_scope,
+    }: ScopedPrincipal,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     Path(id): Path<SnowflakeId>,
@@ -2039,7 +2281,7 @@ pub async fn delete_role(
     require_permission(&request_id, locale, &principal, ToolCode::SYS_ROLE_DELETE)?;
     let repo = SysRoleRepository::new(&state.database, &scope(&principal));
     let role = repo
-        .find(id)
+        .find_visible(id, &role_query_scope(&principal, data_scope))
         .await
         .map_err(|error| map_store(&request_id, locale, error))?
         .ok_or_else(|| not_found(&request_id, locale))?;
@@ -2069,6 +2311,17 @@ fn ensure_role_mutable(
 ) -> Result<(), ApiError> {
     if role.is_system && !principal.is_super_admin() {
         return Err(forbidden(request_id, locale, "system role protection"));
+    }
+    // 共享给下级的角色只允许归属部门维护，避免下级改动影响兄弟部门。
+    if !principal.is_super_admin()
+        && role.created_dept_id.is_some()
+        && role.created_dept_id != principal.dept_id()
+    {
+        return Err(forbidden(
+            request_id,
+            locale,
+            "role belongs to another department",
+        ));
     }
     Ok(())
 }
@@ -2110,6 +2363,41 @@ fn ensure_data_scope_allowed(
         ));
     }
     Ok(())
+}
+
+/// 部门选项的范围裁剪：不可见时返回 `None`；父级不可见时上提为根节点。
+fn scoped_parent(
+    id: SnowflakeId,
+    parent_id: Option<SnowflakeId>,
+    visible: &std::collections::HashSet<SnowflakeId>,
+) -> Option<Option<SnowflakeId>> {
+    if !visible.contains(&id) {
+        return None;
+    }
+    Some(parent_id.filter(|parent| visible.contains(parent)))
+}
+
+/// 写用户时的部门范围校验：目标部门变化后必须落在操作者数据范围内。
+///
+/// 未挂部门（`None`）不追加限制；部门未变化时直接放行，避免「仅本人」范围
+/// 的账号连维护自身资料都被拦截。
+fn ensure_user_dept_in_scope(
+    data_scope: &DataScope,
+    current_dept_id: Option<SnowflakeId>,
+    next_dept_id: Option<SnowflakeId>,
+    request_id: &RequestId,
+    locale: Locale,
+) -> Result<(), ApiError> {
+    if data_scope.all || next_dept_id == current_dept_id {
+        return Ok(());
+    }
+    let Some(dept_id) = next_dept_id else {
+        return Ok(());
+    };
+    if data_scope.dept_ids.contains(&dept_id) {
+        return Ok(());
+    }
+    Err(forbidden(request_id, locale, "department exceeds actor"))
 }
 
 async fn ensure_grant_subset(
@@ -2931,5 +3219,99 @@ fn menu_input(payload: MenuPayload) -> SysMenuInput {
         visible: payload.visible,
         status: payload.status,
         keep_alive: payload.keep_alive,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lingsense_core::i18n::Locale;
+
+    fn scope(dept_ids: &[i64]) -> DataScope {
+        DataScope::new(
+            false,
+            dept_ids
+                .iter()
+                .map(|id| SnowflakeId::from_raw(*id))
+                .collect(),
+            None,
+        )
+    }
+
+    #[test]
+    fn user_dept_scope_allows_in_scope_and_unchanged() {
+        let request_id = RequestId("test".to_owned());
+        let locale = Locale::ZhCn;
+        let in_scope = scope(&[10]);
+        let cases = [
+            (None, Some(SnowflakeId::from_raw(10))),
+            (
+                Some(SnowflakeId::from_raw(99)),
+                Some(SnowflakeId::from_raw(99)),
+            ),
+            (None, None),
+        ];
+        for (current, next) in cases {
+            assert!(
+                ensure_user_dept_in_scope(&in_scope, current, next, &request_id, locale).is_ok()
+            );
+        }
+        assert!(
+            ensure_user_dept_in_scope(
+                &DataScope::unrestricted(),
+                None,
+                Some(SnowflakeId::from_raw(99)),
+                &request_id,
+                locale,
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn user_dept_scope_rejects_out_of_scope_department() {
+        let request_id = RequestId("test".to_owned());
+        let locale = Locale::ZhCn;
+        let error = ensure_user_dept_in_scope(
+            &scope(&[10]),
+            None,
+            Some(SnowflakeId::from_raw(11)),
+            &request_id,
+            locale,
+        )
+        .expect_err("out of scope department must be rejected");
+        assert_eq!(error.0.code, 403);
+        assert_eq!(error.0.error_code, ErrorCode::Forbidden);
+        let reason = error
+            .0
+            .details
+            .as_ref()
+            .and_then(|details| details.get("reason"))
+            .and_then(|reason| reason.as_str());
+        assert_eq!(reason, Some("department exceeds actor"));
+    }
+
+    #[test]
+    fn dept_options_hide_out_of_scope_and_reroot_children() {
+        let visible: std::collections::HashSet<_> =
+            [1, 2].into_iter().map(SnowflakeId::from_raw).collect();
+        let hidden = scoped_parent(SnowflakeId::from_raw(3), None, &visible);
+        assert_eq!(hidden, None, "范围外部门不应出现在选项里");
+        let rerooted = scoped_parent(
+            SnowflakeId::from_raw(2),
+            Some(SnowflakeId::from_raw(9)),
+            &visible,
+        );
+        assert_eq!(rerooted, Some(None), "父级不在范围内时，节点上提为根");
+        let kept = scoped_parent(
+            SnowflakeId::from_raw(2),
+            Some(SnowflakeId::from_raw(1)),
+            &visible,
+        );
+        assert_eq!(
+            kept,
+            Some(Some(SnowflakeId::from_raw(1))),
+            "父级在范围内时保持树形"
+        );
     }
 }

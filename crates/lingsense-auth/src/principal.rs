@@ -108,14 +108,22 @@ impl ToolCode {
     pub const SYS_PACKAGE_PUBLISH: Self = Self(Cow::Borrowed("sys_package_publish"));
     /// 查看审计日志。
     pub const SYS_AUDIT_READ: Self = Self(Cow::Borrowed("sys_audit_read"));
+    /// 查看登录日志。
+    pub const SYS_LOGIN_READ: Self = Self(Cow::Borrowed("sys_login_read"));
     /// 查看平台状态。
     pub const SYS_STATUS_READ: Self = Self(Cow::Borrowed("sys_status_read"));
     /// 使用模型对话通道。
     pub const SYS_CHAT_USE: Self = Self(Cow::Borrowed("sys_chat_use"));
+    /// 查看在线会话。
+    pub const SYS_ONLINE_READ: Self = Self(Cow::Borrowed("sys_online_read"));
+    /// 强制下线在线会话。
+    pub const SYS_ONLINE_KICK: Self = Self(Cow::Borrowed("sys_online_kick"));
     /// 查看与下载文件。
     pub const SYS_FILE_READ: Self = Self(Cow::Borrowed("sys_file_read"));
     /// 上传文件。
     pub const SYS_FILE_UPLOAD: Self = Self(Cow::Borrowed("sys_file_upload"));
+    /// 删除文件。
+    pub const SYS_FILE_DELETE: Self = Self(Cow::Borrowed("sys_file_delete"));
     /// 新建文件目录。
     pub const SYS_FILE_FOLDER_CREATE: Self = Self(Cow::Borrowed("sys_file_folder_create"));
 

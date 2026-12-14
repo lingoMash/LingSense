@@ -21,8 +21,8 @@ function standardizedRoutes(route: AppRoute.RowRoute[]) {
 export function createRoutes(routes: AppRoute.RowRoute[]) {
   const { hasPermission } = usePermission()
 
-  // 登录后默认落地到首个可见页面，避免固定首页对自定义角色不可见
-  const firstPagePath = routes.find(route => route.menuType === 'page' && !route.hide)?.path ?? '/'
+  // 登录后默认落地到首个可见页面；没有任何可见页面时落到 403，避免根路径重定向自循环
+  const firstPagePath = routes.find(route => route.menuType === 'page' && !route.hide)?.path ?? '/403'
 
   // Structure the meta field
   let resultRouter = standardizedRoutes(routes)

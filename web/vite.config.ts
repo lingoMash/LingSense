@@ -7,7 +7,7 @@ export default defineConfig(({ mode }) => {
   // 根据当前工作目录中的 `mode` 加载 .env 文件
   const env = loadEnv(mode, __dirname, '') as ImportMetaEnv
   // 开发期把同源请求转发到 LingSense 后端；生产由 Rust 单二进制同源提供（PLAN §8.5）
-  const proxyTarget = env.VITE_API_TARGET || 'http://127.0.0.1:8080'
+  const proxyTarget = env.VITE_API_TARGET || 'http://127.0.0.1:8088'
   const proxyPrefixes = ['/api', '/healthz', '/readyz', '/spike', '/metrics', '/api-docs']
 
   return {

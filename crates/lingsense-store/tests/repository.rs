@@ -8,9 +8,11 @@ use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
 use lingsense_core::page::PageParams;
 use lingsense_store::{
-    Database, FileWrite, PgScriptKv, SysAuditEntry, SysAuditRepository, SysFileInput,
-    SysFileRepository, SysToolKvRepository, SysUserInput, SysUserRepository, SysUserUpdate,
-    SysWorkspaceRepository, WorkspaceScope,
+    DataScope, Database, FileWrite, PgScriptKv, RoleQueryScope, RoleVisibilityFilter,
+    SysAuditEntry, SysAuditFilter, SysAuditRepository, SysDepartmentInput, SysDepartmentRepository,
+    SysFileInput, SysFileRepository, SysLoginLogEntry, SysLoginLogFilter, SysLoginLogRepository,
+    SysRoleRepository, SysToolKvRepository, SysUserInput, SysUserListFilter, SysUserRepository,
+    SysUserUpdate, SysWorkspaceRepository, WorkspaceScope, WriteResult,
 };
 use serde_json::json;
 use sqlx::Connection;
@@ -594,6 +596,23 @@ async fn file_repository_deduplicates_by_hash_within_workspace() {
         .expect("应能按 hash 找到文件");
     assert_eq!(found.id, created.id);
 
+    let deleted = repository
+        .delete_file(created.id, &audit)
+        .await
+        .expect("删除文件失败");
+    let WriteResult::Ok(deleted) = deleted else {
+        panic!("删除应命中已存在文件");
+    };
+    assert_eq!(deleted.object_key, created.object_key);
+    assert!(
+        repository
+            .find_file(created.id)
+            .await
+            .expect("读取文件失败")
+            .is_none(),
+        "删除后不应再能读到文件"
+    );
+
     let mut connection = sqlx::PgConnection::connect(&url)
         .await
         .expect("直连 PostgreSQL 失败");
@@ -614,4 +633,847 @@ async fn file_repository_deduplicates_by_hash_within_workspace() {
         .execute(&mut connection)
         .await
         .expect("清理审计失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn role_queries_combine_visibility_and_data_scope() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let workspace_id = next_id();
+    let root_dept = next_id();
+    let child_dept = next_id();
+    let sibling_dept = next_id();
+    let root_user = next_id();
+    let child_user = next_id();
+    let sibling_user = next_id();
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, $2)")
+        .bind(workspace_id.as_i64())
+        .bind("role-query-scope-test")
+        .execute(&mut connection)
+        .await
+        .expect("创建测试工作区失败");
+
+    let departments = vec![
+        (root_dept, None, String::new(), "总部"),
+        (child_dept, Some(root_dept), root_dept.to_string(), "研发部"),
+        (
+            sibling_dept,
+            Some(root_dept),
+            root_dept.to_string(),
+            "市场部",
+        ),
+    ];
+    for (id, parent, ancestors, name) in departments {
+        sqlx::query(
+            "INSERT INTO sys_departments
+                 (id, workspace_id, parent_id, ancestors, dept_type, name, sort, status, is_system)
+             VALUES ($1, $2, $3, $4, 'department', $5, 0, 'active', false)",
+        )
+        .bind(id.as_i64())
+        .bind(workspace_id.as_i64())
+        .bind(parent.map(SnowflakeId::as_i64))
+        .bind(&ancestors)
+        .bind(name)
+        .execute(&mut connection)
+        .await
+        .expect("写入测试部门失败");
+    }
+
+    for (user_id, dept_id) in [
+        (root_user, root_dept),
+        (child_user, child_dept),
+        (sibling_user, sibling_dept),
+    ] {
+        sqlx::query(
+            "INSERT INTO sys_users (id, username, nickname, password_hash, dept_id)
+             VALUES ($1, $2, '角色范围用户', 'test', $3)",
+        )
+        .bind(user_id.as_i64())
+        .bind(format!("role{user_id}"))
+        .bind(dept_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("写入测试用户失败");
+    }
+
+    let roles = vec![
+        (
+            "vis_root_only",
+            "总部专属",
+            Some(root_dept),
+            "dept",
+            Some(root_user),
+            false,
+        ),
+        (
+            "vis_root_shared",
+            "总部及以下",
+            Some(root_dept),
+            "dept_and_children",
+            Some(root_user),
+            false,
+        ),
+        (
+            "vis_child_own",
+            "研发部角色",
+            Some(child_dept),
+            "dept",
+            Some(root_user),
+            false,
+        ),
+        (
+            "vis_sibling",
+            "市场部共享",
+            Some(sibling_dept),
+            "dept_and_children",
+            Some(sibling_user),
+            false,
+        ),
+        (
+            "vis_global",
+            "全局角色",
+            None,
+            "dept",
+            Some(child_user),
+            false,
+        ),
+        (
+            "vis_system",
+            "系统内置",
+            Some(root_dept),
+            "dept_and_children",
+            None,
+            true,
+        ),
+    ];
+    for (code, name, dept_id, visibility, created_by, is_system) in roles {
+        sqlx::query(
+            "INSERT INTO sys_roles
+                 (id, workspace_id, code, name, sort, data_scope, visibility, created_dept_id,
+                  created_by, status, is_system, version)
+             VALUES ($1, $2, $3, $4, 0, 'self', $5, $6, $7, 'active', $8, 1)",
+        )
+        .bind(next_id().as_i64())
+        .bind(workspace_id.as_i64())
+        .bind(code)
+        .bind(name)
+        .bind(visibility)
+        .bind(dept_id.map(SnowflakeId::as_i64))
+        .bind(created_by.map(SnowflakeId::as_i64))
+        .bind(is_system)
+        .execute(&mut connection)
+        .await
+        .expect("写入测试角色失败");
+    }
+
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysRoleRepository::new(&database, &scope);
+    let page = PageParams::new(Some(1), Some(50));
+    let child_visibility = RoleVisibilityFilter::new(false, Some(child_dept));
+
+    // 角色可见性放行上级共享角色，但数据范围只含研发部与本人：共享角色被收窄。
+    let child_scope = RoleQueryScope::new(
+        child_visibility.clone(),
+        DataScope::new(false, vec![child_dept], Some(child_user)),
+    );
+    let (child_items, child_total) = repository
+        .list(None, None, &child_scope, page)
+        .await
+        .expect("按研发部查询角色失败");
+    assert_eq!(
+        child_total, 3,
+        "研发部应看到本部门角色、本人创建角色与系统内置角色"
+    );
+    assert_eq!(
+        child_items
+            .iter()
+            .map(|role| role.code.as_str())
+            .collect::<Vec<_>>(),
+        vec!["vis_child_own", "vis_global", "vis_system"]
+    );
+    assert_eq!(
+        repository
+            .list_all(&child_scope)
+            .await
+            .expect("读取研发部角色选项失败")
+            .len(),
+        3
+    );
+
+    // 仅部门范围：本人创建但部门为空的角色不可见。
+    let dept_only = RoleQueryScope::new(
+        child_visibility.clone(),
+        DataScope::new(false, vec![child_dept], None),
+    );
+    let (dept_items, dept_total) = repository
+        .list(None, None, &dept_only, page)
+        .await
+        .expect("按研发部部门范围查询角色失败");
+    assert_eq!(dept_total, 2);
+    assert_eq!(
+        dept_items
+            .iter()
+            .map(|role| role.code.as_str())
+            .collect::<Vec<_>>(),
+        vec!["vis_child_own", "vis_system"]
+    );
+
+    // 仅本人范围：本部门角色不可见，仅本人创建与系统内置可见。
+    let self_only = RoleQueryScope::new(
+        child_visibility.clone(),
+        DataScope::new(false, Vec::new(), Some(child_user)),
+    );
+    let (self_items, self_total) = repository
+        .list(None, None, &self_only, page)
+        .await
+        .expect("按本人范围查询角色失败");
+    assert_eq!(self_total, 2);
+    assert_eq!(
+        self_items
+            .iter()
+            .map(|role| role.code.as_str())
+            .collect::<Vec<_>>(),
+        vec!["vis_global", "vis_system"]
+    );
+
+    let (all_items, all_total) = repository
+        .list(None, None, &RoleQueryScope::unrestricted(), page)
+        .await
+        .expect("超管查询角色失败");
+    assert_eq!(all_total, 6);
+    assert_eq!(all_items.len(), 6);
+
+    let role_id = |code: &str| {
+        all_items
+            .iter()
+            .find(|role| role.code == code)
+            .map(|role| role.id)
+            .expect("测试角色应存在")
+    };
+    assert!(
+        repository
+            .find_visible(role_id("vis_root_shared"), &child_scope)
+            .await
+            .expect("研发部读取共享角色失败")
+            .is_none(),
+        "数据范围外的上级共享角色不应可见"
+    );
+    assert!(
+        repository
+            .find_visible(role_id("vis_child_own"), &dept_only)
+            .await
+            .expect("研发部读取本部门角色失败")
+            .is_some(),
+        "数据范围内的本部门角色应可见"
+    );
+    assert!(
+        repository
+            .find_visible(role_id("vis_sibling"), &child_scope)
+            .await
+            .expect("研发部读取市场部角色失败")
+            .is_none(),
+        "角色可见性外的兄弟部门角色不应可见"
+    );
+
+    sqlx::query("DELETE FROM sys_roles WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试角色失败");
+    sqlx::query("DELETE FROM sys_users WHERE id = ANY($1)")
+        .bind(vec![
+            root_user.as_i64(),
+            child_user.as_i64(),
+            sibling_user.as_i64(),
+        ])
+        .execute(&mut connection)
+        .await
+        .expect("清理测试用户失败");
+    sqlx::query("DELETE FROM sys_departments WHERE workspace_id = $1 AND parent_id IS NOT NULL")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理子部门失败");
+    sqlx::query("DELETE FROM sys_departments WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理根部门失败");
+    sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试工作区失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn user_data_scope_filters_list_and_by_id_reads() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let workspace_id = next_id();
+    let root_dept = next_id();
+    let child_dept = next_id();
+    let sibling_dept = next_id();
+    let root_user = next_id();
+    let child_user = next_id();
+    let sibling_user = next_id();
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, $2)")
+        .bind(workspace_id.as_i64())
+        .bind("user-data-scope-test")
+        .execute(&mut connection)
+        .await
+        .expect("创建测试工作区失败");
+
+    let departments = vec![
+        (root_dept, None, String::new(), "总部"),
+        (child_dept, Some(root_dept), root_dept.to_string(), "研发部"),
+        (
+            sibling_dept,
+            Some(root_dept),
+            root_dept.to_string(),
+            "市场部",
+        ),
+    ];
+    for (id, parent, ancestors, name) in departments {
+        sqlx::query(
+            "INSERT INTO sys_departments
+                 (id, workspace_id, parent_id, ancestors, dept_type, name, sort, status, is_system)
+             VALUES ($1, $2, $3, $4, 'department', $5, 0, 'active', false)",
+        )
+        .bind(id.as_i64())
+        .bind(workspace_id.as_i64())
+        .bind(parent.map(SnowflakeId::as_i64))
+        .bind(&ancestors)
+        .bind(name)
+        .execute(&mut connection)
+        .await
+        .expect("写入测试部门失败");
+    }
+
+    for (user_id, dept_id) in [
+        (root_user, root_dept),
+        (child_user, child_dept),
+        (sibling_user, sibling_dept),
+    ] {
+        sqlx::query(
+            "INSERT INTO sys_users (id, username, nickname, password_hash, dept_id)
+             VALUES ($1, $2, '数据范围用户', 'test', $3)",
+        )
+        .bind(user_id.as_i64())
+        .bind(format!("scope{user_id}"))
+        .bind(dept_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("写入测试用户失败");
+        sqlx::query("INSERT INTO sys_memberships (workspace_id, user_id) VALUES ($1, $2)")
+            .bind(workspace_id.as_i64())
+            .bind(user_id.as_i64())
+            .execute(&mut connection)
+            .await
+            .expect("写入成员关系失败");
+    }
+
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysUserRepository::new(&database, &scope);
+    let page = PageParams::new(Some(1), Some(20));
+
+    // 部门范围 + 本人：研发部用户与本人可见，兄弟部门不可见。
+    let filter = SysUserListFilter {
+        keyword: None,
+        status: None,
+        dept_id: None,
+        page,
+        data_scope: DataScope::new(false, vec![child_dept], Some(root_user)),
+    };
+    let (items, total) = repository
+        .list(&filter)
+        .await
+        .expect("查询数据范围用户失败");
+    assert_eq!(total, 2);
+    let visible_ids: Vec<SnowflakeId> = items.iter().map(|item| item.user.id).collect();
+    assert!(visible_ids.contains(&root_user), "本人范围应可见");
+    assert!(visible_ids.contains(&child_user), "本部门范围应可见");
+    assert!(!visible_ids.contains(&sibling_user), "兄弟部门不应可见");
+
+    // 不含本人的部门范围：按 ID 读取他人应视为不存在。
+    let dept_only = DataScope::new(false, vec![child_dept], None);
+    assert!(
+        repository
+            .find_visible(root_user, &dept_only)
+            .await
+            .expect("读取本人用户失败")
+            .is_none(),
+        "部门范围不应包含范围外的本人"
+    );
+    assert!(
+        repository
+            .find_visible(child_user, &dept_only)
+            .await
+            .expect("读取本部门用户失败")
+            .is_some(),
+        "部门范围应包含本部门用户"
+    );
+
+    // 全部数据范围：全量可见。
+    let (all_items, all_total) = repository
+        .list(&SysUserListFilter {
+            keyword: None,
+            status: None,
+            dept_id: None,
+            page,
+            data_scope: DataScope::unrestricted(),
+        })
+        .await
+        .expect("查询全部数据范围失败");
+    assert_eq!(all_total, 3);
+    assert_eq!(all_items.len(), 3);
+
+    sqlx::query("DELETE FROM sys_memberships WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理成员关系失败");
+    sqlx::query("DELETE FROM sys_users WHERE id = ANY($1)")
+        .bind(vec![
+            root_user.as_i64(),
+            child_user.as_i64(),
+            sibling_user.as_i64(),
+        ])
+        .execute(&mut connection)
+        .await
+        .expect("清理测试用户失败");
+    sqlx::query("DELETE FROM sys_departments WHERE workspace_id = $1 AND parent_id IS NOT NULL")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理子部门失败");
+    sqlx::query("DELETE FROM sys_departments WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理根部门失败");
+    sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试工作区失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn department_writes_respect_data_scope() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let workspace_id = next_id();
+    let root_dept = next_id();
+    let child_dept = next_id();
+    let grandchild_dept = next_id();
+    let sibling_dept = next_id();
+    let dict_type = next_id();
+    let dict_item = next_id();
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, $2)")
+        .bind(workspace_id.as_i64())
+        .bind("department-data-scope-test")
+        .execute(&mut connection)
+        .await
+        .expect("创建测试工作区失败");
+    sqlx::query(
+        "INSERT INTO sys_dict_types (id, workspace_id, code, name)
+         VALUES ($1, $2, 'sys_dept_type', '部门类型')",
+    )
+    .bind(dict_type.as_i64())
+    .bind(workspace_id.as_i64())
+    .execute(&mut connection)
+    .await
+    .expect("写入部门类型字典失败");
+    sqlx::query(
+        "INSERT INTO sys_dict_items (id, workspace_id, type_id, label, value)
+         VALUES ($1, $2, $3, '部门', 'department')",
+    )
+    .bind(dict_item.as_i64())
+    .bind(workspace_id.as_i64())
+    .bind(dict_type.as_i64())
+    .execute(&mut connection)
+    .await
+    .expect("写入部门类型字典项失败");
+
+    let departments = vec![
+        (root_dept, None, String::new(), "总部"),
+        (child_dept, Some(root_dept), root_dept.to_string(), "研发部"),
+        (
+            grandchild_dept,
+            Some(child_dept),
+            format!("{},{}", root_dept, child_dept),
+            "研发一组",
+        ),
+        (
+            sibling_dept,
+            Some(root_dept),
+            root_dept.to_string(),
+            "市场部",
+        ),
+    ];
+    for (id, parent, ancestors, name) in departments {
+        sqlx::query(
+            "INSERT INTO sys_departments
+                 (id, workspace_id, parent_id, ancestors, dept_type, name, sort, status, is_system)
+             VALUES ($1, $2, $3, $4, 'department', $5, 0, 'active', false)",
+        )
+        .bind(id.as_i64())
+        .bind(workspace_id.as_i64())
+        .bind(parent.map(SnowflakeId::as_i64))
+        .bind(&ancestors)
+        .bind(name)
+        .execute(&mut connection)
+        .await
+        .expect("写入测试部门失败");
+    }
+
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysDepartmentRepository::new(&database, &scope);
+    let audit = SysAuditEntry::new("test", "test.department.scope");
+    let child_scope = DataScope::new(false, vec![child_dept], None);
+    let input = |name: &str, parent: Option<SnowflakeId>| SysDepartmentInput {
+        parent_id: parent,
+        dept_type: "department".to_owned(),
+        name: name.to_owned(),
+        name_en: None,
+        sort: 10,
+        status: "active".to_owned(),
+    };
+
+    // 读：范围外的部门视为不存在。
+    assert!(
+        repository
+            .find_visible(sibling_dept, &child_scope)
+            .await
+            .expect("读取兄弟部门失败")
+            .is_none()
+    );
+    assert!(
+        repository
+            .find_visible(child_dept, &child_scope)
+            .await
+            .expect("读取本部门失败")
+            .is_some()
+    );
+
+    // 写：范围外的改名与删除视为不存在，数据不变。
+    let outside = repository
+        .update(
+            sibling_dept,
+            1,
+            input("市场部-越权", Some(root_dept)),
+            &child_scope,
+            &audit,
+        )
+        .await
+        .expect("范围外更新不应报存储错误");
+    assert!(matches!(outside, WriteResult::NotFound));
+    let outside_delete = repository
+        .delete(sibling_dept, &child_scope, &audit)
+        .await
+        .expect("范围外删除不应报存储错误");
+    assert!(matches!(outside_delete, WriteResult::NotFound));
+
+    // 范围内改名成功；父级不变时不要求父级在范围内。
+    let WriteResult::Ok(renamed) = repository
+        .update(
+            child_dept,
+            1,
+            input("研发部-改名", Some(root_dept)),
+            &child_scope,
+            &audit,
+        )
+        .await
+        .expect("范围内更新失败")
+    else {
+        panic!("范围内改名应成功");
+    };
+    assert_eq!(renamed.name, "研发部-改名");
+
+    // 移动：目标子树或新父级越界都拒绝。
+    let move_to_root = repository
+        .update(
+            renamed.id,
+            renamed.version,
+            input("研发部-改名", None),
+            &child_scope,
+            &audit,
+        )
+        .await;
+    assert!(matches!(
+        move_to_root,
+        Err(lingsense_store::StoreError::Forbidden(_))
+    ));
+    let move_out = repository
+        .update(
+            renamed.id,
+            renamed.version,
+            input("研发部-改名", Some(sibling_dept)),
+            &child_scope,
+            &audit,
+        )
+        .await;
+    assert!(matches!(
+        move_out,
+        Err(lingsense_store::StoreError::Forbidden(_))
+    ));
+
+    // 新建：父级越界或创建根部门都拒绝。
+    let create_out = repository
+        .create(input("越权新建", Some(sibling_dept)), &child_scope, &audit)
+        .await;
+    assert!(matches!(
+        create_out,
+        Err(lingsense_store::StoreError::Forbidden(_))
+    ));
+    let create_root = repository
+        .create(input("越权根部门", None), &child_scope, &audit)
+        .await;
+    assert!(matches!(
+        create_root,
+        Err(lingsense_store::StoreError::Forbidden(_))
+    ));
+
+    // 范围内新建成功。
+    let created = repository
+        .create(
+            input("研发一组-新建", Some(child_dept)),
+            &child_scope,
+            &audit,
+        )
+        .await
+        .expect("范围内新建失败");
+    assert_eq!(created.parent_id, Some(child_dept));
+
+    // 全部范围不受限制。
+    let unrestricted = DataScope::unrestricted();
+    let all_update = repository
+        .update(
+            sibling_dept,
+            1,
+            input("市场部-改名", Some(root_dept)),
+            &unrestricted,
+            &audit,
+        )
+        .await
+        .expect("全部范围更新失败");
+    assert!(matches!(all_update, WriteResult::Ok(_)));
+
+    sqlx::query("DELETE FROM sys_audit_logs WHERE action = $1")
+        .bind("test.department.scope")
+        .execute(&mut connection)
+        .await
+        .expect("清理审计失败");
+    for _ in 0..8 {
+        let deleted = sqlx::query(
+            "DELETE FROM sys_departments AS dept
+             WHERE dept.workspace_id = $1
+               AND NOT EXISTS (
+                   SELECT 1 FROM sys_departments AS child WHERE child.parent_id = dept.id
+               )",
+        )
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理部门失败");
+        if deleted.rows_affected() == 0 {
+            break;
+        }
+    }
+    sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试工作区失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn login_log_repository_records_and_filters_by_scope() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let workspace_id = next_id();
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, $2)")
+        .bind(workspace_id.as_i64())
+        .bind("login-log-test")
+        .execute(&mut connection)
+        .await
+        .expect("创建测试工作区失败");
+
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysLoginLogRepository::new(&database, &scope);
+    let marker = format!("login-{}", next_id());
+
+    let success_id = repository
+        .record(SysLoginLogEntry::success(&marker).with_client(
+            Some("203.0.113.9".to_owned()),
+            Some("test-agent".to_owned()),
+            Some("req-1".to_owned()),
+        ))
+        .await
+        .expect("写入成功登录失败");
+    let failure_id =
+        repository
+            .record(
+                SysLoginLogEntry::failure(format!("{marker}-missing"), "user_not_found")
+                    .with_client(Some("203.0.113.10".to_owned()), None, None),
+            )
+            .await
+            .expect("写入失败登录失败");
+
+    let filter = SysLoginLogFilter {
+        keyword: Some(marker.clone()),
+        ..Default::default()
+    };
+    let (items, total) = repository
+        .list(&filter, PageParams::new(Some(1), Some(10)))
+        .await
+        .expect("查询登录日志失败");
+    assert_eq!(total, 2);
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().any(|item| item.success));
+    assert!(items.iter().any(|item| !item.success));
+
+    let (failed, failed_total) = repository
+        .list(
+            &SysLoginLogFilter {
+                success: Some(false),
+                ..filter.clone()
+            },
+            PageParams::new(None, None),
+        )
+        .await
+        .expect("按结果筛选失败");
+    assert_eq!(failed_total, 1);
+    assert_eq!(failed[0].reason.as_deref(), Some("user_not_found"));
+    assert_eq!(failed[0].ip.as_deref(), Some("203.0.113.10"));
+
+    let default_repository = SysLoginLogRepository::new(&database, &WorkspaceScope::bootstrap());
+    let (default_items, default_total) = default_repository
+        .list(&filter, PageParams::new(None, None))
+        .await
+        .expect("读取默认工作区登录日志失败");
+    assert_eq!(default_total, 0, "默认工作区不应读到测试工作区登录日志");
+    assert!(default_items.is_empty());
+
+    sqlx::query("DELETE FROM sys_login_logs WHERE id = ANY($1)")
+        .bind(vec![success_id.as_i64(), failure_id.as_i64()])
+        .execute(&mut connection)
+        .await
+        .expect("清理登录日志失败");
+    sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试工作区失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn audit_repository_filters_by_action_and_target() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let scope = WorkspaceScope::bootstrap();
+    let repository = SysAuditRepository::new(&database, &scope);
+    let marker = format!("test.audit.{}", next_id());
+
+    let first_id = repository
+        .record(
+            SysAuditEntry::new("tester", format!("{marker}.create"))
+                .target(format!("user:{marker}"))
+                .detail(json!({ "field": "value" })),
+        )
+        .await
+        .expect("写入操作日志失败");
+    let second_id = repository
+        .record(
+            SysAuditEntry::new("tester", format!("{marker}.update"))
+                .target(format!("user:{marker}")),
+        )
+        .await
+        .expect("写入操作日志失败");
+
+    let (items, total) = repository
+        .list(
+            &SysAuditFilter {
+                action: Some(marker.clone()),
+                ..Default::default()
+            },
+            PageParams::new(Some(1), Some(10)),
+        )
+        .await
+        .expect("按动作筛选失败");
+    assert_eq!(total, 2);
+    assert_eq!(items.len(), 2);
+
+    let (paged, paged_total) = repository
+        .list(
+            &SysAuditFilter {
+                target: Some(marker.clone()),
+                ..Default::default()
+            },
+            PageParams::new(Some(1), Some(1)),
+        )
+        .await
+        .expect("按对象分页失败");
+    assert_eq!(paged_total, 2);
+    assert_eq!(paged.len(), 1);
+
+    let (_, actor_total) = repository
+        .list(
+            &SysAuditFilter {
+                actor: Some("tester".to_owned()),
+                action: Some(marker.clone()),
+                ..Default::default()
+            },
+            PageParams::new(None, None),
+        )
+        .await
+        .expect("按操作人筛选失败");
+    assert_eq!(actor_total, 2);
+
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    sqlx::query("DELETE FROM sys_audit_logs WHERE id = ANY($1)")
+        .bind(vec![first_id.as_i64(), second_id.as_i64()])
+        .execute(&mut connection)
+        .await
+        .expect("清理操作日志失败");
 }

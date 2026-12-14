@@ -86,6 +86,11 @@ export function fetchFile(id: string) {
   return request.Get<Service.ResponseResult<FileRecord>>(`/api/v1/files/${encodeURIComponent(id)}`)
 }
 
+/** 删除文件；后端同步清理对象存储内容。 */
+export function deleteFile(id: string) {
+  return request.Delete<Service.ResponseResult<null>>(`/api/v1/files/${encodeURIComponent(id)}`)
+}
+
 /** 读取全部目录。 */
 export function fetchFolders() {
   return request.Get<Service.ResponseResult<FolderRecord[]>>('/api/v1/files/folders')

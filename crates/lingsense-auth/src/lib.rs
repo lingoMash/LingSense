@@ -24,7 +24,7 @@ pub use principal::{
 };
 pub use service::{
     AuthService, AuthSettings, ChangePasswordRequest, ClientInfo, Credential, KickOutRequest,
-    LoginRequest, LoginSession, TokenType,
+    LoginRequest, LoginSession, OnlineSession, TokenType,
 };
 pub use service_impl::DefaultAuthService;
 pub use session::{RedisSessionStore, SessionStore};

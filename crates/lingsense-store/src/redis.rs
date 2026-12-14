@@ -88,7 +88,10 @@ impl RedisOps {
         Ok(())
     }
 
-    /// 向集合追加成员并刷新集合过期时间。
+    /// 向集合追加成员，并保证集合过期时间不短于给定值。
+    ///
+    /// 索引集合必须覆盖其中最长的成员：较短的写入不得缩短集合已有的更长 TTL，
+    /// 否则长会话会脱离索引，撤销时就找不到对应会话键。
     pub async fn set_add(
         &self,
         key: &str,
@@ -98,11 +101,10 @@ impl RedisOps {
         let _: i64 = self
             .query("sadd", redis::cmd("SADD").arg(key).arg(member))
             .await?;
+        let current: i64 = self.query("ttl", redis::cmd("TTL").arg(key)).await?;
+        let ttl = ttl_seconds.max(u64::try_from(current).unwrap_or(0)).max(1);
         let _: i64 = self
-            .query(
-                "expire",
-                redis::cmd("EXPIRE").arg(key).arg(ttl_seconds.max(1)),
-            )
+            .query("expire", redis::cmd("EXPIRE").arg(key).arg(ttl))
             .await?;
         Ok(())
     }
@@ -119,6 +121,28 @@ impl RedisOps {
             .query("srem", redis::cmd("SREM").arg(key).arg(member))
             .await?;
         Ok(())
+    }
+
+    /// 执行 Lua 脚本；`keys` 声明 KEYS，`args` 按脚本约定顺序声明 ARGV。
+    ///
+    /// 会话的新建与撤销依赖脚本保证「会话键 + 索引集合」的原子性，
+    /// 避免出现会话已存在但索引未登记、或索引已清空而会话仍可用的中间态。
+    pub async fn eval<T: redis::FromRedisValue>(
+        &self,
+        op: &'static str,
+        script: &'static str,
+        keys: &[&str],
+        args: &[&[u8]],
+    ) -> Result<T, StoreError> {
+        let mut command = redis::cmd("EVAL");
+        command.arg(script).arg(keys.len());
+        for key in keys {
+            command.arg(*key);
+        }
+        for arg in args {
+            command.arg(*arg);
+        }
+        self.query(op, &command).await
     }
 
     /// 原子自增并按窗口设置过期时间，返回自增后的计数。

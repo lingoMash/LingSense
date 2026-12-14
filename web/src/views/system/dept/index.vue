@@ -64,7 +64,7 @@ const columns = computed<DataTableColumns<DepartmentNode>>(() => [
     minWidth: 260,
     render: row => h('div', { class: 'cell-stack cell-tree' }, [
       h('span', { class: 'cell-main' }, row.name),
-      h('span', { class: 'cell-sub' }, row.nameEn || '-'),
+      row.nameEn ? h('span', { class: 'cell-sub' }, row.nameEn) : null,
     ]),
   },
   {
@@ -102,13 +102,13 @@ const columns = computed<DataTableColumns<DepartmentNode>>(() => [
     fixed: 'right',
     render: row => h('div', { class: 'row-actions' }, [
       hasPermission('sys_dept_create')
-        ? h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => openCreate(row) }, { default: () => t('system.dept.addChild') })
+        ? h(NButton, { text: true, type: 'primary', size: 'small', disabled: !row.manageable, onClick: () => openCreate(row) }, { default: () => t('system.dept.addChild') })
         : null,
       hasPermission('sys_dept_update')
-        ? h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => openEdit(row) }, { default: () => t('system.common.edit') })
+        ? h(NButton, { text: true, type: 'primary', size: 'small', disabled: !row.manageable, onClick: () => openEdit(row) }, { default: () => t('system.common.edit') })
         : null,
       hasPermission('sys_dept_delete')
-        ? h(NButton, { text: true, type: 'error', size: 'small', disabled: row.isSystem, onClick: () => confirmDelete(row) }, { default: () => t('system.common.delete') })
+        ? h(NButton, { text: true, type: 'error', size: 'small', disabled: row.isSystem || !row.manageable, onClick: () => confirmDelete(row) }, { default: () => t('system.common.delete') })
         : null,
     ]),
   },
@@ -237,7 +237,14 @@ function buildParentOptions(
   parentId: string | null,
   excludeId?: string,
 ): TreeSelectOption[] {
+  const manageableIds = new Set(list.filter(item => item.manageable).map(item => item.id))
   return list
+    .filter(item => item.manageable)
+    .map(item => ({
+      ...item,
+      // 父级不可维护时上提为根节点，避免出现不可达节点。
+      parentId: item.parentId && manageableIds.has(item.parentId) ? item.parentId : null,
+    }))
     .filter(item => (item.parentId ?? null) === parentId && item.id !== excludeId)
     .sort((left, right) => left.sort - right.sort)
     .map(item => ({

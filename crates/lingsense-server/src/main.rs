@@ -1,11 +1,14 @@
 //! 二进制入口：配置加载、依赖组装、角色划分与 CLI 子命令。
 
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use lingsense_api::AppState;
+use lingsense_api::client_ip::TrustedProxies;
+use lingsense_api::whitelist::UrlWhitelist;
 use lingsense_auth::{
     AuthSettings, DefaultAuthService, RedisSessionStore, hash_password, validate_password,
 };
@@ -78,6 +81,24 @@ async fn main() -> Result<()> {
         sessions,
         auth_settings,
     ));
+    let url_whitelist = Arc::new(UrlWhitelist::new(config.auth.url_whitelist.iter().cloned()));
+    if url_whitelist.is_empty() {
+        tracing::warn!("auth.url_whitelist is empty; every /api/v1 request requires a session");
+    } else {
+        tracing::info!(entries = url_whitelist.len(), "public URL whitelist loaded");
+    }
+    let trusted_proxies = Arc::new(
+        TrustedProxies::new(config.server.trusted_proxies.iter().cloned())
+            .map_err(|error| anyhow::anyhow!("server.trusted_proxies is invalid: {error}"))?,
+    );
+    if trusted_proxies.is_empty() {
+        tracing::info!("server.trusted_proxies is empty; forwarded headers are ignored");
+    } else {
+        tracing::info!(
+            entries = trusted_proxies.len(),
+            "trusted reverse proxies loaded"
+        );
+    }
     let nats = Nats::connect(&config.nats.url, &config.nats.stream)
         .await
         .context("failed to connect to NATS")?;
@@ -172,6 +193,8 @@ async fn main() -> Result<()> {
         search,
         scripts: Arc::new(scripts),
         auth: auth.clone(),
+        url_whitelist,
+        trusted_proxies,
         probe_timeout,
         max_upload_bytes: config.blob.max_upload_bytes,
         metrics: lingsense_api::metrics::install(),
@@ -191,10 +214,14 @@ async fn main() -> Result<()> {
         "HTTP server ready"
     );
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("HTTP server exited with an error")?;
+    // 绑定连接信息以便登录链路取真实对端地址；转发头只在对端可信时才会被采信。
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("HTTP server exited with an error")?;
     Ok(())
 }
 
@@ -316,6 +343,14 @@ fn merge(base: &mut toml::Table, overlay: toml::Table) {
 fn apply_env(config: &mut AppConfig) -> Result<()> {
     if let Ok(value) = std::env::var("BIND_ADDR") {
         config.server.bind = value;
+    }
+    if let Ok(value) = std::env::var("TRUSTED_PROXIES") {
+        config.server.trusted_proxies = value
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_owned)
+            .collect();
     }
     if let Ok(value) = std::env::var("ID_NODE_ID") {
         config.id.node_id = value.parse().context("ID_NODE_ID must be a number")?;

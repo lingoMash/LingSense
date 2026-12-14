@@ -66,6 +66,8 @@ export interface DepartmentRecord {
   sort: number
   status: 'active' | 'disabled'
   isSystem: boolean
+  /** 当前操作者是否可维护该部门。 */
+  manageable: boolean
   version: number
   createdAt: number
   updatedAt: number
@@ -107,6 +109,9 @@ export interface PositionPayload {
   version?: number
 }
 
+/** 角色可见性：本部门 / 部门及以下。 */
+export type RoleVisibility = 'dept' | 'dept_and_children'
+
 /** 角色记录。 */
 export interface RoleRecord {
   id: string
@@ -115,6 +120,7 @@ export interface RoleRecord {
   nameEn?: string | null
   sort: number
   dataScope: 'all' | 'custom' | 'dept' | 'dept_and_children' | 'self'
+  visibility: RoleVisibility
   status: 'active' | 'disabled'
   isSystem: boolean
   version: number
@@ -136,6 +142,7 @@ export interface RolePayload {
   nameEn?: string | null
   sort: number
   dataScope: RoleRecord['dataScope']
+  visibility: RoleVisibility
   status: 'active' | 'disabled'
   version?: number
 }
@@ -260,6 +267,82 @@ export interface MenuPayload {
   version?: number
 }
 
+/** 操作日志记录。 */
+export interface AuditLogRecord {
+  id: string
+  actor: string
+  action: string
+  target?: string | null
+  detail: unknown
+  createdAt: number
+}
+
+/** 登录日志记录。 */
+export interface LoginLogRecord {
+  id: string
+  userId?: string | null
+  identifier: string
+  success: boolean
+  reason?: string | null
+  ip?: string | null
+  userAgent?: string | null
+  requestId?: string | null
+  createdAt: number
+}
+
+/** 操作日志列表。 */
+export function fetchAuditLogs(query: ListQuery = {}) {
+  return request.Get<Service.ResponseResult<PageResult<AuditLogRecord>>>(
+    '/api/v1/system/audit-logs',
+    { params: toListParams(query) },
+  )
+}
+
+/** 登录日志列表。 */
+export function fetchLoginLogs(query: ListQuery = {}) {
+  return request.Get<Service.ResponseResult<PageResult<LoginLogRecord>>>(
+    '/api/v1/system/login-logs',
+    { params: toListParams(query) },
+  )
+}
+
+/** 在线会话记录；一行代表一次登录（一台设备）。 */
+export interface OnlineSessionRecord {
+  sessionId: string
+  userId: string
+  username: string
+  nickname: string
+  ip?: string | null
+  userAgent?: string | null
+  loginAt: number
+  expiresAt: number
+  current: boolean
+}
+
+/** 在线会话列表。 */
+export function fetchOnlineSessions(query: ListQuery = {}) {
+  return request.Get<Service.ResponseResult<PageResult<OnlineSessionRecord>>>(
+    '/api/v1/system/online-sessions',
+    { params: toListParams(query) },
+  )
+}
+
+/** 强制下线单个会话。 */
+export function kickOnlineSession(sessionId: string) {
+  return request.Post<Service.ResponseResult<{ removed: number }>>(
+    `/api/v1/system/online-sessions/${sessionId}/kick`,
+    {},
+  )
+}
+
+/** 强制下线某个用户的全部会话。 */
+export function kickUserSessions(userId: string) {
+  return request.Post<Service.ResponseResult<{ removed: number }>>(
+    `/api/v1/system/online-sessions/by-user/${userId}/kick`,
+    {},
+  )
+}
+
 /** 用户列表。 */
 export function fetchUsers(query: ListQuery = {}) {
   return request.Get<Service.ResponseResult<PageResult<UserRecord>>>('/api/v1/system/users', {
@@ -270,6 +353,16 @@ export function fetchUsers(query: ListQuery = {}) {
 /** 用户详情。 */
 export function fetchUser(id: string) {
   return request.Get<Service.ResponseResult<UserRecord>>(`/api/v1/system/users/${id}`)
+}
+
+/** 用户表单可分配角色（按当前操作者授权过滤）。 */
+export function fetchAssignableRoles() {
+  return request.Get<Service.ResponseResult<RoleBrief[]>>('/api/v1/system/users/role-options')
+}
+
+/** 用户表单与筛选用部门选项（按当前操作者数据范围裁剪）。 */
+export function fetchUserDeptOptions() {
+  return request.Get<Service.ResponseResult<DepartmentRecord[]>>('/api/v1/system/users/dept-options')
 }
 
 /** 新增用户。 */

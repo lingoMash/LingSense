@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use lingsense_core::id::SnowflakeId;
 use lingsense_core::page::PageParams;
 
-use super::{Repository, SysAuditEntry, insert_audit};
+use super::{Repository, SysAuditEntry, WriteResult, insert_audit};
 use crate::db::Database;
 use crate::error::StoreError;
 use crate::scope::WorkspaceScope;
@@ -325,6 +325,44 @@ impl<'a> SysFileRepository<'a> {
         insert_audit(&mut tx, workspace_id, audit_id, audit).await?;
         tx.commit().await?;
         Ok(FileWrite::Created(row.into()))
+    }
+
+    /// 删除文件记录；返回被删除的记录，调用方据此清理对象存储内容。
+    ///
+    /// 记录与审计在同一事务内完成；对象存储删除放在提交后执行，
+    /// 避免事务回滚后内容已被删除。
+    pub async fn delete_file(
+        &self,
+        id: SnowflakeId,
+        audit: &SysAuditEntry,
+    ) -> Result<WriteResult<SysFile>, StoreError> {
+        let workspace_id = self.inner.scope().workspace_id();
+        let mut tx = self.inner.pool().begin().await?;
+        let row = sqlx::query_as::<_, SysFileRow>(
+            "SELECT f.id, f.workspace_id, f.folder_id, f.hash, f.size_bytes, f.content_type,
+                    f.original_name, f.object_key, f.created_by, u.nickname AS uploader_name,
+                    f.created_at
+             FROM sys_files AS f
+             LEFT JOIN sys_users AS u ON u.id = f.created_by
+             WHERE f.workspace_id = $1 AND f.id = $2
+             FOR UPDATE OF f",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(id.as_i64())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            return Ok(WriteResult::NotFound);
+        };
+        sqlx::query("DELETE FROM sys_files WHERE workspace_id = $1 AND id = $2")
+            .bind(workspace_id.as_i64())
+            .bind(id.as_i64())
+            .execute(&mut *tx)
+            .await?;
+        let audit_id = self.inner.ids().next_id();
+        insert_audit(&mut tx, workspace_id, audit_id, audit).await?;
+        tx.commit().await?;
+        Ok(WriteResult::Ok(row.into()))
     }
 }
 

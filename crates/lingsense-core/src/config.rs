@@ -42,13 +42,19 @@ pub struct ServerConfig {
     pub bind: String,
     /// 单个就绪探针的超时时间（毫秒）。
     pub probe_timeout_ms: u64,
+    /// 可信反向代理地址或网段（`ip` 或 `ip/前缀长度`）。
+    ///
+    /// 只有 TCP 对端落在这些网段内时才解析 `X-Forwarded-For`；为空表示服务直接面向客户端，
+    /// 所有转发头一律忽略，避免客户端伪造 IP 绕过登录失败限流或污染登录日志。
+    pub trusted_proxies: Vec<String>,
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
-            bind: "0.0.0.0:8080".to_owned(),
+            bind: "0.0.0.0:8088".to_owned(),
             probe_timeout_ms: 2_000,
+            trusted_proxies: Vec::new(),
         }
     }
 }
@@ -289,6 +295,8 @@ pub struct AuthConfig {
     pub login_max_failures: u64,
     /// 登录失败统计窗口（分钟）。
     pub login_failure_window_minutes: u64,
+    /// 免登录 URL 白名单：请求路径模式，`*` 匹配任意字符序列；可配置多条。
+    pub url_whitelist: Vec<String>,
 }
 
 impl Default for AuthConfig {
@@ -298,6 +306,7 @@ impl Default for AuthConfig {
             remember_ttl_days: 30,
             login_max_failures: 5,
             login_failure_window_minutes: 15,
+            url_whitelist: vec!["/api/v1/auth/login".to_owned()],
         }
     }
 }

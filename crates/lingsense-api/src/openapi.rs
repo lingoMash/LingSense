@@ -22,9 +22,15 @@ use utoipa::OpenApi;
         crate::auth::change_password,
         crate::ui::navigation,
         crate::ui::dict_items,
+        crate::log::list_audit_logs,
+        crate::log::list_login_logs,
+        crate::online::list,
+        crate::online::kick_session,
+        crate::online::kick_user,
         crate::file::list,
         crate::file::list_folders,
         crate::file::get_file,
+        crate::file::delete_file,
         crate::file::download,
         crate::file::check,
         crate::file::upload,
@@ -60,6 +66,12 @@ use utoipa::OpenApi;
         crate::file::CheckResponse,
         crate::file::CreateFolderPayload,
         crate::query::PageResponse<crate::file::FileDto>,
+        crate::log::AuditLogDto,
+        crate::log::LoginLogDto,
+        crate::query::PageResponse<crate::log::AuditLogDto>,
+        crate::query::PageResponse<crate::log::LoginLogDto>,
+        crate::online::OnlineSessionDto,
+        crate::query::PageResponse<crate::online::OnlineSessionDto>,
         crate::scripts::ScriptListResponse,
         crate::scripts::ScriptInfo,
         crate::scripts::InvokeScriptRequest,
@@ -79,6 +91,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn documents_online_session_endpoints() {
+        let document = ApiDoc::openapi();
+        for path in [
+            "/api/v1/system/online-sessions",
+            "/api/v1/system/online-sessions/{session_id}/kick",
+            "/api/v1/system/online-sessions/by-user/{user_id}/kick",
+        ] {
+            assert!(
+                document.paths.paths.contains_key(path),
+                "缺少在线会话接口：{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn documents_log_query_endpoints() {
+        let document = ApiDoc::openapi();
+        for path in ["/api/v1/system/audit-logs", "/api/v1/system/login-logs"] {
+            assert!(
+                document.paths.paths.contains_key(path),
+                "缺少日志查询接口：{path}"
+            );
+        }
+        assert!(
+            document.paths.paths["/api/v1/system/audit-logs"]
+                .get
+                .is_some(),
+            "操作日志接口应为 GET"
+        );
+    }
+
+    #[test]
     fn documents_file_library_endpoints() {
         let document = ApiDoc::openapi();
         for path in [
@@ -93,6 +137,8 @@ mod tests {
                 "缺少文件库接口：{path}"
             );
         }
+        let file_item = &document.paths.paths["/api/v1/files/{id}"];
+        assert!(file_item.delete.is_some(), "文件接口应支持删除");
         assert!(document.components.is_some(), "应包含文件库 DTO");
     }
 }

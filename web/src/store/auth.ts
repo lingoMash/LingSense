@@ -53,7 +53,10 @@ export const useAuthStore = defineStore('auth-store', {
 
       const route = unref(router.currentRoute)
       const query = route.query as { redirect?: string }
-      const target = query.redirect || routeStore.firstPagePath || '/'
+      // 跳转目标必须已在动态路由中注册；越权地址会命中 404 兜底，回退到首个可见页面
+      const requested = query.redirect
+      const available = requested && router.resolve(requested).name !== '404'
+      const target = (available ? requested : routeStore.firstPagePath) || '/403'
       router.push({ path: target })
     },
 

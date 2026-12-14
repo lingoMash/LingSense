@@ -56,6 +56,11 @@ impl ApiError {
                 tracing::debug!(error = %message, "data access conflict");
                 Self::new(request_id, ErrorCode::Conflict, locale)
             }
+            StoreError::Forbidden(message) => {
+                tracing::debug!(error = %message, "data access forbidden");
+                Self::new(request_id, ErrorCode::Forbidden, locale)
+                    .with_details(json!({ "reason": message }))
+            }
             other => {
                 tracing::error!(error = %other, "data access failed");
                 Self::new(request_id, ErrorCode::Internal, locale)
@@ -133,5 +138,16 @@ mod tests {
             assert_eq!(mapped.0.error_code, expected);
             assert!(mapped.0.details.is_none(), "不得透传内部消息");
         }
+
+        let mapped = ApiError::from_store(
+            &request_id,
+            Locale::ZhCn,
+            StoreError::Forbidden("department move exceeds actor".to_owned()),
+        );
+        assert_eq!(mapped.0.error_code, ErrorCode::Forbidden);
+        assert_eq!(
+            mapped.0.details,
+            Some(json!({ "reason": "department move exceeds actor" }))
+        );
     }
 }

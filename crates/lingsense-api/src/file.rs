@@ -20,7 +20,7 @@ use lingsense_core::id::SnowflakeId;
 use lingsense_core::time::to_millis;
 use lingsense_store::{
     FileWrite, StoreError, SysAuditEntry, SysFile, SysFileFolder, SysFileInput, SysFileRepository,
-    WorkspaceScope, file_object_key, pending_object_key,
+    WorkspaceScope, WriteResult, file_object_key, pending_object_key,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,7 +43,7 @@ pub fn router() -> Router<AppState> {
             "/api/v1/files/folders",
             get(list_folders).post(create_folder),
         )
-        .route("/api/v1/files/{id}", get(get_file))
+        .route("/api/v1/files/{id}", get(get_file).delete(delete_file))
         .route("/api/v1/files/{id}/download", get(download))
 }
 
@@ -229,6 +229,49 @@ pub async fn get_file(
         .map_err(|error| map_store(&request_id, locale, error))?
         .ok_or_else(|| not_found(&request_id, locale))?;
     Ok(Json(FileDto::from(file)))
+}
+
+/// 删除文件：先删元数据与审计，提交后清理对象存储内容（失败仅记录日志）。
+#[utoipa::path(
+    delete,
+    path = "/api/v1/files/{id}",
+    tag = "files",
+    params(("id" = String, Path, description = "文件 ID")),
+    responses((status = 200, description = "删除成功"))
+)]
+pub async fn delete_file(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(&request_id, locale, &principal, ToolCode::SYS_FILE_DELETE)?;
+    let audit = audit(
+        &principal,
+        "system.file.delete",
+        format!("file:{id}"),
+        json!({}),
+    );
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    let result = repo
+        .delete_file(id, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    let file = match result {
+        WriteResult::Ok(file) => file,
+        WriteResult::NotFound => return Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => return Err(conflict(&request_id, locale)),
+    };
+    if let Err(error) = state.blob.delete(&file.object_key).await {
+        tracing::warn!(
+            file_id = %file.id,
+            object_key = %file.object_key,
+            error = %error,
+            "failed to delete file object"
+        );
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// 下载文件内容；文件名按 RFC 5987 编码，避免中文丢失。
@@ -675,6 +718,10 @@ fn map_store(request_id: &RequestId, locale: Locale, error: StoreError) -> ApiEr
 
 fn not_found(request_id: &RequestId, locale: Locale) -> ApiError {
     ApiError::new(request_id, ErrorCode::NotFound, locale)
+}
+
+fn conflict(request_id: &RequestId, locale: Locale) -> ApiError {
+    ApiError::new(request_id, ErrorCode::Conflict, locale)
 }
 
 fn invalid_field(request_id: &RequestId, locale: Locale, field: &str) -> ApiError {

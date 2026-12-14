@@ -32,6 +32,9 @@ pub enum StoreError {
     /// 约束冲突：唯一键、外键引用或业务不变量。
     #[error("conflict: {0}")]
     Conflict(String),
+    /// 操作超出调用者数据范围；消息为受控原因码，可直接作为排查细节返回。
+    #[error("forbidden: {0}")]
+    Forbidden(String),
     /// 入参不满足业务校验。
     #[error("invalid input: {0}")]
     Invalid(String),

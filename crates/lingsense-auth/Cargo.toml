@@ -21,5 +21,8 @@ unicode-normalization = "0.1"
 lingsense-core.workspace = true
 lingsense-store.workspace = true
 
+[dev-dependencies]
+tokio.workspace = true
+
 [lints]
 workspace = true

@@ -24,6 +24,7 @@ lingsense-rhai.workspace = true
 lingsense-store.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 

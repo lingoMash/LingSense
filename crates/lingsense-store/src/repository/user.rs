@@ -7,6 +7,7 @@ use lingsense_core::id::SnowflakeId;
 use lingsense_core::page::PageParams;
 
 use super::{AuditFields, Repository, WriteResult, insert_audit};
+use crate::data_scope::{BindDataScope, DataScope, DataScopeTarget};
 use crate::db::Database;
 use crate::error::StoreError;
 use crate::repository::{SysAuditEntry, SysRoleRef};
@@ -89,12 +90,16 @@ pub struct SysUserListFilter {
     pub dept_id: Option<SnowflakeId>,
     /// 归一化分页参数。
     pub page: PageParams,
-    /// 是否拥有全部数据范围。
-    pub all_scope: bool,
-    /// 可见部门 ID 集合。
-    pub dept_scope_ids: Vec<SnowflakeId>,
-    /// 仅本人范围。
-    pub self_id: Option<SnowflakeId>,
+    /// 数据可见性范围。
+    pub data_scope: DataScope,
+}
+
+/// 用户查询的数据范围列标识。
+struct UserScopeTarget;
+
+impl DataScopeTarget for UserScopeTarget {
+    const DEPT_COLUMN: &'static str = "u.dept_id";
+    const OWNER_COLUMN: &'static str = "u.id";
 }
 
 /// 用户创建入参。
@@ -194,6 +199,32 @@ impl<'a> SysUserRepository<'a> {
         Ok(row.map(SysUser::from))
     }
 
+    /// 按 ID 读取用户，并校验数据范围；越权视为不存在。
+    pub async fn find_visible(
+        &self,
+        id: SnowflakeId,
+        data_scope: &DataScope,
+    ) -> Result<Option<SysUser>, StoreError> {
+        let scope = data_scope.predicate::<UserScopeTarget>(3);
+        let scope_clause = scope.clause();
+        let sql = format!(
+            "SELECT u.id, membership.workspace_id, u.username, u.nickname, u.email,
+                    u.password_hash, u.status, u.is_super_admin, u.dept_id,
+                    u.version, u.created_dept_id, u.created_by, u.updated_by,
+                    u.created_at, u.updated_at
+             FROM sys_users AS u
+             JOIN sys_memberships AS membership ON membership.user_id = u.id
+             WHERE membership.workspace_id = $1 AND u.id = $2{scope_clause}"
+        );
+        let row = sqlx::query_as::<_, SysUserRow>(sqlx::AssertSqlSafe(sql))
+            .bind(self.inner.scope().workspace_id().as_i64())
+            .bind(id.as_i64())
+            .bind_data_scope(&scope)
+            .fetch_optional(self.inner.pool())
+            .await?;
+        Ok(row.map(SysUser::from))
+    }
+
     /// 分页查询用户，应用数据范围。
     pub async fn list(
         &self,
@@ -202,13 +233,13 @@ impl<'a> SysUserRepository<'a> {
         let workspace_id = self.inner.scope().workspace_id().as_i64();
         let limit = filter.page.page_size();
         let offset = filter.page.offset();
-        let dept_scope: Vec<i64> = filter.dept_scope_ids.iter().map(|id| id.as_i64()).collect();
-        let self_id = filter.self_id.map(|id| id.as_i64());
         let keyword = filter.keyword.as_deref();
         let status = filter.status.as_deref();
         let dept_id = filter.dept_id.map(|id| id.as_i64());
+        let scope = filter.data_scope.predicate::<UserScopeTarget>(5);
+        let scope_clause = scope.clause();
 
-        let rows = sqlx::query_as::<_, SysUserListRow>(
+        let list_sql = format!(
             "SELECT u.id, membership.workspace_id, u.username, u.nickname, u.email,
                     u.password_hash, u.status, u.is_super_admin, u.dept_id,
                     u.version, u.created_dept_id, u.created_by, u.updated_by,
@@ -222,26 +253,22 @@ impl<'a> SysUserRepository<'a> {
                     OR u.username ILIKE '%' || $2 || '%'
                     OR u.nickname ILIKE '%' || $2 || '%')
                AND ($3::text IS NULL OR u.status = $3)
-               AND ($4::bigint IS NULL OR u.dept_id = $4)
-               AND ($5::boolean = true
-                    OR u.dept_id = ANY($6::bigint[])
-                    OR u.id = $7)
+               AND ($4::bigint IS NULL OR u.dept_id = $4){scope_clause}
              ORDER BY u.created_at DESC, u.id DESC
-             LIMIT $8 OFFSET $9",
-        )
-        .bind(workspace_id)
-        .bind(keyword)
-        .bind(status)
-        .bind(dept_id)
-        .bind(filter.all_scope)
-        .bind(&dept_scope)
-        .bind(self_id)
-        .bind(limit)
-        .bind(offset)
-        .fetch_all(self.inner.pool())
-        .await?;
+             LIMIT $8 OFFSET $9"
+        );
+        let rows = sqlx::query_as::<_, SysUserListRow>(sqlx::AssertSqlSafe(list_sql))
+            .bind(workspace_id)
+            .bind(keyword)
+            .bind(status)
+            .bind(dept_id)
+            .bind_data_scope(&scope)
+            .bind(limit)
+            .bind(offset)
+            .fetch_all(self.inner.pool())
+            .await?;
 
-        let total: i64 = sqlx::query_scalar(
+        let total_sql = format!(
             "SELECT count(*)
              FROM sys_users AS u
              JOIN sys_memberships AS membership
@@ -250,20 +277,16 @@ impl<'a> SysUserRepository<'a> {
                     OR u.username ILIKE '%' || $2 || '%'
                     OR u.nickname ILIKE '%' || $2 || '%')
                AND ($3::text IS NULL OR u.status = $3)
-               AND ($4::bigint IS NULL OR u.dept_id = $4)
-               AND ($5::boolean = true
-                    OR u.dept_id = ANY($6::bigint[])
-                    OR u.id = $7)",
-        )
-        .bind(workspace_id)
-        .bind(keyword)
-        .bind(status)
-        .bind(dept_id)
-        .bind(filter.all_scope)
-        .bind(&dept_scope)
-        .bind(self_id)
-        .fetch_one(self.inner.pool())
-        .await?;
+               AND ($4::bigint IS NULL OR u.dept_id = $4){scope_clause}"
+        );
+        let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(total_sql))
+            .bind(workspace_id)
+            .bind(keyword)
+            .bind(status)
+            .bind(dept_id)
+            .bind_data_scope(&scope)
+            .fetch_one(self.inner.pool())
+            .await?;
 
         let user_ids: Vec<i64> = rows.iter().map(|row| row.user.id).collect();
         let mut roles = self.roles_for_users(&user_ids).await?;

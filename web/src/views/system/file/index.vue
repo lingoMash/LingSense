@@ -2,7 +2,7 @@
 import type { DataTableColumns, TreeOption } from 'naive-ui'
 import type { FileRecord, FolderRecord } from '@/service/api/file'
 import FileUpload from '@/components/custom/FileUpload/index.vue'
-import { createFolder, downloadFile, fetchFiles, fetchFolders } from '@/service'
+import { createFolder, deleteFile, downloadFile, fetchFiles, fetchFolders } from '@/service'
 import { usePermission } from '@/hooks'
 import { formatDateTime, normalizeSizeUnits, sumColumnWidth } from '@/utils'
 import { NButton } from 'naive-ui'
@@ -55,6 +55,12 @@ const currentFolderName = computed(() => folderPath.value.at(-1)?.name ?? t('sys
 
 const columns = computed<DataTableColumns<FileRecord>>(() => [
   {
+    title: t('system.file.id'),
+    key: 'id',
+    width: 190,
+    render: row => h('span', { class: 'cell-mono' }, row.id),
+  },
+  {
     title: t('system.file.name'),
     key: 'originalName',
     minWidth: 260,
@@ -71,8 +77,8 @@ const columns = computed<DataTableColumns<FileRecord>>(() => [
     title: t('system.file.type'),
     key: 'contentType',
     width: 170,
-    ellipsis: { tooltip: true },
-    render: row => row.contentType || '-',
+    ellipsis: true,
+    render: row => h('span', { title: row.contentType ?? undefined }, row.contentType || '-'),
   },
   {
     title: t('system.file.hash'),
@@ -100,7 +106,7 @@ const columns = computed<DataTableColumns<FileRecord>>(() => [
   {
     title: t('system.common.actions'),
     key: 'actions',
-    width: 100,
+    width: 140,
     fixed: 'right',
     render: row => h('div', { class: 'row-actions' }, [
       hasPermission('sys_file_read')
@@ -108,6 +114,13 @@ const columns = computed<DataTableColumns<FileRecord>>(() => [
             NButton,
             { text: true, type: 'primary', size: 'small', onClick: () => handleDownload(row) },
             { default: () => t('system.file.download') },
+          )
+        : null,
+      hasPermission('sys_file_delete')
+        ? h(
+            NButton,
+            { text: true, type: 'error', size: 'small', onClick: () => confirmDelete(row) },
+            { default: () => t('system.common.delete') },
           )
         : null,
     ]),
@@ -193,6 +206,22 @@ async function handleDownload(row: FileRecord) {
   catch {
     // 服务层已提示错误
   }
+}
+
+function confirmDelete(row: FileRecord) {
+  window.$dialog?.warning({
+    title: t('system.common.deleteTitle'),
+    content: t('system.file.deleteConfirm', { name: row.originalName }),
+    positiveText: t('system.common.confirm'),
+    negativeText: t('system.common.cancel'),
+    onPositiveClick: async () => {
+      const result = await deleteFile(row.id)
+      if (result.isSuccess) {
+        window.$message?.success(t('system.common.deleted'))
+        loadFiles()
+      }
+    },
+  })
 }
 
 function openFolderModal() {

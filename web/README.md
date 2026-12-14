@@ -9,7 +9,7 @@ pnpm install
 pnpm dev      # http://127.0.0.1:9980
 ```
 
-开发服务器把同源请求代理到 `VITE_API_TARGET`（默认 `http://127.0.0.1:8080`），覆盖 `/api`、`/healthz`、`/readyz`、`/spike`、`/metrics`、`/api-docs`。
+开发服务器把同源请求代理到 `VITE_API_TARGET`（默认 `http://127.0.0.1:8088`），覆盖 `/api`、`/healthz`、`/readyz`、`/spike`、`/metrics`、`/api-docs`。
 
 ## 构建与检查
 

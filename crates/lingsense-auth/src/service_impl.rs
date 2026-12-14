@@ -6,13 +6,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use lingsense_core::id::SnowflakeId;
 use lingsense_store::{
-    Database, SysAuditEntry, SysAuditRepository, SysDepartmentRepository, SysPositionRepository,
-    SysRoleRepository, SysUserRepository, WorkspaceScope,
+    Database, SysAuditEntry, SysDepartmentRepository, SysLoginLogEntry, SysLoginLogRepository,
+    SysPositionRepository, SysRoleRepository, SysUserRepository, WorkspaceScope,
 };
 use rand::RngCore;
 use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::error::AuthError;
@@ -22,7 +21,7 @@ use crate::principal::{
 };
 use crate::service::{
     AuthService, AuthSettings, ChangePasswordRequest, ClientInfo, Credential, KickOutRequest,
-    LoginRequest, LoginSession, TokenType,
+    LoginRequest, LoginSession, OnlineSession, TokenType,
 };
 use crate::session::SessionStore;
 
@@ -208,48 +207,50 @@ impl DefaultAuthService {
         )
     }
 
-    async fn write_audit(
+    /// 写入登录日志；写入失败只记日志，不影响登录结果。
+    async fn record_login(
         &self,
         workspace_id: SnowflakeId,
-        actor: String,
-        action: &str,
-        target: Option<String>,
-        detail: serde_json::Value,
-    ) {
-        let scope = self.scope(workspace_id);
-        let audit = SysAuditRepository::new(&self.database, &scope);
-        let mut entry = SysAuditEntry::new(actor, action).detail(detail);
-        entry.target = target;
-        if let Err(error) = audit.record(entry).await {
-            tracing::error!(error = %error, action, "failed to write auth audit");
-        }
-    }
-
-    async fn audit_login_failure(
-        &self,
-        workspace_id: SnowflakeId,
-        actor: String,
+        user_id: Option<SnowflakeId>,
         identifier: &str,
+        reason: Option<&str>,
         client: &ClientInfo,
     ) {
-        self.write_audit(
-            workspace_id,
-            actor,
-            "auth.login_failed",
-            Some(identifier.to_owned()),
-            json!({
-                "ip": client.ip,
-                "user_agent": client.user_agent,
-                "request_id": client.request_id,
-            }),
-        )
-        .await;
+        let scope = self.scope(workspace_id);
+        let login_log = SysLoginLogRepository::new(&self.database, &scope);
+        let entry = match reason {
+            Some(reason) => SysLoginLogEntry::failure(identifier, reason),
+            None => SysLoginLogEntry::success(identifier),
+        }
+        .with_user(user_id)
+        .with_client(
+            client.ip.clone(),
+            client.user_agent.clone(),
+            client.request_id.clone(),
+        );
+        if let Err(error) = login_log.record(entry).await {
+            tracing::error!(error = %error, "failed to write login log");
+        }
     }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 struct SessionRecord {
     principal: Principal,
+    /// 登录时的客户端快照；历史会话缺失时按空处理。
+    #[serde(default)]
+    client: SessionClient,
+}
+
+/// 登录时的客户端快照，供在线会话列表展示来源。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct SessionClient {
+    /// 登录 IP。
+    ip: Option<String>,
+    /// 登录 User-Agent。
+    user_agent: Option<String>,
+    /// 登录时间（毫秒时间戳）。
+    login_at_ms: i64,
 }
 
 #[async_trait]
@@ -264,6 +265,14 @@ impl AuthService for DefaultAuthService {
             .unwrap_or_else(|| WorkspaceScope::bootstrap().workspace_id());
         let identifier = request.identifier.trim();
         if identifier.is_empty() || request.password.is_empty() {
+            self.record_login(
+                workspace_id,
+                None,
+                identifier,
+                Some("invalid_request"),
+                &client,
+            )
+            .await;
             return Err(AuthError::InvalidCredentials);
         }
 
@@ -273,8 +282,14 @@ impl AuthService for DefaultAuthService {
             .increment_failure(&failure_key, self.settings.login_failure_window_seconds)
             .await?;
         if failures > self.settings.login_max_failures {
-            self.audit_login_failure(workspace_id, "anonymous".to_owned(), identifier, &client)
-                .await;
+            self.record_login(
+                workspace_id,
+                None,
+                identifier,
+                Some("too_many_attempts"),
+                &client,
+            )
+            .await;
             return Err(AuthError::TooManyAttempts {
                 retry_after_ms: self.settings.login_failure_window_seconds * 1_000,
             });
@@ -287,25 +302,33 @@ impl AuthService for DefaultAuthService {
             .await
             .map_err(store_unavailable)?
         else {
-            self.audit_login_failure(workspace_id, "anonymous".to_owned(), identifier, &client)
-                .await;
+            self.record_login(
+                workspace_id,
+                None,
+                identifier,
+                Some("user_not_found"),
+                &client,
+            )
+            .await;
             return Err(AuthError::InvalidCredentials);
         };
         if user.status != "active" {
-            self.audit_login_failure(
+            self.record_login(
                 workspace_id,
-                format!("user:{}", user.id),
+                Some(user.id),
                 identifier,
+                Some("account_disabled"),
                 &client,
             )
             .await;
             return Err(AuthError::AccountDisabled);
         }
         if !verify_password(&request.password, &user.password_hash) {
-            self.audit_login_failure(
+            self.record_login(
                 workspace_id,
-                format!("user:{}", user.id),
+                Some(user.id),
                 identifier,
+                Some("bad_password"),
                 &client,
             )
             .await;
@@ -327,6 +350,11 @@ impl AuthService for DefaultAuthService {
             .await?;
         let record = serde_json::to_vec(&SessionRecord {
             principal: principal.clone(),
+            client: SessionClient {
+                ip: client.ip.clone(),
+                user_agent: client.user_agent.clone(),
+                login_at_ms: now_ms(),
+            },
         })
         .map_err(|error| {
             tracing::error!(error = %error, "failed to serialize session");
@@ -336,18 +364,8 @@ impl AuthService for DefaultAuthService {
             .store(&token_hash, user.id, &record, ttl_seconds)
             .await?;
 
-        self.write_audit(
-            workspace_id,
-            principal.subject().audit_actor(),
-            "auth.login",
-            Some(format!("user:{}", user.id)),
-            json!({
-                "ip": client.ip,
-                "user_agent": client.user_agent,
-                "request_id": client.request_id,
-            }),
-        )
-        .await;
+        self.record_login(workspace_id, Some(user.id), identifier, None, &client)
+            .await;
 
         Ok(LoginSession {
             principal,
@@ -369,11 +387,11 @@ impl AuthService for DefaultAuthService {
         let Some(payload) = self.sessions.load(&token_hash).await? else {
             return Err(AuthError::Unauthenticated);
         };
-        let record: SessionRecord = serde_json::from_slice(&payload).map_err(|error| {
-            tracing::warn!(error = %error, "invalid session payload");
-            AuthError::SessionRevoked
-        })?;
-        let principal = record.principal;
+        let SessionRecord { principal, client } =
+            serde_json::from_slice(&payload).map_err(|error| {
+                tracing::warn!(error = %error, "invalid session payload");
+                AuthError::SessionRevoked
+            })?;
         if principal.is_expired_at(now_ms()) {
             self.sessions
                 .remove(&token_hash, user_id(&principal)?)
@@ -412,6 +430,7 @@ impl AuthService for DefaultAuthService {
                 .await?;
             let record = serde_json::to_vec(&SessionRecord {
                 principal: refreshed.clone(),
+                client,
             })
             .map_err(|error| {
                 tracing::error!(error = %error, "failed to serialize refreshed session");
@@ -491,6 +510,38 @@ impl AuthService for DefaultAuthService {
         .await
     }
 
+    async fn online_sessions(&self) -> Result<Vec<OnlineSession>, AuthError> {
+        let mut sessions = Vec::new();
+        for (_, payload) in self.sessions.online().await? {
+            let Ok(record) = serde_json::from_slice::<SessionRecord>(&payload) else {
+                tracing::warn!("invalid session payload skipped while listing online sessions");
+                continue;
+            };
+            let Subject::User {
+                id,
+                username,
+                nickname,
+                ..
+            } = record.principal.subject()
+            else {
+                continue;
+            };
+            sessions.push(OnlineSession {
+                session_id: record.principal.session_id(),
+                workspace_id: record.principal.workspace_id(),
+                user_id: *id,
+                username: username.clone(),
+                nickname: nickname.clone(),
+                ip: record.client.ip,
+                user_agent: record.client.user_agent,
+                login_at_ms: record.client.login_at_ms,
+                expires_at_ms: record.principal.expires_at_ms(),
+            });
+        }
+        sessions.sort_by_key(|session| std::cmp::Reverse(session.login_at_ms));
+        Ok(sessions)
+    }
+
     async fn change_password(
         &self,
         principal: &Principal,
@@ -520,6 +571,7 @@ impl AuthService for DefaultAuthService {
             lingsense_store::WriteResult::NotFound => return Err(AuthError::Unauthenticated),
             lingsense_store::WriteResult::Conflict => return Err(AuthError::Unavailable),
         }
+        // 会话失效的唯一权威是 Redis：撤销失败必须上抛，不得让改密在会话仍可用时表现为成功。
         self.sessions.revoke_user(user_id).await?;
         Ok(())
     }

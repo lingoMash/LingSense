@@ -1,7 +1,7 @@
 //! 认证接入：登录、登出、当前用户、改密与 Bearer 提取器。
 
 use axum::Json;
-use axum::extract::{Extension, FromRequestParts, State};
+use axum::extract::{ConnectInfo, Extension, FromRequestParts, State};
 use axum::http::HeaderMap;
 use axum::http::header::ACCEPT_LANGUAGE;
 use axum::http::request::Parts;
@@ -12,17 +12,52 @@ use lingsense_auth::{
 use lingsense_core::error::ErrorCode;
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::SnowflakeId;
+use lingsense_store::DataScope;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::net::SocketAddr;
 use utoipa::ToSchema;
 
 use crate::AppState;
+use crate::client_ip;
 use crate::error::{ApiError, ApiJson};
 use crate::locale::RequestLocale;
 use crate::request_id::RequestId;
 
 /// 已认证主体提取器：读取 `Authorization: Bearer <token>`。
 pub struct Authenticated(pub Principal);
+
+/// 数据范围拦截器：认证后一次性解析当前主体的数据可见性范围。
+///
+/// 需要行级数据裁剪的接口使用该提取器，范围条件随后以不可变引用下传仓储查询，
+/// 避免各接口重复解析用户与角色信息。
+pub struct ScopedPrincipal {
+    /// 当前认证主体。
+    pub principal: Principal,
+    /// 数据可见性范围。
+    pub data_scope: DataScope,
+}
+
+impl FromRequestParts<AppState> for ScopedPrincipal {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let Authenticated(principal) = Authenticated::from_request_parts(parts, state).await?;
+        let visibility = principal.visibility();
+        let data_scope = DataScope::new(
+            visibility.all,
+            visibility.dept_ids.clone(),
+            visibility.self_id,
+        );
+        Ok(Self {
+            principal,
+            data_scope,
+        })
+    }
+}
 
 impl FromRequestParts<AppState> for Authenticated {
     type Rejection = ApiError;
@@ -42,6 +77,10 @@ impl FromRequestParts<AppState> for Authenticated {
                 .get(ACCEPT_LANGUAGE)
                 .and_then(|value| value.to_str().ok()),
         );
+        // 鉴权闸门已认证过的请求直接复用主体，避免同一请求重复访问会话存储。
+        if let Some(principal) = parts.extensions.get::<Principal>() {
+            return Ok(Self(principal.clone()));
+        }
         let token = parts
             .headers
             .get(axum::http::header::AUTHORIZATION)
@@ -182,6 +221,7 @@ pub async fn login(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     ApiJson(payload): ApiJson<LoginPayload>,
 ) -> Result<Json<LoginResponse>, ApiError> {
@@ -194,7 +234,7 @@ pub async fn login(
                 password: payload.password,
                 remember_me: payload.remember_me,
             },
-            client_info(&headers, &request_id),
+            client_info(&state, peer, &headers, &request_id),
         )
         .await
         .map_err(|error| auth_error(&request_id, locale, error))?;
@@ -320,27 +360,24 @@ fn role_dtos(principal: &Principal) -> Vec<RoleDto> {
         .collect()
 }
 
-fn client_info(headers: &HeaderMap, request_id: &RequestId) -> ClientInfo {
-    let ip = headers
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(',').next())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or_else(|| {
-            headers
-                .get("x-real-ip")
-                .and_then(|value| value.to_str().ok())
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        })
-        .map(str::to_owned);
+/// 组装审计用的客户端信息。
+///
+/// 客户端 IP 只在对端属于可信代理时取自转发头，否则取 TCP 对端地址；
+/// 详见 [`crate::client_ip::resolve_client_ip`]。
+fn client_info(
+    state: &AppState,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    request_id: &RequestId,
+) -> ClientInfo {
     ClientInfo {
         request_id: Some(request_id.0.clone()),
         user_agent: headers
             .get(axum::http::header::USER_AGENT)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned),
-        ip,
+        ip: Some(
+            client_ip::resolve_client_ip(peer.ip(), headers, &state.trusted_proxies).to_string(),
+        ),
     }
 }

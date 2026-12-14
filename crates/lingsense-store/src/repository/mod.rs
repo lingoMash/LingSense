@@ -9,6 +9,7 @@ mod dept;
 mod dict;
 mod file;
 mod kv;
+mod login_log;
 mod menu;
 mod param;
 mod position;
@@ -17,16 +18,20 @@ mod usage;
 mod user;
 mod workspace;
 
-pub use audit::{SysAuditEntry, SysAuditLog, SysAuditRepository};
+pub use audit::{SysAuditEntry, SysAuditFilter, SysAuditLog, SysAuditRepository};
 pub use audit_fields::AuditFields;
 pub use dept::{SysDepartment, SysDepartmentInput, SysDepartmentRepository};
 pub use dict::{SysDictItem, SysDictItemInput, SysDictRepository, SysDictType, SysDictTypeInput};
 pub use file::{FileWrite, SysFile, SysFileFolder, SysFileInput, SysFileRepository};
 pub use kv::SysToolKvRepository;
+pub use login_log::{SysLoginLog, SysLoginLogEntry, SysLoginLogFilter, SysLoginLogRepository};
 pub use menu::{SysMenu, SysMenuInput, SysMenuRepository};
 pub use param::{SysParameter, SysParameterInput, SysParameterRepository};
 pub use position::{SysPosition, SysPositionInput, SysPositionRepository};
-pub use role::{SysRole, SysRoleDetail, SysRoleGrant, SysRoleInput, SysRoleRef, SysRoleRepository};
+pub use role::{
+    RoleQueryScope, RoleVisibilityFilter, SysRole, SysRoleDetail, SysRoleGrant, SysRoleInput,
+    SysRoleRef, SysRoleRepository,
+};
 pub use usage::{SysUsageRecordInput, SysUsageRepository};
 pub use user::{
     SysPositionSummary, SysUser, SysUserDetail, SysUserInput, SysUserListFilter, SysUserListItem,

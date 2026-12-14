@@ -102,6 +102,29 @@ pub struct LoginSession {
     pub expires_at_ms: i64,
 }
 
+/// 在线会话快照；供在线用户管理列表使用。
+#[derive(Debug, Clone)]
+pub struct OnlineSession {
+    /// 会话 ID，用于精确下线。
+    pub session_id: SnowflakeId,
+    /// 会话所属工作区。
+    pub workspace_id: SnowflakeId,
+    /// 会话所属用户。
+    pub user_id: SnowflakeId,
+    /// 登录用户名。
+    pub username: String,
+    /// 昵称。
+    pub nickname: String,
+    /// 登录 IP；历史会话可能为空。
+    pub ip: Option<String>,
+    /// 登录 User-Agent；历史会话可能为空。
+    pub user_agent: Option<String>,
+    /// 登录时间（毫秒时间戳）；历史会话为 0。
+    pub login_at_ms: i64,
+    /// 会话过期时间（毫秒时间戳）。
+    pub expires_at_ms: i64,
+}
+
 /// 踢出请求。
 #[derive(Debug, Clone)]
 pub struct KickOutRequest {
@@ -146,6 +169,11 @@ pub trait AuthService: Send + Sync {
 
     /// 重新加载角色与工具授权，返回新的主体快照；`/api/v1/me` 使用。
     async fn refresh_principal(&self, principal: &Principal) -> Result<Principal, AuthError>;
+
+    /// 列出全部在线会话，按登录时间倒序。
+    ///
+    /// 会话的有效性以 Redis 会话键为准：键不存在即视为已下线，读取时顺带清理失效索引。
+    async fn online_sessions(&self) -> Result<Vec<OnlineSession>, AuthError>;
 
     /// 修改密码；实现必须撤销全部会话。
     async fn change_password(

@@ -21,8 +21,11 @@ pub mod redis;
 pub mod search;
 pub mod vector;
 
+mod data_scope;
 mod repository;
 mod scope;
+
+pub use data_scope::{BindDataScope, DataScope, DataScopeTarget, ScopePredicate};
 
 pub use blob::{BlobClient, BlobDownload, BlobWriter, file_object_key, pending_object_key};
 pub use cache::{Cache, CacheScope, CacheSlot, NavigationAudience};
@@ -32,14 +35,15 @@ pub use graph::MemgraphClient;
 pub use kv::PgScriptKv;
 pub use redis::RedisOps;
 pub use repository::{
-    AuditFields, FileWrite, SysAuditEntry, SysAuditLog, SysAuditRepository, SysDepartment,
-    SysDepartmentInput, SysDepartmentRepository, SysDictItem, SysDictItemInput, SysDictRepository,
-    SysDictType, SysDictTypeInput, SysFile, SysFileFolder, SysFileInput, SysFileRepository,
-    SysMenu, SysMenuInput, SysMenuRepository, SysParameter, SysParameterInput,
-    SysParameterRepository, SysPosition, SysPositionInput, SysPositionRepository,
-    SysPositionSummary, SysRole, SysRoleDetail, SysRoleGrant, SysRoleInput, SysRoleRef,
-    SysRoleRepository, SysToolKvRepository, SysUsageRecordInput, SysUsageRepository, SysUser,
-    SysUserDetail, SysUserInput, SysUserListFilter, SysUserListItem, SysUserRepository,
+    AuditFields, FileWrite, RoleQueryScope, RoleVisibilityFilter, SysAuditEntry, SysAuditFilter,
+    SysAuditLog, SysAuditRepository, SysDepartment, SysDepartmentInput, SysDepartmentRepository,
+    SysDictItem, SysDictItemInput, SysDictRepository, SysDictType, SysDictTypeInput, SysFile,
+    SysFileFolder, SysFileInput, SysFileRepository, SysLoginLog, SysLoginLogEntry,
+    SysLoginLogFilter, SysLoginLogRepository, SysMenu, SysMenuInput, SysMenuRepository,
+    SysParameter, SysParameterInput, SysParameterRepository, SysPosition, SysPositionInput,
+    SysPositionRepository, SysPositionSummary, SysRole, SysRoleDetail, SysRoleGrant, SysRoleInput,
+    SysRoleRef, SysRoleRepository, SysToolKvRepository, SysUsageRecordInput, SysUsageRepository,
+    SysUser, SysUserDetail, SysUserInput, SysUserListFilter, SysUserListItem, SysUserRepository,
     SysUserUpdate, SysWorkspace, SysWorkspaceRepository, WriteResult,
 };
 pub use scope::{DEFAULT_WORKSPACE_ID, WorkspaceScope};

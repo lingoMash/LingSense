@@ -4,10 +4,19 @@ use chrono::{DateTime, Utc};
 use lingsense_core::id::SnowflakeId;
 
 use super::{Repository, WriteResult, insert_audit};
+use crate::data_scope::{BindDataScope, DataScope, DataScopeTarget};
 use crate::db::Database;
 use crate::error::StoreError;
 use crate::repository::SysAuditEntry;
 use crate::scope::WorkspaceScope;
+
+/// 部门行级数据范围：部门的自身 ID 必须落在调用者可见部门集合内。
+struct DeptScopeTarget;
+
+impl DataScopeTarget for DeptScopeTarget {
+    const DEPT_COLUMN: &'static str = "d.id";
+    const OWNER_COLUMN: &'static str = "d.id";
+}
 
 /// 部门实体，对应 `sys_departments`。
 #[derive(Debug, Clone)]
@@ -100,10 +109,36 @@ impl<'a> SysDepartmentRepository<'a> {
         Ok(row.map(SysDepartment::from))
     }
 
+    /// 按 ID 读取部门，并校验数据范围；越权视为不存在。
+    pub async fn find_visible(
+        &self,
+        id: SnowflakeId,
+        data_scope: &DataScope,
+    ) -> Result<Option<SysDepartment>, StoreError> {
+        let scope = data_scope.predicate::<DeptScopeTarget>(3);
+        let scope_clause = scope.clause();
+        let sql = format!(
+            "SELECT id, workspace_id, parent_id, ancestors, dept_type, name, name_en,
+                    sort, status, is_system, version, created_at, updated_at
+             FROM sys_departments AS d
+             WHERE d.workspace_id = $1 AND d.id = $2{scope_clause}"
+        );
+        let row = sqlx::query_as::<_, SysDepartmentRow>(sqlx::AssertSqlSafe(sql))
+            .bind(self.inner.scope().workspace_id().as_i64())
+            .bind(id.as_i64())
+            .bind_data_scope(&scope)
+            .fetch_optional(self.inner.pool())
+            .await?;
+        Ok(row.map(SysDepartment::from))
+    }
+
     /// 新建部门，并在同一事务内写审计。
+    ///
+    /// 父部门必须落在调用者数据范围内；根部门只允许全量范围创建。
     pub async fn create(
         &self,
         input: SysDepartmentInput,
+        data_scope: &DataScope,
         audit: &SysAuditEntry,
     ) -> Result<SysDepartment, StoreError> {
         let workspace_id = self.inner.scope().workspace_id();
@@ -112,22 +147,23 @@ impl<'a> SysDepartmentRepository<'a> {
 
         let ancestors = match input.parent_id {
             Some(parent_id) => {
-                let parent = sqlx::query_as::<_, (i64, String)>(
-                    "SELECT id, ancestors FROM sys_departments
-                     WHERE workspace_id = $1 AND id = $2",
-                )
-                .bind(workspace_id.as_i64())
-                .bind(parent_id.as_i64())
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(|| StoreError::Invalid("parent department not found".to_owned()))?;
+                let parent = self
+                    .find_parent_in_scope(&mut tx, workspace_id, parent_id, data_scope)
+                    .await?;
                 if parent.1.is_empty() {
                     parent_id.to_string()
                 } else {
                     format!("{},{}", parent.1, parent.0)
                 }
             }
-            None => String::new(),
+            None => {
+                if !data_scope.all {
+                    return Err(StoreError::Forbidden(
+                        "department root creation exceeds actor".to_owned(),
+                    ));
+                }
+                String::new()
+            }
         };
 
         let id = self.inner.ids().next_id();
@@ -172,28 +208,35 @@ impl<'a> SysDepartmentRepository<'a> {
     }
 
     /// 更新部门；版本不一致返回 `Conflict`，支持移动子树。
+    ///
+    /// 目标部门必须在调用者数据范围内；移动时整棵子树也必须在范围内。
     pub async fn update(
         &self,
         id: SnowflakeId,
         version: i64,
         input: SysDepartmentInput,
+        data_scope: &DataScope,
         audit: &SysAuditEntry,
     ) -> Result<WriteResult<SysDepartment>, StoreError> {
         let workspace_id = self.inner.scope().workspace_id();
         let mut tx = self.inner.pool().begin().await?;
         self.ensure_type(&mut tx, &input.dept_type).await?;
 
-        let current = sqlx::query_as::<_, SysDepartmentRow>(
+        let scope = data_scope.predicate::<DeptScopeTarget>(3);
+        let scope_clause = scope.clause();
+        let lock_sql = format!(
             "SELECT id, workspace_id, parent_id, ancestors, dept_type, name, name_en,
                     sort, status, is_system, version, created_at, updated_at
-             FROM sys_departments
-             WHERE workspace_id = $1 AND id = $2
-             FOR UPDATE",
-        )
-        .bind(workspace_id.as_i64())
-        .bind(id.as_i64())
-        .fetch_optional(&mut *tx)
-        .await?;
+             FROM sys_departments AS d
+             WHERE d.workspace_id = $1 AND d.id = $2{scope_clause}
+             FOR UPDATE"
+        );
+        let current = sqlx::query_as::<_, SysDepartmentRow>(sqlx::AssertSqlSafe(lock_sql))
+            .bind(workspace_id.as_i64())
+            .bind(id.as_i64())
+            .bind_data_scope(&scope)
+            .fetch_optional(&mut *tx)
+            .await?;
         let Some(current) = current else {
             return Ok(WriteResult::NotFound);
         };
@@ -219,25 +262,37 @@ impl<'a> SysDepartmentRepository<'a> {
             }
         }
 
-        let old_path = join_path(&current.ancestors, id);
-        let new_ancestors = match input.parent_id {
-            Some(parent_id) => {
-                let parent = sqlx::query_as::<_, (i64, String)>(
-                    "SELECT id, ancestors FROM sys_departments
-                     WHERE workspace_id = $1 AND id = $2",
-                )
-                .bind(workspace_id.as_i64())
-                .bind(parent_id.as_i64())
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(|| StoreError::Invalid("parent department not found".to_owned()))?;
-                if parent.1.is_empty() {
-                    parent_id.to_string()
-                } else {
-                    format!("{},{}", parent.1, parent.0)
+        let parent_changed = input.parent_id != current.parent_id.map(SnowflakeId::from);
+        if parent_changed {
+            if !data_scope.all {
+                // 移动会连带改写全部子孙的 ancestors，因此要求整棵子树都在范围内。
+                if input.parent_id.is_none() {
+                    return Err(StoreError::Forbidden(
+                        "department move exceeds actor".to_owned(),
+                    ));
                 }
+                self.ensure_subtree_in_scope(&mut tx, workspace_id, id, data_scope)
+                    .await?;
             }
-            None => String::new(),
+        }
+
+        let old_path = join_path(&current.ancestors, id);
+        let new_ancestors = if parent_changed {
+            match input.parent_id {
+                Some(parent_id) => {
+                    let parent = self
+                        .find_parent_in_scope(&mut tx, workspace_id, parent_id, data_scope)
+                        .await?;
+                    if parent.1.is_empty() {
+                        parent_id.to_string()
+                    } else {
+                        format!("{},{}", parent.1, parent.0)
+                    }
+                }
+                None => String::new(),
+            }
+        } else {
+            current.ancestors.clone()
         };
         let new_path = join_path(&new_ancestors, id);
 
@@ -302,23 +357,28 @@ impl<'a> SysDepartmentRepository<'a> {
         }))
     }
 
-    /// 删除部门；存在子部门或用户引用时拒绝。
+    /// 删除部门；存在子部门或用户引用时拒绝，目标必须在调用者数据范围内。
     pub async fn delete(
         &self,
         id: SnowflakeId,
+        data_scope: &DataScope,
         audit: &SysAuditEntry,
     ) -> Result<WriteResult<()>, StoreError> {
         let workspace_id = self.inner.scope().workspace_id();
         let mut tx = self.inner.pool().begin().await?;
-        let row = sqlx::query_as::<_, (bool, String)>(
-            "SELECT is_system, name FROM sys_departments
-             WHERE workspace_id = $1 AND id = $2
-             FOR UPDATE",
-        )
-        .bind(workspace_id.as_i64())
-        .bind(id.as_i64())
-        .fetch_optional(&mut *tx)
-        .await?;
+        let scope = data_scope.predicate::<DeptScopeTarget>(3);
+        let scope_clause = scope.clause();
+        let lock_sql = format!(
+            "SELECT is_system, name FROM sys_departments AS d
+             WHERE d.workspace_id = $1 AND d.id = $2{scope_clause}
+             FOR UPDATE"
+        );
+        let row = sqlx::query_as::<_, (bool, String)>(sqlx::AssertSqlSafe(lock_sql))
+            .bind(workspace_id.as_i64())
+            .bind(id.as_i64())
+            .bind_data_scope(&scope)
+            .fetch_optional(&mut *tx)
+            .await?;
         let Some((is_system, name)) = row else {
             return Ok(WriteResult::NotFound);
         };
@@ -415,6 +475,82 @@ impl<'a> SysDepartmentRepository<'a> {
         .fetch_one(&mut **tx)
         .await?;
         Ok(exists)
+    }
+
+    /// 读取父部门并校验数据范围；范围外返回 `Forbidden`，缺失返回 `Invalid`。
+    async fn find_parent_in_scope(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        workspace_id: SnowflakeId,
+        parent_id: SnowflakeId,
+        data_scope: &DataScope,
+    ) -> Result<(i64, String), StoreError> {
+        let scope = data_scope.predicate::<DeptScopeTarget>(3);
+        let scope_clause = scope.clause();
+        let sql = format!(
+            "SELECT d.id, d.ancestors FROM sys_departments AS d
+             WHERE d.workspace_id = $1 AND d.id = $2{scope_clause}"
+        );
+        let parent = sqlx::query_as::<_, (i64, String)>(sqlx::AssertSqlSafe(sql))
+            .bind(workspace_id.as_i64())
+            .bind(parent_id.as_i64())
+            .bind_data_scope(&scope)
+            .fetch_optional(&mut **tx)
+            .await?;
+        if let Some(parent) = parent {
+            return Ok(parent);
+        }
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sys_departments WHERE workspace_id = $1 AND id = $2
+             )",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(parent_id.as_i64())
+        .fetch_one(&mut **tx)
+        .await?;
+        if exists {
+            return Err(StoreError::Forbidden(
+                "department parent exceeds actor".to_owned(),
+            ));
+        }
+        Err(StoreError::Invalid(
+            "parent department not found".to_owned(),
+        ))
+    }
+
+    /// 校验部门整棵子树都在数据范围内；范围外返回 `Forbidden`。
+    async fn ensure_subtree_in_scope(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        workspace_id: SnowflakeId,
+        root_id: SnowflakeId,
+        data_scope: &DataScope,
+    ) -> Result<(), StoreError> {
+        let rows = sqlx::query_scalar::<_, i64>(
+            "WITH RECURSIVE subtree AS (
+                 SELECT id FROM sys_departments
+                 WHERE workspace_id = $1 AND id = $2
+                 UNION ALL
+                 SELECT dept.id
+                 FROM sys_departments AS dept
+                 JOIN subtree ON dept.parent_id = subtree.id
+                 WHERE dept.workspace_id = $1
+             )
+             SELECT id FROM subtree",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(root_id.as_i64())
+        .fetch_all(&mut **tx)
+        .await?;
+        let allowed: std::collections::HashSet<i64> =
+            data_scope.dept_ids.iter().map(|id| id.as_i64()).collect();
+        if rows.iter().any(|id| !allowed.contains(id)) {
+            return Err(StoreError::Forbidden(
+                "department move exceeds actor".to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     /// 校验部门类型必须命中启用的 `sys_dept_type` 字典项。
