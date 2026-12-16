@@ -1,4 +1,4 @@
-//! 文件库：目录树、文件元数据与 SHA-256 去重。
+//! 文件库：目录树、文件元数据与按 SHA-256 共享的对象内容。
 
 use chrono::{DateTime, Utc};
 use lingsense_core::id::SnowflakeId;
@@ -41,9 +41,9 @@ pub struct SysFile {
     pub hash: String,
     /// 字节数。
     pub size_bytes: i64,
-    /// 首次上传声明的 MIME 类型。
+    /// 上传声明的 MIME 类型。
     pub content_type: Option<String>,
-    /// 首次上传的原始文件名。
+    /// 上传的原始文件名。
     pub original_name: String,
     /// 对象存储键。
     pub object_key: String,
@@ -72,13 +72,13 @@ pub struct SysFileInput {
     pub object_key: String,
 }
 
-/// 文件落库结果：新建或命中同工作区已有内容。
+/// 文件落库结果。
 #[derive(Debug, Clone)]
-pub enum FileWrite {
-    /// 新建记录。
-    Created(SysFile),
-    /// 命中同 hash 的已有记录；沿用首次上传的原始信息。
-    Deduplicated(SysFile),
+pub struct FileWrite {
+    /// 新建的文件记录。
+    pub file: SysFile,
+    /// 是否复用了工作区内已有同内容对象（未重新写入对象存储）。
+    pub content_reused: bool,
 }
 
 /// 文件库数据访问。
@@ -173,6 +173,98 @@ impl<'a> SysFileRepository<'a> {
         })
     }
 
+    /// 重命名目录；同级目录名不区分大小写唯一。
+    ///
+    /// 只改名称、不改父级；目录不存在返回 `WriteResult::NotFound`，
+    /// 同级重名由唯一索引兜底并映射为 `StoreError::Conflict`。
+    pub async fn rename_folder(
+        &self,
+        id: SnowflakeId,
+        name: &str,
+        audit: &SysAuditEntry,
+    ) -> Result<WriteResult<SysFileFolder>, StoreError> {
+        let workspace_id = self.inner.scope().workspace_id();
+        let mut tx = self.inner.pool().begin().await?;
+        let row = sqlx::query_as::<_, SysFileFolderRow>(
+            "SELECT id, workspace_id, parent_id, name, created_by, created_at, updated_at
+             FROM sys_file_folders
+             WHERE workspace_id = $1 AND id = $2
+             FOR UPDATE",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(id.as_i64())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            return Ok(WriteResult::NotFound);
+        };
+        sqlx::query(
+            "UPDATE sys_file_folders
+             SET name = $3, updated_at = now()
+             WHERE workspace_id = $1 AND id = $2",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(id.as_i64())
+        .bind(name)
+        .execute(&mut *tx)
+        .await
+        .map_err(StoreError::from_sqlx)?;
+        let audit_id = self.inner.ids().next_id();
+        insert_audit(&mut tx, workspace_id, audit_id, audit).await?;
+        tx.commit().await?;
+        Ok(WriteResult::Ok(SysFileFolder {
+            name: name.to_owned(),
+            updated_at: Utc::now(),
+            ..row.into()
+        }))
+    }
+
+    /// 删除空目录；存在子目录或文件时返回 `StoreError::Conflict`。
+    pub async fn delete_folder(
+        &self,
+        id: SnowflakeId,
+        audit: &SysAuditEntry,
+    ) -> Result<WriteResult<SysFileFolder>, StoreError> {
+        let workspace_id = self.inner.scope().workspace_id();
+        let mut tx = self.inner.pool().begin().await?;
+        let row = sqlx::query_as::<_, SysFileFolderRow>(
+            "SELECT id, workspace_id, parent_id, name, created_by, created_at, updated_at
+             FROM sys_file_folders
+             WHERE workspace_id = $1 AND id = $2
+             FOR UPDATE",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(id.as_i64())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
+            return Ok(WriteResult::NotFound);
+        };
+        let occupied: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sys_file_folders WHERE workspace_id = $1 AND parent_id = $2
+             ) OR EXISTS (
+                 SELECT 1 FROM sys_files WHERE workspace_id = $1 AND folder_id = $2
+             )",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(id.as_i64())
+        .fetch_one(&mut *tx)
+        .await?;
+        if occupied {
+            return Err(StoreError::Conflict("folder is not empty".to_owned()));
+        }
+        sqlx::query("DELETE FROM sys_file_folders WHERE workspace_id = $1 AND id = $2")
+            .bind(workspace_id.as_i64())
+            .bind(id.as_i64())
+            .execute(&mut *tx)
+            .await?;
+        let audit_id = self.inner.ids().next_id();
+        insert_audit(&mut tx, workspace_id, audit_id, audit).await?;
+        tx.commit().await?;
+        Ok(WriteResult::Ok(row.into()))
+    }
+
     /// 分页读取指定目录下的文件；`folder_id = None` 表示根目录。
     pub async fn list_files(
         &self,
@@ -235,7 +327,9 @@ impl<'a> SysFileRepository<'a> {
         Ok(row.map(SysFile::from))
     }
 
-    /// 按内容 hash 读取文件元数据；用于上传预检与落库前一等去重。
+    /// 按内容 hash 读取文件元数据；同内容多条记录时取最新一条。
+    ///
+    /// 用于上传预检与内容存在性探测。
     pub async fn find_file_by_hash(&self, hash: &str) -> Result<Option<SysFile>, StoreError> {
         let row = sqlx::query_as::<_, SysFileRow>(
             "SELECT f.id, f.workspace_id, f.folder_id, f.hash, f.size_bytes, f.content_type,
@@ -243,7 +337,9 @@ impl<'a> SysFileRepository<'a> {
                     f.created_at
              FROM sys_files AS f
              LEFT JOIN sys_users AS u ON u.id = f.created_by
-             WHERE f.workspace_id = $1 AND f.hash = $2",
+             WHERE f.workspace_id = $1 AND f.hash = $2
+             ORDER BY f.created_at DESC, f.id DESC
+             LIMIT 1",
         )
         .bind(self.inner.scope().workspace_id().as_i64())
         .bind(hash)
@@ -252,15 +348,20 @@ impl<'a> SysFileRepository<'a> {
         Ok(row.map(SysFile::from))
     }
 
-    /// 文件落库；同工作区同 hash 已存在时返回已有记录，不重复写审计。
+    /// 在目标目录新建文件记录；同工作区同 hash 的增删在事务内串行化。
     ///
-    /// 唯一索引 `(workspace_id, hash)` 是并发去重的最终保证；
+    /// `ensure_object` 在事务持有 hash 级咨询锁期间调用，收到工作区是否已有同 hash
+    /// 记录：为 `true` 时对象内容可复用；为 `false` 时调用方需把对象内容写入最终键。
     /// 插入与审计在同一事务内完成（AGENTS 03-transactions）。
-    pub async fn create_file(
+    pub async fn create_file<F>(
         &self,
         input: SysFileInput,
         audit: &SysAuditEntry,
-    ) -> Result<FileWrite, StoreError> {
+        ensure_object: F,
+    ) -> Result<FileWrite, StoreError>
+    where
+        F: AsyncFnOnce(bool) -> Result<(), StoreError>,
+    {
         let workspace_id = self.inner.scope().workspace_id();
         let mut tx = self.inner.pool().begin().await?;
         if let Some(folder_id) = input.folder_id {
@@ -277,14 +378,24 @@ impl<'a> SysFileRepository<'a> {
                 return Err(StoreError::Invalid("folder not found".to_owned()));
             }
         }
+        lock_file_hash(&mut tx, workspace_id, &input.hash).await?;
+        let content_reused: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sys_files WHERE workspace_id = $1 AND hash = $2
+             )",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(&input.hash)
+        .fetch_one(&mut *tx)
+        .await?;
+        ensure_object(content_reused).await?;
         let id = self.inner.ids().next_id();
-        let inserted = sqlx::query_as::<_, SysFileRow>(
+        let row = sqlx::query_as::<_, SysFileRow>(
             "WITH inserted AS (
                  INSERT INTO sys_files
                      (id, workspace_id, folder_id, hash, size_bytes, content_type,
                       original_name, object_key, created_by)
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                 ON CONFLICT (workspace_id, hash) DO NOTHING
                  RETURNING id, workspace_id, folder_id, hash, size_bytes, content_type,
                            original_name, object_key, created_by, created_at
              )
@@ -303,39 +414,31 @@ impl<'a> SysFileRepository<'a> {
         .bind(&input.original_name)
         .bind(&input.object_key)
         .bind(audit.actor_id.map(|value| value.as_i64()))
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
-        let Some(row) = inserted else {
-            let existing = sqlx::query_as::<_, SysFileRow>(
-                "SELECT f.id, f.workspace_id, f.folder_id, f.hash, f.size_bytes, f.content_type,
-                        f.original_name, f.object_key, f.created_by,
-                        u.nickname AS uploader_name, f.created_at
-                 FROM sys_files AS f
-                 LEFT JOIN sys_users AS u ON u.id = f.created_by
-                 WHERE f.workspace_id = $1 AND f.hash = $2",
-            )
-            .bind(workspace_id.as_i64())
-            .bind(&input.hash)
-            .fetch_one(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            return Ok(FileWrite::Deduplicated(existing.into()));
-        };
         let audit_id = self.inner.ids().next_id();
         insert_audit(&mut tx, workspace_id, audit_id, audit).await?;
         tx.commit().await?;
-        Ok(FileWrite::Created(row.into()))
+        Ok(FileWrite {
+            file: row.into(),
+            content_reused,
+        })
     }
 
-    /// 删除文件记录；返回被删除的记录，调用方据此清理对象存储内容。
+    /// 删除文件记录；仅当工作区没有其它记录引用同一 hash 时清理对象内容。
     ///
-    /// 记录与审计在同一事务内完成；对象存储删除放在提交后执行，
-    /// 避免事务回滚后内容已被删除。
-    pub async fn delete_file(
+    /// `cleanup_object` 在事务持有 hash 级咨询锁期间调用，仅当删除后已无同 hash
+    /// 记录时触发；回调失败会回滚整个删除，保证记录与对象内容一致。
+    /// 删除、清理与审计在同一事务边界内完成（AGENTS 03-transactions）。
+    pub async fn delete_file<F>(
         &self,
         id: SnowflakeId,
         audit: &SysAuditEntry,
-    ) -> Result<WriteResult<SysFile>, StoreError> {
+        cleanup_object: F,
+    ) -> Result<WriteResult<SysFile>, StoreError>
+    where
+        F: AsyncFnOnce(&str) -> Result<(), StoreError>,
+    {
         let workspace_id = self.inner.scope().workspace_id();
         let mut tx = self.inner.pool().begin().await?;
         let row = sqlx::query_as::<_, SysFileRow>(
@@ -354,16 +457,43 @@ impl<'a> SysFileRepository<'a> {
         let Some(row) = row else {
             return Ok(WriteResult::NotFound);
         };
+        lock_file_hash(&mut tx, workspace_id, &row.hash).await?;
         sqlx::query("DELETE FROM sys_files WHERE workspace_id = $1 AND id = $2")
             .bind(workspace_id.as_i64())
             .bind(id.as_i64())
             .execute(&mut *tx)
             .await?;
+        let has_other: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sys_files WHERE workspace_id = $1 AND hash = $2
+             )",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(&row.hash)
+        .fetch_one(&mut *tx)
+        .await?;
         let audit_id = self.inner.ids().next_id();
         insert_audit(&mut tx, workspace_id, audit_id, audit).await?;
+        if !has_other {
+            cleanup_object(&row.object_key).await?;
+        }
         tx.commit().await?;
         Ok(WriteResult::Ok(row.into()))
     }
+}
+
+/// 按工作区与内容 hash 获取事务级咨询锁，串行化同一内容对象的增删。
+async fn lock_file_hash(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    workspace_id: SnowflakeId,
+    hash: &str,
+) -> Result<(), StoreError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))")
+        .bind(workspace_id.as_i64().to_string())
+        .bind(hash)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 /// `sys_file_folders` 行映射。

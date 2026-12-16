@@ -4,15 +4,20 @@
 //! `DATABASE_URL=postgres://lemon:lemon@localhost:5432/lingsense \
 //!  cargo test -p lingsense-store --test repository -- --ignored`
 
+use std::time::Duration;
+
+use futures::StreamExt;
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
 use lingsense_core::page::PageParams;
 use lingsense_store::{
-    DataScope, Database, FileWrite, PgScriptKv, RoleQueryScope, RoleVisibilityFilter,
+    BlobClient, DataScope, Database, PgScriptKv, RoleQueryScope, RoleVisibilityFilter, StoreError,
     SysAuditEntry, SysAuditFilter, SysAuditRepository, SysDepartmentInput, SysDepartmentRepository,
     SysFileInput, SysFileRepository, SysLoginLogEntry, SysLoginLogFilter, SysLoginLogRepository,
-    SysRoleRepository, SysToolKvRepository, SysUserInput, SysUserListFilter, SysUserRepository,
-    SysUserUpdate, SysWorkspaceRepository, WorkspaceScope, WriteResult,
+    SysRoleRepository, SysToolGroupStat, SysToolInput, SysToolKvRepository, SysToolReconcile,
+    SysToolRepository, SysUserInput, SysUserListFilter, SysUserRepository, SysUserUpdate,
+    SysWorkspaceRepository, TOOL_SOURCE_BUILTIN, TOOL_SOURCE_MANUAL, TOOL_STATUS_ACTIVE,
+    TOOL_STATUS_DISABLED, WorkspaceScope, WriteResult, file_object_key, pending_object_key,
 };
 use serde_json::json;
 use sqlx::Connection;
@@ -518,7 +523,7 @@ async fn user_repository_stamps_base_fields_from_actor_context() {
 
 #[tokio::test]
 #[ignore = "需要本地 PostgreSQL"]
-async fn file_repository_deduplicates_by_hash_within_workspace() {
+async fn file_records_share_content_and_delete_by_reference() {
     let url = database_url();
     let database = Database::connect(&url, 5, ids())
         .await
@@ -527,109 +532,296 @@ async fn file_repository_deduplicates_by_hash_within_workspace() {
 
     let scope = WorkspaceScope::bootstrap();
     let repository = SysFileRepository::new(&database, &scope);
-    let audit = SysAuditEntry::new("test", "test.file.upload");
+    let audit = SysAuditEntry::new("test", "test.file.shared");
 
-    let folder_name = format!("测试目录-{}", next_id());
-    let folder = repository
-        .create_folder(&folder_name, None, &audit)
+    let folder_a = repository
+        .create_folder(&format!("测试目录A-{}", next_id()), None, &audit)
         .await
-        .expect("创建目录失败");
-    assert_eq!(folder.name, folder_name);
+        .expect("创建目录A失败");
+    let folder_b = repository
+        .create_folder(&format!("测试目录B-{}", next_id()), None, &audit)
+        .await
+        .expect("创建目录B失败");
 
     let hash = format!("{:064x}", next_id().as_i64());
-    let original_name = format!("附件-{}.txt", next_id());
-    let input = || SysFileInput {
-        folder_id: Some(folder.id),
+    let object_key = format!("files/test/{hash}");
+    let input = |folder_id, name: &str| SysFileInput {
+        folder_id: Some(folder_id),
         hash: hash.clone(),
         size_bytes: 11,
         content_type: Some("text/plain".to_owned()),
-        original_name: original_name.clone(),
-        object_key: format!("files/test/{hash}"),
+        original_name: name.to_owned(),
+        object_key: object_key.clone(),
     };
 
     let first = repository
-        .create_file(input(), &audit)
+        .create_file(
+            input(folder_a.id, "附件.txt"),
+            &audit,
+            async |content_reused| {
+                assert!(!content_reused, "首次写入不应复用对象内容");
+                Ok(())
+            },
+        )
         .await
         .expect("首次写入文件失败");
-    let created = match first {
-        FileWrite::Created(file) => file,
-        FileWrite::Deduplicated(file) => panic!("首次写入不应去重：{:?}", file.id),
-    };
-    assert_eq!(created.hash, hash);
-    assert_eq!(created.original_name, original_name);
+    assert!(!first.content_reused);
+    assert_eq!(first.file.hash, hash);
+    assert_eq!(first.file.folder_id, Some(folder_a.id));
 
     let second = repository
         .create_file(
+            input(folder_b.id, "副本.txt"),
+            &audit,
+            async |content_reused| {
+                assert!(content_reused, "同内容写入应复用对象内容");
+                Ok(())
+            },
+        )
+        .await
+        .expect("同内容写入第二目录失败");
+    assert!(second.content_reused);
+    assert_ne!(second.file.id, first.file.id);
+    assert_eq!(second.file.folder_id, Some(folder_b.id));
+
+    let other_hash = format!("{:064x}", next_id().as_i64());
+    let appended = repository
+        .create_file(
             SysFileInput {
-                original_name: "another.txt".to_owned(),
-                ..input()
+                folder_id: Some(folder_a.id),
+                hash: other_hash.clone(),
+                size_bytes: 12,
+                content_type: Some("text/plain".to_owned()),
+                original_name: "附件.txt".to_owned(),
+                object_key: format!("files/test/{other_hash}"),
             },
             &audit,
+            async |content_reused| {
+                assert!(!content_reused, "新内容不应复用对象内容");
+                Ok(())
+            },
         )
         .await
-        .expect("重复写入文件失败");
-    let FileWrite::Deduplicated(existing) = second else {
-        panic!("同 hash 应命中已有文件");
-    };
-    assert_eq!(existing.id, created.id);
-    assert_eq!(
-        existing.original_name, original_name,
-        "应沿用首次上传的原始名"
-    );
-
+        .expect("同目录同名新内容写入失败");
     let (files, total) = repository
-        .list_files(
-            Some(folder.id),
-            Some("附件-"),
-            PageParams::new(Some(1), Some(10)),
-        )
+        .list_files(Some(folder_a.id), None, PageParams::new(Some(1), Some(10)))
         .await
         .expect("列出目录文件失败");
-    assert_eq!(total, 1);
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].id, created.id);
+    assert_eq!(total, 2);
+    assert!(files.iter().any(|file| file.id == first.file.id));
+    assert!(files.iter().any(|file| file.id == appended.file.id));
 
     let found = repository
         .find_file_by_hash(&hash)
         .await
         .expect("按 hash 读取失败")
-        .expect("应能按 hash 找到文件");
-    assert_eq!(found.id, created.id);
+        .expect("应能按 hash 找到同内容记录");
+    assert!(found.id == first.file.id || found.id == second.file.id);
 
+    let cleaned = std::sync::Mutex::new(Vec::<String>::new());
     let deleted = repository
-        .delete_file(created.id, &audit)
+        .delete_file(first.file.id, &audit, async |key| {
+            cleaned.lock().expect("cleaned lock").push(key.to_owned());
+            Ok(())
+        })
         .await
-        .expect("删除文件失败");
-    let WriteResult::Ok(deleted) = deleted else {
-        panic!("删除应命中已存在文件");
-    };
-    assert_eq!(deleted.object_key, created.object_key);
+        .expect("删除第一条记录失败");
+    assert!(matches!(deleted, WriteResult::Ok(_)));
+    assert!(
+        cleaned.lock().expect("cleaned lock").is_empty(),
+        "仍有同内容引用时不应清理对象"
+    );
     assert!(
         repository
-            .find_file(created.id)
+            .find_file(first.file.id)
             .await
             .expect("读取文件失败")
-            .is_none(),
-        "删除后不应再能读到文件"
+            .is_none()
     );
+
+    let deleted = repository
+        .delete_file(second.file.id, &audit, async |key| {
+            cleaned.lock().expect("cleaned lock").push(key.to_owned());
+            Ok(())
+        })
+        .await
+        .expect("删除最后一条同内容记录失败");
+    assert!(matches!(deleted, WriteResult::Ok(_)));
+    {
+        let cleaned = cleaned.lock().expect("cleaned lock");
+        assert_eq!(cleaned.len(), 1, "删除最后一条引用时应清理对象");
+        assert_eq!(cleaned[0], object_key);
+    }
+
+    let _ = repository
+        .delete_file(appended.file.id, &audit, async |_| Ok(()))
+        .await
+        .expect("清理追加记录失败");
 
     let mut connection = sqlx::PgConnection::connect(&url)
         .await
         .expect("直连 PostgreSQL 失败");
-    sqlx::query("DELETE FROM sys_files WHERE workspace_id = $1 AND hash = $2")
-        .bind(scope.workspace_id().as_i64())
-        .bind(&hash)
-        .execute(&mut connection)
-        .await
-        .expect("清理文件失败");
-    sqlx::query("DELETE FROM sys_file_folders WHERE workspace_id = $1 AND id = $2")
-        .bind(scope.workspace_id().as_i64())
-        .bind(folder.id.as_i64())
-        .execute(&mut connection)
-        .await
-        .expect("清理目录失败");
+    for folder_id in [folder_a.id, folder_b.id] {
+        sqlx::query("DELETE FROM sys_file_folders WHERE workspace_id = $1 AND id = $2")
+            .bind(scope.workspace_id().as_i64())
+            .bind(folder_id.as_i64())
+            .execute(&mut connection)
+            .await
+            .expect("清理目录失败");
+    }
     sqlx::query("DELETE FROM sys_audit_logs WHERE action = $1")
-        .bind("test.file.upload")
+        .bind("test.file.shared")
+        .execute(&mut connection)
+        .await
+        .expect("清理审计失败");
+}
+
+async fn blob_client() -> BlobClient {
+    let endpoint =
+        std::env::var("S3_ENDPOINT").unwrap_or_else(|_| "http://localhost:9000".to_owned());
+    let bucket = std::env::var("S3_BUCKET").unwrap_or_else(|_| "lingsense".to_owned());
+    let access_key = std::env::var("S3_ACCESS_KEY").expect("需要 S3_ACCESS_KEY");
+    let secret_key = std::env::var("S3_SECRET_KEY").expect("需要 S3_SECRET_KEY");
+    BlobClient::connect(
+        &endpoint,
+        &bucket,
+        &access_key,
+        &secret_key,
+        Duration::from_secs(5),
+    )
+    .await
+    .expect("连接 MinIO 失败")
+}
+
+async fn read_object(client: &BlobClient, key: &str) -> Vec<u8> {
+    let mut stream = client.download(key).await.expect("读取对象失败").stream;
+    let mut collected = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        collected.extend_from_slice(&chunk.expect("读取分块失败"));
+    }
+    collected
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL 与 MinIO 与访问凭据"]
+async fn file_objects_are_shared_until_last_reference() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let blob = blob_client().await;
+
+    let scope = WorkspaceScope::bootstrap();
+    let repository = SysFileRepository::new(&database, &scope);
+    let audit = SysAuditEntry::new("test", "test.file.object");
+
+    let folder_a = repository
+        .create_folder(&format!("对象目录A-{}", next_id()), None, &audit)
+        .await
+        .expect("创建目录A失败");
+    let folder_b = repository
+        .create_folder(&format!("对象目录B-{}", next_id()), None, &audit)
+        .await
+        .expect("创建目录B失败");
+
+    let payload = b"hello".to_vec();
+    let hash = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824".to_owned();
+    let object_key = file_object_key(scope.workspace_id(), &hash);
+
+    let pending_one = pending_object_key(scope.workspace_id(), next_id());
+    let mut writer = blob.writer(&pending_one).await.expect("打开上传失败");
+    writer.write(&payload).await.expect("写入待上传内容失败");
+    writer.finish().await.expect("完成上传失败");
+    let first = repository
+        .create_file(
+            SysFileInput {
+                folder_id: Some(folder_a.id),
+                hash: hash.clone(),
+                size_bytes: payload.len() as i64,
+                content_type: Some("text/plain".to_owned()),
+                original_name: "hello.txt".to_owned(),
+                object_key: object_key.clone(),
+            },
+            &audit,
+            async |content_reused| {
+                assert!(!content_reused, "首次上传应写入对象内容");
+                blob.copy(&pending_one, &object_key).await
+            },
+        )
+        .await
+        .expect("首次落库失败");
+    let _ = blob.delete(&pending_one).await;
+    assert!(!first.content_reused);
+    assert_eq!(read_object(&blob, &object_key).await, payload);
+
+    let pending_two = pending_object_key(scope.workspace_id(), next_id());
+    let mut writer = blob.writer(&pending_two).await.expect("打开上传失败");
+    writer.write(&payload).await.expect("写入待上传内容失败");
+    writer.finish().await.expect("完成上传失败");
+    let second = repository
+        .create_file(
+            SysFileInput {
+                folder_id: Some(folder_b.id),
+                hash: hash.clone(),
+                size_bytes: payload.len() as i64,
+                content_type: Some("text/plain".to_owned()),
+                original_name: "hello-copy.txt".to_owned(),
+                object_key: object_key.clone(),
+            },
+            &audit,
+            async |content_reused| {
+                assert!(content_reused, "同内容上传应复用对象内容");
+                Ok(())
+            },
+        )
+        .await
+        .expect("同内容落库失败");
+    let _ = blob.delete(&pending_two).await;
+    assert!(second.content_reused);
+    assert_eq!(read_object(&blob, &object_key).await, payload);
+
+    let deleted = repository
+        .delete_file(first.file.id, &audit, async |key| blob.delete(key).await)
+        .await
+        .expect("删除第一条记录失败");
+    assert!(matches!(deleted, WriteResult::Ok(_)));
+    assert_eq!(
+        read_object(&blob, &object_key).await,
+        payload,
+        "仍有记录引用时对象应保留"
+    );
+    assert!(
+        repository
+            .find_file(second.file.id)
+            .await
+            .expect("读取文件失败")
+            .is_some()
+    );
+
+    let deleted = repository
+        .delete_file(second.file.id, &audit, async |key| blob.delete(key).await)
+        .await
+        .expect("删除最后一条记录失败");
+    assert!(matches!(deleted, WriteResult::Ok(_)));
+    assert!(matches!(
+        blob.download(&object_key).await,
+        Err(StoreError::BlobNotFound(_))
+    ));
+
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    for folder_id in [folder_a.id, folder_b.id] {
+        sqlx::query("DELETE FROM sys_file_folders WHERE workspace_id = $1 AND id = $2")
+            .bind(scope.workspace_id().as_i64())
+            .bind(folder_id.as_i64())
+            .execute(&mut connection)
+            .await
+            .expect("清理目录失败");
+    }
+    sqlx::query("DELETE FROM sys_audit_logs WHERE action = $1")
+        .bind("test.file.object")
         .execute(&mut connection)
         .await
         .expect("清理审计失败");
@@ -1476,4 +1668,253 @@ async fn audit_repository_filters_by_action_and_target() {
         .execute(&mut connection)
         .await
         .expect("清理操作日志失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn tool_repository_registers_switches_and_reconciles() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let workspace_id = next_id();
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, $2)")
+        .bind(workspace_id.as_i64())
+        .bind("tool-test")
+        .execute(&mut connection)
+        .await
+        .expect("创建测试工作区失败");
+
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysToolRepository::new(&database, &scope);
+    let user_list = SysToolInput {
+        code: "user_list".to_owned(),
+        name: "查询用户列表".to_owned(),
+        name_en: Some("List users".to_owned()),
+        description: "分页查询用户".to_owned(),
+        description_en: None,
+        parameters: json!({ "type": "object", "properties": {} }),
+        source: TOOL_SOURCE_BUILTIN.to_owned(),
+    };
+    let user_get = SysToolInput {
+        code: "user_get".to_owned(),
+        name: "查询用户详情".to_owned(),
+        name_en: None,
+        description: "按 ID 查询用户".to_owned(),
+        description_en: None,
+        parameters: json!({ "type": "object", "properties": {} }),
+        source: TOOL_SOURCE_BUILTIN.to_owned(),
+    };
+
+    let summary = repository
+        .reconcile_builtin(&[user_list.clone(), user_get.clone()])
+        .await
+        .expect("首次对账失败");
+    assert_eq!(
+        summary,
+        SysToolReconcile {
+            registered: 2,
+            updated: 0,
+            disabled: 0,
+        }
+    );
+    let enabled = repository.list_enabled().await.expect("查询启用工具失败");
+    let codes: Vec<&str> = enabled.iter().map(|item| item.code.as_str()).collect();
+    assert_eq!(codes, vec!["user_get", "user_list"]);
+    let filtered = repository
+        .list_filtered(Some("user"), None)
+        .await
+        .expect("过滤查询工具失败");
+    let filtered_codes: Vec<&str> = filtered.iter().map(|item| item.code.as_str()).collect();
+    assert_eq!(filtered_codes, vec!["user_get", "user_list"]);
+    let stats = repository.stats(None, None).await.expect("统计工具失败");
+    assert_eq!(
+        stats,
+        vec![SysToolGroupStat {
+            group: "user".to_owned(),
+            total: 2,
+            active: 2,
+            disabled: 0,
+        }]
+    );
+    let created = repository
+        .find_by_code("user_list")
+        .await
+        .expect("按工具 ID 查询失败")
+        .expect("内置工具应存在");
+    assert_eq!(created.source, TOOL_SOURCE_BUILTIN);
+    assert_eq!(created.status, TOOL_STATUS_ACTIVE);
+    assert_eq!(created.version, 1);
+
+    let mut changed = user_list.clone();
+    changed.name = "查询用户列表（新）".to_owned();
+    changed.parameters = json!({
+        "type": "object",
+        "properties": { "keyword": { "type": "string" } }
+    });
+    let summary = repository
+        .reconcile_builtin(&[changed.clone()])
+        .await
+        .expect("再次对账失败");
+    assert_eq!(
+        summary,
+        SysToolReconcile {
+            registered: 0,
+            updated: 1,
+            disabled: 1,
+        }
+    );
+    let updated = repository
+        .find_by_code("user_list")
+        .await
+        .expect("查询更新后的工具失败")
+        .expect("工具应存在");
+    assert_eq!(updated.name, "查询用户列表（新）");
+    assert_eq!(updated.status, TOOL_STATUS_ACTIVE);
+    assert_eq!(updated.version, 2);
+    let disabled = repository
+        .find_by_code("user_get")
+        .await
+        .expect("查询停用工具失败")
+        .expect("工具应存在");
+    assert_eq!(disabled.status, TOOL_STATUS_DISABLED);
+    assert_eq!(disabled.version, 2);
+    let stats = repository.stats(None, None).await.expect("统计工具失败");
+    assert_eq!(
+        stats,
+        vec![SysToolGroupStat {
+            group: "user".to_owned(),
+            total: 2,
+            active: 1,
+            disabled: 1,
+        }]
+    );
+    let filtered = repository
+        .stats(Some("user"), Some(TOOL_STATUS_DISABLED))
+        .await
+        .expect("按条件统计失败");
+    assert_eq!(
+        filtered,
+        vec![SysToolGroupStat {
+            group: "user".to_owned(),
+            total: 1,
+            active: 0,
+            disabled: 1,
+        }]
+    );
+
+    let manual = repository
+        .create(
+            SysToolInput {
+                code: "manual_tool".to_owned(),
+                name: "手工工具".to_owned(),
+                name_en: None,
+                description: "手工注册".to_owned(),
+                description_en: None,
+                parameters: json!({ "type": "object" }),
+                source: TOOL_SOURCE_MANUAL.to_owned(),
+            },
+            &SysAuditEntry::new("test", "test.tool.create"),
+        )
+        .await
+        .expect("手工注册工具失败");
+    assert_eq!(manual.status, TOOL_STATUS_ACTIVE);
+    let stats = repository.stats(None, None).await.expect("统计工具失败");
+    assert_eq!(
+        stats,
+        vec![
+            SysToolGroupStat {
+                group: "user".to_owned(),
+                total: 2,
+                active: 1,
+                disabled: 1,
+            },
+            SysToolGroupStat {
+                group: "manual".to_owned(),
+                total: 1,
+                active: 1,
+                disabled: 0,
+            },
+        ]
+    );
+    let summary = repository
+        .reconcile_builtin(&[changed])
+        .await
+        .expect("稳定对账失败");
+    assert_eq!(summary, SysToolReconcile::default(), "手工工具不参与对账");
+
+    let toggled = repository
+        .update_status(
+            manual.id,
+            manual.version,
+            TOOL_STATUS_DISABLED,
+            &SysAuditEntry::new("test", "test.tool.status"),
+        )
+        .await
+        .expect("停用工具失败");
+    match toggled {
+        WriteResult::Ok(item) => {
+            assert_eq!(item.status, TOOL_STATUS_DISABLED);
+            assert_eq!(item.version, manual.version + 1);
+        }
+        other => panic!("停用应成功，实际：{other:?}"),
+    }
+    let conflict = repository
+        .update_status(
+            manual.id,
+            manual.version,
+            TOOL_STATUS_ACTIVE,
+            &SysAuditEntry::new("test", "test.tool.status.stale"),
+        )
+        .await
+        .expect("版本冲突不应是存储错误");
+    assert!(matches!(conflict, WriteResult::Conflict));
+    let stats = repository.stats(None, None).await.expect("统计工具失败");
+    let manual_stat = stats
+        .iter()
+        .find(|item| item.group == "manual")
+        .expect("应包含 manual 分组");
+    assert_eq!(
+        (manual_stat.total, manual_stat.active, manual_stat.disabled),
+        (1, 0, 1)
+    );
+    let duplicate = repository
+        .create(
+            SysToolInput {
+                code: "user_list".to_owned(),
+                name: "重复工具".to_owned(),
+                name_en: None,
+                description: "重复".to_owned(),
+                description_en: None,
+                parameters: json!({ "type": "object" }),
+                source: TOOL_SOURCE_MANUAL.to_owned(),
+            },
+            &SysAuditEntry::new("test", "test.tool.duplicate"),
+        )
+        .await;
+    assert!(
+        matches!(duplicate, Err(lingsense_store::StoreError::Conflict(_))),
+        "重复工具 ID 应触发唯一约束冲突"
+    );
+
+    sqlx::query("DELETE FROM sys_audit_logs WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试审计失败");
+    sqlx::query("DELETE FROM sys_tools WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试工具失败");
+    sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试工作区失败");
 }

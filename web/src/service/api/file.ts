@@ -1,5 +1,6 @@
 import { $t, local } from '@/utils'
 import { request } from '../http'
+import { handleUnauthorized } from '../http/auth-redirect'
 import { isErrorEnvelope, showError, toRequestError, unwrapSuccess } from '../http/handle'
 import type { ListQuery } from './query'
 import { toListParams } from './query'
@@ -48,11 +49,11 @@ export interface FilePage {
   pageSize: number
 }
 
-/** 上传结果；`deduplicated` 表示命中了同 hash 的已有文件。 */
+/** 上传结果；`deduplicated` 表示复用了工作区已有同内容对象。 */
 export interface FileUploadResult {
   /** 文件元数据。 */
   file: FileRecord
-  /** 是否复用已有内容。 */
+  /** 是否复用了已有同内容对象。 */
   deduplicated: boolean
 }
 
@@ -101,7 +102,20 @@ export function createFolder(payload: { name: string, parentId?: string | null }
   return request.Post<Service.ResponseResult<FolderRecord>>('/api/v1/files/folders', payload)
 }
 
-/** 上传前按 SHA-256 预检；命中时无需再传文件。 */
+/** 重命名目录；同级目录名不区分大小写唯一。 */
+export function renameFolder(id: string, name: string) {
+  return request.Put<Service.ResponseResult<FolderRecord>>(
+    `/api/v1/files/folders/${encodeURIComponent(id)}`,
+    { name },
+  )
+}
+
+/** 删除空目录；非空目录由后端返回 409。 */
+export function deleteFolder(id: string) {
+  return request.Delete<Service.ResponseResult<null>>(`/api/v1/files/folders/${encodeURIComponent(id)}`)
+}
+
+/** 按 SHA-256 探测当前工作区是否已有同内容文件；仅作内容存在性探测。 */
 export function checkFileHash(hash: string) {
   return request.Post<Service.ResponseResult<FileCheckResult>>('/api/v1/files/check', { hash })
 }
@@ -110,7 +124,7 @@ export function checkFileHash(hash: string) {
  * 计算文件 SHA-256。
  *
  * 浏览器不支持 Web Crypto（非安全上下文）或计算失败时返回 `null`，
- * 调用方回退到直接上传，由服务端计算并去重。
+ * 调用方回退到直接上传，由服务端计算摘要并复用对象内容。
  */
 export async function computeFileHash(file: File): Promise<string | null> {
   if (!globalThis.crypto?.subtle)
@@ -162,9 +176,9 @@ export function uploadFile(file: File, options: UploadOptions = {}): Promise<Fil
         resolve(unwrapSuccess(body).data as FileUploadResult)
         return
       }
-      redirectOnUnauthorized(xhr.status)
       const error = toRequestError(xhr.status, body)
-      showError(error)
+      if (!(xhr.status === 401 && handleUnauthorized(body?.error_code)))
+        showError(error)
       reject(new Error(error.message))
     }
 
@@ -193,10 +207,10 @@ export async function downloadFile(id: string): Promise<void> {
     },
   })
   if (!response.ok) {
-    redirectOnUnauthorized(response.status)
     const body = await response.json().catch(() => null)
     const error = toRequestError(response.status, body)
-    showError(error)
+    if (!(response.status === 401 && handleUnauthorized(body?.error_code)))
+      showError(error)
     throw new Error(error.message)
   }
   const blob = await response.blob()
@@ -209,16 +223,6 @@ export async function downloadFile(id: string): Promise<void> {
   anchor.click()
   anchor.remove()
   setTimeout(() => URL.revokeObjectURL(url), 0)
-}
-
-/** 401 时清理会话并回到登录页，与 alova 实例行为一致。 */
-function redirectOnUnauthorized(status: number) {
-  if (status !== 401)
-    return
-  local.remove('accessToken')
-  local.remove('userInfo')
-  if (!window.location.hash.startsWith('#/login'))
-    window.location.hash = '#/login'
 }
 
 /** 解析 `Content-Disposition`，优先 RFC 5987 的 UTF-8 文件名。 */

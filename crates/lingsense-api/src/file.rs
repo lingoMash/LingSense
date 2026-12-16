@@ -1,7 +1,7 @@
 //! 文件库 API：目录、文件上传 / 预检 / 下载与元数据。
 //!
 //! 上传为单文件接口，批量由前端组件逐文件并发调用；
-//! 内容按 SHA-256 在工作区级去重，命中时直接返回已有文件 ID。
+//! 内容按 SHA-256 内容寻址并跨记录共享对象；每次上传在目标目录新建文件记录。
 
 use axum::Json;
 use axum::Router;
@@ -12,14 +12,14 @@ use axum::http::HeaderValue;
 use axum::http::StatusCode;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use lingsense_auth::{Principal, ToolCode};
 use lingsense_core::error::ErrorCode;
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::SnowflakeId;
 use lingsense_core::time::to_millis;
 use lingsense_store::{
-    FileWrite, StoreError, SysAuditEntry, SysFile, SysFileFolder, SysFileInput, SysFileRepository,
+    StoreError, SysAuditEntry, SysFile, SysFileFolder, SysFileInput, SysFileRepository,
     WorkspaceScope, WriteResult, file_object_key, pending_object_key,
 };
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/files/folders",
             get(list_folders).post(create_folder),
+        )
+        .route(
+            "/api/v1/files/folders/{id}",
+            put(rename_folder).delete(delete_folder),
         )
         .route("/api/v1/files/{id}", get(get_file).delete(delete_file))
         .route("/api/v1/files/{id}/download", get(download))
@@ -109,13 +113,13 @@ impl From<SysFileFolder> for FolderDto {
     }
 }
 
-/// 上传结果；`deduplicated` 表示命中已有内容。
+/// 上传结果；`deduplicated` 表示复用了工作区已有同内容对象。
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadResponse {
     /// 文件元数据。
     pub file: FileDto,
-    /// 是否复用了同 hash 的已有文件。
+    /// 是否复用了同内容的对象内容（文件记录始终新建于目标目录）。
     pub deduplicated: bool,
 }
 
@@ -146,6 +150,14 @@ pub struct CreateFolderPayload {
     /// 上级目录；缺省为根目录。
     #[serde(default)]
     pub parent_id: Option<SnowflakeId>,
+}
+
+/// 重命名目录请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RenameFolderPayload {
+    /// 新目录名称。
+    pub name: String,
 }
 
 /// 分页读取指定目录下的文件；`folderId` 缺省表示根目录。
@@ -231,7 +243,7 @@ pub async fn get_file(
     Ok(Json(FileDto::from(file)))
 }
 
-/// 删除文件：先删元数据与审计，提交后清理对象存储内容（失败仅记录日志）。
+/// 删除文件：仅当无其它记录引用同内容时清理对象存储内容。
 #[utoipa::path(
     delete,
     path = "/api/v1/files/{id}",
@@ -255,23 +267,16 @@ pub async fn delete_file(
     );
     let repo = SysFileRepository::new(&state.database, &scope(&principal));
     let result = repo
-        .delete_file(id, &audit)
+        .delete_file(id, &audit, async |object_key| {
+            state.blob.delete(object_key).await
+        })
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
-    let file = match result {
-        WriteResult::Ok(file) => file,
-        WriteResult::NotFound => return Err(not_found(&request_id, locale)),
-        WriteResult::Conflict => return Err(conflict(&request_id, locale)),
-    };
-    if let Err(error) = state.blob.delete(&file.object_key).await {
-        tracing::warn!(
-            file_id = %file.id,
-            object_key = %file.object_key,
-            error = %error,
-            "failed to delete file object"
-        );
+    match result {
+        WriteResult::Ok(_) => Ok(Json(json!({ "ok": true }))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
     }
-    Ok(Json(json!({ "ok": true })))
 }
 
 /// 下载文件内容；文件名按 RFC 5987 编码，避免中文丢失。
@@ -450,33 +455,33 @@ pub async fn upload(
     let Some(incoming) = incoming else {
         return Err(invalid_field(&request_id, locale, "file"));
     };
-    if let Some(existing) = repo
-        .find_file_by_hash(&incoming.hash)
-        .await
-        .map_err(|error| map_store(&request_id, locale, error))?
-    {
-        let _ = state.blob.delete(&incoming.pending_key).await;
-        return Ok(Json(UploadResponse {
-            file: FileDto::from(existing),
-            deduplicated: true,
-        }));
-    }
-    let object_key = file_object_key(workspace.workspace_id(), &incoming.hash);
-    if let Err(error) = state.blob.copy(&incoming.pending_key, &object_key).await {
-        let _ = state.blob.delete(&incoming.pending_key).await;
-        return Err(map_store(&request_id, locale, error));
-    }
-    let _ = state.blob.delete(&incoming.pending_key).await;
-    let size_bytes = i64::try_from(incoming.size)
-        .map_err(|_| ApiError::new(&request_id, ErrorCode::PayloadTooLarge, locale))?;
+    let IncomingFile {
+        original_name,
+        content_type,
+        size,
+        hash,
+        pending_key,
+    } = incoming;
+    let object_key = file_object_key(workspace.workspace_id(), &hash);
+    let size_bytes = match i64::try_from(size) {
+        Ok(value) => value,
+        Err(_) => {
+            let _ = state.blob.delete(&pending_key).await;
+            return Err(ApiError::new(
+                &request_id,
+                ErrorCode::PayloadTooLarge,
+                locale,
+            ));
+        }
+    };
     let entry = audit(
         &principal,
         "system.file.upload",
-        format!("file:{}", incoming.hash),
+        format!("file:{hash}"),
         json!({
-            "name": incoming.original_name.clone(),
+            "name": original_name.clone(),
             "sizeBytes": size_bytes,
-            "hash": incoming.hash.clone(),
+            "hash": hash.clone(),
             "folderId": folder_id,
         }),
     );
@@ -484,23 +489,26 @@ pub async fn upload(
         .create_file(
             SysFileInput {
                 folder_id,
-                hash: incoming.hash,
+                hash,
                 size_bytes,
-                content_type: incoming.content_type,
-                original_name: incoming.original_name,
-                object_key,
+                content_type,
+                original_name,
+                object_key: object_key.clone(),
             },
             &entry,
+            async |content_reused| {
+                if content_reused {
+                    return Ok(());
+                }
+                state.blob.copy(&pending_key, &object_key).await
+            },
         )
-        .await
-        .map_err(|error| map_store(&request_id, locale, error))?;
-    let (file, deduplicated) = match write {
-        FileWrite::Created(file) => (file, false),
-        FileWrite::Deduplicated(file) => (file, true),
-    };
+        .await;
+    let _ = state.blob.delete(&pending_key).await;
+    let write = write.map_err(|error| map_store(&request_id, locale, error))?;
     Ok(Json(UploadResponse {
-        file: FileDto::from(file),
-        deduplicated,
+        file: FileDto::from(write.file),
+        deduplicated: write.content_reused,
     }))
 }
 
@@ -548,6 +556,96 @@ pub async fn create_folder(
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
     Ok(Json(FolderDto::from(folder)))
+}
+
+/// 重命名目录；同级名称不区分大小写唯一。
+#[utoipa::path(
+    put,
+    path = "/api/v1/files/folders/{id}",
+    tag = "files",
+    params(("id" = String, Path, description = "目录 ID")),
+    request_body = RenameFolderPayload,
+    responses(
+        (status = 200, description = "目录已重命名", body = FolderDto),
+        (status = 404, description = "目录不存在"),
+        (status = 409, description = "同级目录重名")
+    )
+)]
+pub async fn rename_folder(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+    ApiJson(payload): ApiJson<RenameFolderPayload>,
+) -> Result<Json<FolderDto>, ApiError> {
+    require_permission(
+        &request_id,
+        locale,
+        &principal,
+        ToolCode::SYS_FILE_FOLDER_UPDATE,
+    )?;
+    let name = validate_folder_name(&payload.name)
+        .ok_or_else(|| invalid_field(&request_id, locale, "name"))?;
+    let entry = audit(
+        &principal,
+        "system.file.folder.update",
+        format!("folder:{id}"),
+        json!({ "name": name }),
+    );
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    let result = repo
+        .rename_folder(id, &name, &entry)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(folder) => Ok(Json(FolderDto::from(folder))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+/// 删除空目录；存在子目录或文件时返回 409。
+#[utoipa::path(
+    delete,
+    path = "/api/v1/files/folders/{id}",
+    tag = "files",
+    params(("id" = String, Path, description = "目录 ID")),
+    responses(
+        (status = 200, description = "目录已删除"),
+        (status = 404, description = "目录不存在"),
+        (status = 409, description = "目录非空")
+    )
+)]
+pub async fn delete_folder(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    Path(id): Path<SnowflakeId>,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(
+        &request_id,
+        locale,
+        &principal,
+        ToolCode::SYS_FILE_FOLDER_DELETE,
+    )?;
+    let entry = audit(
+        &principal,
+        "system.file.folder.delete",
+        format!("folder:{id}"),
+        json!({}),
+    );
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    let result = repo
+        .delete_folder(id, &entry)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(_) => Ok(Json(json!({ "ok": true }))),
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
 }
 
 /// 上传过程中已接收的文件；对象先落在临时键，落定后复制到内容键。

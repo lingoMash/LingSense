@@ -2,8 +2,6 @@
 import type { UploadCustomRequestOptions, UploadFileInfo, UploadSettledFileInfo } from 'naive-ui'
 import type { FileRecord, FileUploadResult } from '@/service/api/file'
 import {
-  checkFileHash,
-  computeFileHash,
   downloadFile,
   fetchFile,
   uploadFile,
@@ -24,8 +22,6 @@ interface Props {
   accept?: string
   /** 禁用上传与删除。 */
   disabled?: boolean
-  /** 是否在上传前计算 SHA-256 并预检，命中直接返回文件 ID。 */
-  precheck?: boolean
   /** 是否展示文件列表。 */
   showFileList?: boolean
 }
@@ -37,7 +33,6 @@ const props = withDefaults(defineProps<Props>(), {
   folderId: null,
   accept: undefined,
   disabled: false,
-  precheck: true,
   showFileList: true,
 })
 
@@ -69,7 +64,7 @@ watch(
   { immediate: true, deep: true },
 )
 
-/** 自定义上传：先 hash 预检，未命中再走单文件上传接口。 */
+/** 自定义上传：统一走单文件上传接口，由服务端在目标目录落记录并复用内容对象。 */
 function customRequest(options: UploadCustomRequestOptions) {
   // 目录在选中文件时锁定，避免上传过程中切换目录导致落点漂移。
   const folderId = props.folderId
@@ -108,21 +103,12 @@ async function handleUpload(
   }
 }
 
-/** 预检命中直接返回已有文件；否则上传并在服务端再次按 hash 兜底去重。 */
-async function resolveUpload(
+/** 上传单个文件；内容相同也由服务端在目标目录新建记录并复用对象内容。 */
+function resolveUpload(
   raw: File,
   onProgress: (event: { percent: number }) => void,
   folderId: string | null | undefined,
 ): Promise<FileUploadResult> {
-  if (props.precheck) {
-    onProgress({ percent: 1 })
-    const hash = await computeFileHash(raw)
-    if (hash) {
-      const { isSuccess, data } = await checkFileHash(hash)
-      if (isSuccess && data?.exists && data.file)
-        return { file: data.file, deduplicated: true }
-    }
-  }
   return uploadFile(raw, {
     folderId,
     onProgress: percent => onProgress({ percent }),

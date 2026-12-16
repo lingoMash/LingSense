@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import type { DataTableColumns, TreeOption } from 'naive-ui'
+import type { DataTableColumns, DropdownOption, TreeOption } from 'naive-ui'
 import type { FileRecord, FolderRecord } from '@/service/api/file'
 import FileUpload from '@/components/custom/FileUpload/index.vue'
-import { createFolder, deleteFile, downloadFile, fetchFiles, fetchFolders } from '@/service'
+import { createFolder, deleteFile, deleteFolder, downloadFile, fetchFiles, fetchFolders, renameFolder } from '@/service'
 import { usePermission } from '@/hooks'
 import { formatDateTime, normalizeSizeUnits, sumColumnWidth } from '@/utils'
-import { NButton } from 'naive-ui'
+import { NButton, NDropdown } from 'naive-ui'
+import IconMore from '~icons/icon-park-outline/more'
 
 /** 目录树根节点键。 */
 const ROOT_KEY = 'root'
@@ -26,6 +27,9 @@ const selectedKeys = ref<string[]>([ROOT_KEY])
 const expandedKeys = ref<string[]>([ROOT_KEY])
 
 const folderModalVisible = ref(false)
+/** 目录弹窗模式：新建或重命名。 */
+const folderModalMode = ref<'create' | 'rename'>('create')
+const editingFolder = ref<FolderRecord | null>(null)
 const folderName = ref('')
 const savingFolder = ref(false)
 
@@ -193,7 +197,7 @@ function resetSearch() {
 function onUploaded(payload: { file: FileRecord, deduplicated: boolean }) {
   window.$message?.success(
     payload.deduplicated
-      ? t('system.file.dedupHit', { name: payload.file.originalName })
+      ? t('system.file.contentReused', { name: payload.file.originalName })
       : t('system.file.uploaded'),
   )
   loadFiles()
@@ -225,7 +229,16 @@ function confirmDelete(row: FileRecord) {
 }
 
 function openFolderModal() {
+  folderModalMode.value = 'create'
+  editingFolder.value = null
   folderName.value = ''
+  folderModalVisible.value = true
+}
+
+function openRenameFolder(folder: FolderRecord) {
+  folderModalMode.value = 'rename'
+  editingFolder.value = folder
+  folderName.value = folder.name
   folderModalVisible.value = true
 }
 
@@ -237,6 +250,15 @@ async function submitFolder() {
   }
   savingFolder.value = true
   try {
+    if (folderModalMode.value === 'rename' && editingFolder.value) {
+      const result = await renameFolder(editingFolder.value.id, name)
+      if (result.isSuccess) {
+        window.$message?.success(t('system.file.folderRenamed'))
+        folderModalVisible.value = false
+        await loadFolders()
+      }
+      return
+    }
     const result = await createFolder({ name, parentId: currentFolderId.value })
     if (result.isSuccess) {
       window.$message?.success(t('system.file.folderCreated'))
@@ -251,10 +273,68 @@ async function submitFolder() {
   }
 }
 
+/** 删除目录：后端要求目录为空，非空时返回 409 并由服务层提示。 */
+function confirmDeleteFolder(folder: FolderRecord) {
+  window.$dialog?.warning({
+    title: t('system.common.deleteTitle'),
+    content: t('system.file.deleteFolderConfirm', { name: folder.name }),
+    positiveText: t('system.common.confirm'),
+    negativeText: t('system.common.cancel'),
+    onPositiveClick: async () => {
+      const result = await deleteFolder(folder.id)
+      if (result.isSuccess) {
+        window.$message?.success(t('system.file.folderDeleted'))
+        if (currentFolderId.value === folder.id)
+          selectFolder(null)
+        await loadFolders()
+      }
+    },
+  })
+}
+
+/** 目录节点的操作入口；无目录管理权限时不渲染。 */
+function renderFolderActions(folder: FolderRecord) {
+  const options: DropdownOption[] = []
+  if (hasPermission('sys_file_folder_update'))
+    options.push({ label: t('system.file.renameFolder'), key: 'rename' })
+  if (hasPermission('sys_file_folder_delete'))
+    options.push({ label: t('system.file.deleteFolder'), key: 'delete' })
+  if (!options.length)
+    return null
+  return h(
+    NDropdown,
+    {
+      options,
+      trigger: 'click',
+      size: 'small',
+      onSelect: (key: string | number) => (
+        key === 'rename' ? openRenameFolder(folder) : confirmDeleteFolder(folder)
+      ),
+    },
+    {
+      default: () => h(
+        NButton,
+        {
+          text: true,
+          size: 'tiny',
+          class: 'folder-more',
+          onClick: (event: MouseEvent) => event.stopPropagation(),
+        },
+        { default: () => h(IconMore) },
+      ),
+    },
+  )
+}
+
 function buildFolderTree(list: FolderRecord[]): TreeOption[] {
   const nodes = new Map<string, TreeOption>()
   list.forEach((folder) => {
-    nodes.set(folder.id, { key: folder.id, label: folder.name, children: [] })
+    nodes.set(folder.id, {
+      key: folder.id,
+      label: folder.name,
+      children: [],
+      suffix: () => renderFolderActions(folder),
+    })
   })
   const roots: TreeOption[] = []
   list.forEach((folder) => {
@@ -380,7 +460,7 @@ function buildFolderTree(list: FolderRecord[]): TreeOption[] {
     <n-modal
       v-model:show="folderModalVisible"
       preset="card"
-      :title="t('system.file.createFolderTitle')"
+      :title="folderModalMode === 'rename' ? t('system.file.renameFolderTitle') : t('system.file.createFolderTitle')"
       style="width: 420px; max-width: 92vw"
       :bordered="false"
     >
@@ -394,7 +474,7 @@ function buildFolderTree(list: FolderRecord[]): TreeOption[] {
             @keyup.enter="submitFolder"
           />
         </n-form-item>
-        <p class="file-folder-hint">
+        <p v-if="folderModalMode === 'create'" class="file-folder-hint">
           {{ t('system.file.parentHint', { name: currentFolderName }) }}
         </p>
       </n-form>
@@ -438,6 +518,15 @@ function buildFolderTree(list: FolderRecord[]): TreeOption[] {
   margin: 12px 0 0;
   color: var(--text-color-3);
   font-size: 12px;
+}
+
+.folder-more {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+:deep(.n-tree-node:hover) .folder-more {
+  opacity: 1;
 }
 
 @media (max-width: 900px) {
