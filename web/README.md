@@ -1,28 +1,28 @@
-# LingSense 管理台（web/）
+# LingSense Admin Console (`web/`)
 
-基于 [nova-admin](https://github.com/chansee97/nova-admin) v0.9.18（MIT）裁剪的企业后台，技术栈为 Vue 3 + Vite 7 + TypeScript + Naive UI + Pinia + UnoCSS + alova + pro-naive-ui。
+An enterprise admin console trimmed from [nova-admin](https://github.com/chansee97/nova-admin) v0.9.18 (MIT). Tech stack: Vue 3, Vite 7, TypeScript, Naive UI, Pinia, UnoCSS, alova, and pro-naive-ui.
 
-## 开发
+## Development
 
 ```bash
 pnpm install
 pnpm dev      # http://127.0.0.1:9980
 ```
 
-开发服务器把同源请求代理到 `VITE_API_TARGET`（默认 `http://127.0.0.1:8088`），覆盖 `/api`、`/healthz`、`/readyz`、`/spike`、`/metrics`、`/api-docs`。
+The dev server proxies same-origin requests to `VITE_API_TARGET` (default `http://127.0.0.1:8088`) for `/api`, `/healthz`, `/readyz`, `/spike`, `/metrics`, and `/api-docs`.
 
-## 构建与检查
+## Build & Checks
 
 ```bash
 pnpm lint     # eslint + vue-tsc --noEmit
-pnpm build    # 产物 dist/，由 rust-embed 内嵌进单二进制（PLAN S10）
+pnpm build    # outputs to dist/
 ```
 
-## 与后端约定
+## Backend Contract
 
-- `/api/v1` 统一响应信封：成功 `{ code, data, requestId }`，失败 `{ code, error_code, message, requestId, retryable }`，其中 `code` 为 HTTP 状态码，`error_code` 为稳定业务码，前端按 `error.<error_code>` 映射双语文案。`/healthz`、`/readyz`、`/metrics`、`/api-docs` 与 SSE 保持原始契约。
-- 已实现 opaque token 登录：`POST /api/v1/auth/login`，受保护接口携带 `Authorization: Bearer <token>`；开发期也需要登录，默认超级管理员由后端启动引导创建。
-- 菜单与按钮由 `GET /api/v1/ui/navigation` 与 `GET /api/v1/me` 下发；系统管理页面（用户、部门、角色、岗位、字典、参数、菜单）不再写死在 `staticRoutes`。
-- 现有平台页面：
-  - `/lingsense/status`：读取 `/healthz` 与 `/readyz`，展示版本与依赖就绪状态。
-  - `/lingsense/chat`：`POST /spike/chat` 的 SSE 流式对话；临时通道，S13 正式 run SSE 上线后移除。
+- `/api/v1` uses a unified response envelope: success `{ code, data, requestId }`, failure `{ code, error_code, message, requestId, retryable }`. `code` is the HTTP status code and `error_code` is a stable business code; the frontend maps `error.<error_code>` to localized messages. `/healthz`, `/readyz`, `/metrics`, `/api-docs`, and SSE keep their raw contract.
+- Login uses an opaque token: `POST /api/v1/auth/login`; protected endpoints carry `Authorization: Bearer <token>`. Login is required in development as well; the initial super administrator is bootstrapped by the backend at startup.
+- Menus and buttons are delivered by `GET /api/v1/ui/navigation` and `GET /api/v1/me`; system administration pages (users, departments, roles, positions, dictionaries, parameters, menus) are no longer hard-coded in `staticRoutes`.
+- Platform pages:
+  - `/lingsense/status`: reads `/healthz` and `/readyz` to show the version and dependency readiness.
+  - `/lingsense/chat`: SSE streaming chat over `POST /spike/chat` (temporary channel).

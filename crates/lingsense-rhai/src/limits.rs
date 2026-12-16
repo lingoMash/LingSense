@@ -1,4 +1,4 @@
-//! 脚本执行限额（PLAN §4.5）。
+//! 脚本执行限额。
 
 use serde::Deserialize;
 

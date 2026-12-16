@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 120" width="520" height="120" role="img" aria-label="LingSense">
+  <defs>
+    <linearGradient id="mark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f46e5"/>
+      <stop offset="1" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="520" height="120" rx="24" fill="#ffffff"/>
+  <rect x="28" y="24" width="72" height="72" rx="18" fill="url(#mark)"/>
+  <path d="M50 42v28a6 6 0 0 0 6 6h18" fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="78" cy="44" r="5" fill="#ffffff" opacity="0.9"/>
+  <text x="124" y="76" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="42" font-weight="700" fill="#0f172a">LingSense</text>
+</svg>

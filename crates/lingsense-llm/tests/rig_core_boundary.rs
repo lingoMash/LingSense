@@ -1,6 +1,6 @@
 //! LLM 协议库的依赖边界检查。
 //!
-//! PLAN §2.2 规定：只有 `lingsense-llm` 可以直接引用该协议库，且只允许
+//! 约定：只有 `lingsense-llm` 可以直接引用该协议库，且只允许
 //! completion、streaming、providers、tool、telemetry 五个模块。本测试把这条纪律
 //! 变成门禁：
 //!

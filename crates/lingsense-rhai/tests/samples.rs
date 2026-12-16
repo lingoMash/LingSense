@@ -41,7 +41,8 @@ fn samples_load_in_expected_order_without_frontend_pages() {
             "demo_echo",
             "demo_form",
             "demo_caller",
-            "demo_kv"
+            "demo_kv",
+            "asset_manage"
         ]
     );
 
@@ -51,6 +52,131 @@ fn samples_load_in_expected_order_without_frontend_pages() {
         assert!(navigation.menus.is_empty(), "系统脚本不应注册前端菜单");
         assert!(navigation.pages.is_empty(), "系统脚本不应注册前端页面");
     }
+}
+
+#[tokio::test]
+async fn asset_manage_schema_and_actions_work() {
+    let runtime = load_samples();
+
+    let schema = runtime
+        .invoke(
+            "asset_manage",
+            Some("schema"),
+            json!({}),
+            InvocationChannel::Frontend,
+        )
+        .await
+        .expect("schema entry must run");
+    assert!(
+        lingsense_rhai::ui::validate_schema(&schema.result).is_ok(),
+        "schema must be valid: {:?}",
+        lingsense_rhai::ui::validate_schema(&schema.result)
+    );
+    let entries = lingsense_rhai::ui::schema_invoke_entries(&schema.result);
+    assert!(entries.contains(&"list".to_owned()));
+    assert!(entries.contains(&"create".to_owned()));
+    assert!(entries.contains(&"approve".to_owned()));
+    assert_eq!(
+        lingsense_rhai::ui::schema_permissions(&schema.result),
+        vec![
+            "asset_manage_create".to_owned(),
+            "asset_manage_approve".to_owned(),
+            "asset_manage_set_urgent".to_owned(),
+        ]
+    );
+    for (entry, permission) in lingsense_rhai::ui::schema_invoke_permission_contexts(&schema.result)
+    {
+        if entry == "create" || entry == "approve" {
+            assert!(
+                permission.is_some(),
+                "action entry `{entry}` must carry its button permission"
+            );
+        }
+    }
+    assert_eq!(
+        runtime
+            .entry_permission("asset_manage", Some("create"))
+            .as_deref(),
+        Some("asset_manage_create")
+    );
+    assert_eq!(runtime.entry_permission("asset_manage", Some("list")), None);
+    let aside = schema.result["props"]["aside"]
+        .as_array()
+        .expect("schema aside must be an array");
+    assert_eq!(aside.len(), 1);
+    assert_eq!(aside[0]["children"][0]["props"]["widget"], "deptTree");
+
+    let dept_list = runtime
+        .invoke(
+            "asset_manage",
+            Some("list"),
+            json!({ "deptId": "4193001" }),
+            InvocationChannel::Frontend,
+        )
+        .await
+        .expect("list entry must run");
+    assert_eq!(dept_list.result["total"], 3);
+
+    let stats = runtime
+        .invoke(
+            "asset_manage",
+            Some("stats"),
+            json!({}),
+            InvocationChannel::Frontend,
+        )
+        .await
+        .expect("stats entry must run");
+    assert_eq!(stats.result["total"], 5);
+    assert_eq!(stats.result["pending"], 2);
+
+    let list = runtime
+        .invoke(
+            "asset_manage",
+            Some("list"),
+            json!({ "status": "pending" }),
+            InvocationChannel::Frontend,
+        )
+        .await
+        .expect("list entry must run");
+    assert_eq!(list.result["total"], 2);
+
+    let created = runtime
+        .invoke(
+            "asset_manage",
+            Some("create"),
+            json!({ "name": "测试机", "person": "验收员", "type": "笔记本", "note": "demo" }),
+            InvocationChannel::Frontend,
+        )
+        .await
+        .expect("create entry must run");
+    let new_id = created.result["id"]
+        .as_str()
+        .expect("created record id")
+        .to_owned();
+    assert_eq!(created.result["status"], "pending");
+
+    let approved = runtime
+        .invoke(
+            "asset_manage",
+            Some("approve"),
+            json!({ "id": new_id, "decision": "approved" }),
+            InvocationChannel::Frontend,
+        )
+        .await
+        .expect("approve entry must run");
+    assert_eq!(approved.result["status"], "approved");
+
+    let stats_after = runtime
+        .invoke(
+            "asset_manage",
+            Some("stats"),
+            json!({}),
+            InvocationChannel::Frontend,
+        )
+        .await
+        .expect("stats entry must run");
+    assert_eq!(stats_after.result["total"], 6);
+    assert_eq!(stats_after.result["approved"], 3);
 }
 
 #[tokio::test]

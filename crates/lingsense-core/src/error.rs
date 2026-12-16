@@ -1,6 +1,6 @@
-//! 对外错误码注册表与统一错误信封（PLAN §7.3）。
+//! 对外错误码注册表与统一错误信封。
 //!
-//! 错误码是跨模块契约：新增码必须同步 §7.3 与本表，HTTP 状态映射由 [`ErrorCode::http_status`] 唯一决定。
+//! 错误码是跨模块契约：新增码必须同步更新文档与本表，HTTP 状态映射由 [`ErrorCode::http_status`] 唯一决定。
 
 use serde::Serialize;
 use serde_json::Value;
@@ -15,8 +15,12 @@ pub enum ErrorCode {
     PayloadTooLarge,
     /// 未认证。
     Unauthorized,
+    /// 用户名或密码错误。
+    InvalidCredentials,
     /// 已认证但无权限。
     Forbidden,
+    /// 账号已停用。
+    AccountDisabled,
     /// 资源不存在。
     NotFound,
     /// 请求方法不受支持。
@@ -49,8 +53,8 @@ impl ErrorCode {
         match self {
             Self::InvalidArguments => 400,
             Self::PayloadTooLarge => 413,
-            Self::Unauthorized => 401,
-            Self::Forbidden => 403,
+            Self::Unauthorized | Self::InvalidCredentials => 401,
+            Self::Forbidden | Self::AccountDisabled => 403,
             Self::NotFound => 404,
             Self::MethodNotAllowed => 405,
             Self::Conflict | Self::ApprovalExpired | Self::RunCanceled => 409,
@@ -64,7 +68,7 @@ impl ErrorCode {
 
     /// 默认是否允许客户端重试。
     ///
-    /// `tool_error` 由调用方按具体失败覆盖（PLAN §7.3）。
+    /// `tool_error` 由调用方按具体失败覆盖。
     pub fn retryable(self) -> bool {
         matches!(
             self,
@@ -129,7 +133,9 @@ mod tests {
             (ErrorCode::InvalidArguments, 400, true),
             (ErrorCode::PayloadTooLarge, 413, false),
             (ErrorCode::Unauthorized, 401, false),
+            (ErrorCode::InvalidCredentials, 401, false),
             (ErrorCode::Forbidden, 403, false),
+            (ErrorCode::AccountDisabled, 403, false),
             (ErrorCode::NotFound, 404, false),
             (ErrorCode::MethodNotAllowed, 405, false),
             (ErrorCode::Conflict, 409, false),

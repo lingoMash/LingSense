@@ -26,6 +26,17 @@ const router = useRouter()
       alt=""
       class="w-1/3"
     >
+    <div
+      v-if="type === '403'"
+      class="text-center"
+    >
+      <p class="text-16px font-medium">
+        {{ $t('app.forbiddenTitle') }}
+      </p>
+      <p class="mt-2 text-13px op-60">
+        {{ $t('app.forbiddenDesc') }}
+      </p>
+    </div>
     <n-button
       type="primary"
       @click="router.push('/')"

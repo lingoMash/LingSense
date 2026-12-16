@@ -100,6 +100,12 @@ impl ToolCode {
     pub const SYS_MENU_UPDATE: Self = Self(Cow::Borrowed("sys_menu_update"));
     /// 删除菜单。
     pub const SYS_MENU_DELETE: Self = Self(Cow::Borrowed("sys_menu_delete"));
+    /// 查看工具管理。
+    pub const SYS_TOOL_READ: Self = Self(Cow::Borrowed("sys_tool_read"));
+    /// 注册工具。
+    pub const SYS_TOOL_REGISTER: Self = Self(Cow::Borrowed("sys_tool_register"));
+    /// 启停工具。
+    pub const SYS_TOOL_STATUS: Self = Self(Cow::Borrowed("sys_tool_status"));
     /// 查看脚本目录与导航。
     pub const SYS_SCRIPT_READ: Self = Self(Cow::Borrowed("sys_script_read"));
     /// 查看脚本包。
@@ -112,6 +118,8 @@ impl ToolCode {
     pub const SYS_LOGIN_READ: Self = Self(Cow::Borrowed("sys_login_read"));
     /// 查看平台状态。
     pub const SYS_STATUS_READ: Self = Self(Cow::Borrowed("sys_status_read"));
+    /// 查看基础设施监控。
+    pub const SYS_INFRA_READ: Self = Self(Cow::Borrowed("sys_infra_read"));
     /// 使用模型对话通道。
     pub const SYS_CHAT_USE: Self = Self(Cow::Borrowed("sys_chat_use"));
     /// 查看在线会话。
@@ -126,6 +134,16 @@ impl ToolCode {
     pub const SYS_FILE_DELETE: Self = Self(Cow::Borrowed("sys_file_delete"));
     /// 新建文件目录。
     pub const SYS_FILE_FOLDER_CREATE: Self = Self(Cow::Borrowed("sys_file_folder_create"));
+    /// 重命名文件目录。
+    pub const SYS_FILE_FOLDER_UPDATE: Self = Self(Cow::Borrowed("sys_file_folder_update"));
+    /// 删除文件目录。
+    pub const SYS_FILE_FOLDER_DELETE: Self = Self(Cow::Borrowed("sys_file_folder_delete"));
+    /// 图数据库测试用例。
+    pub const SYS_TEST_GRAPH: Self = Self(Cow::Borrowed("sys_test_graph"));
+    /// 向量库测试用例。
+    pub const SYS_TEST_VECTOR: Self = Self(Cow::Borrowed("sys_test_vector"));
+    /// 搜索引擎测试用例。
+    pub const SYS_TEST_SEARCH: Self = Self(Cow::Borrowed("sys_test_search"));
 
     /// 解析并校验工具码。
     pub fn parse(value: impl Into<String>) -> Result<Self, ToolCodeError> {

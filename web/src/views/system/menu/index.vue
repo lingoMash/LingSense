@@ -5,7 +5,7 @@ import type { MenuRecord } from '@/service/api/system'
 import { createMenu, deleteMenu, fetchMenus, updateMenu } from '@/service'
 import { usePermission } from '@/hooks'
 import { useAuthStore } from '@/store'
-import { sumColumnWidth } from '@/utils'
+import { sumColumnWidth, validateForm } from '@/utils'
 
 interface MenuNode extends MenuRecord {
   children?: MenuNode[]
@@ -219,7 +219,8 @@ function openEdit(row: MenuRecord) {
 }
 
 async function submit() {
-  await formRef.value?.validate()
+  if (!await validateForm(formRef.value))
+    return
   saving.value = true
   try {
     const payload = {

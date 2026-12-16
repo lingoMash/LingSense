@@ -68,7 +68,7 @@ impl CheckResult {
         }
     }
 
-    fn disabled() -> Self {
+    pub(crate) fn disabled() -> Self {
         Self {
             status: ProbeState::Disabled,
             detail: None,
@@ -241,7 +241,7 @@ pub async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
 }
 
 /// 执行一次带超时的探针；失败时按依赖重要程度标记状态。
-async fn probe<F, E>(timeout: Duration, failure: ProbeState, future: F) -> CheckResult
+pub(crate) async fn probe<F, E>(timeout: Duration, failure: ProbeState, future: F) -> CheckResult
 where
     F: Future<Output = Result<(), E>>,
     E: std::fmt::Display,
@@ -254,7 +254,7 @@ where
 }
 
 /// 读取迁移状态；失败按核心依赖处理。
-async fn probe_migrations(timeout: Duration, database: &Database) -> CheckResult {
+pub(crate) async fn probe_migrations(timeout: Duration, database: &Database) -> CheckResult {
     match tokio::time::timeout(timeout, database.migration_status()).await {
         Ok(Ok(status)) => CheckResult::migrations(status.applied, status.latest_version),
         Ok(Err(err)) => CheckResult::failed(ProbeState::Unavailable, err.to_string()),

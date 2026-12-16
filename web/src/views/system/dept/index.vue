@@ -5,7 +5,7 @@ import type { DepartmentRecord } from '@/service/api/system'
 import { createDepartment, deleteDepartment, fetchDepartments, updateDepartment } from '@/service'
 import { usePermission } from '@/hooks'
 import { useDictStore } from '@/store'
-import { formatDateTime, sumColumnWidth } from '@/utils'
+import { formatDateTime, sumColumnWidth, validateForm } from '@/utils'
 
 interface DepartmentNode extends DepartmentRecord {
   children?: DepartmentNode[]
@@ -166,7 +166,8 @@ function openEdit(row: DepartmentRecord) {
 }
 
 async function submit() {
-  await formRef.value?.validate()
+  if (!await validateForm(formRef.value))
+    return
   saving.value = true
   try {
     const payload = {

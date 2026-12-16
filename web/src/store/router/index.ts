@@ -19,6 +19,8 @@ interface RoutesStatus {
   navigationVersion: number
   /** 登录后默认落地页。 */
   firstPagePath: string
+  /** 平台全部可导航页面路径（不按授权裁剪）。 */
+  knownPagePaths: string[]
 }
 export const useRouteStore = defineStore('route-store', {
   state: (): RoutesStatus => {
@@ -31,6 +33,7 @@ export const useRouteStore = defineStore('route-store', {
       scriptPages: {},
       navigationVersion: 0,
       firstPagePath: '/',
+      knownPagePaths: [],
     }
   },
   actions: {
@@ -47,16 +50,24 @@ export const useRouteStore = defineStore('route-store', {
       this.activeMenu = key
     },
 
+    /** 路径是否为平台页面；用于把无权限访问从 404 中区分出来。 */
+    isKnownPage(path: string) {
+      const normalized = normalizePath(path)
+      return this.knownPagePaths.some(item => normalizePath(item) === normalized)
+    },
+
     async initRouteInfo() {
       // 静态路由承载平台内置页；脚本菜单与页面由后端导航快照动态追加。
       this.scriptPages = {}
       this.navigationVersion = 0
+      this.knownPagePaths = []
       try {
         const { isSuccess, data } = await fetchNavigation()
         if (isSuccess && data) {
           const merged = mergeNavigationRoutes(staticRoutes, data)
           this.scriptPages = merged.pages
           this.navigationVersion = data.version
+          this.knownPagePaths = data.knownPagePaths ?? []
           return merged.routes
         }
       }
@@ -110,3 +121,8 @@ export const useRouteStore = defineStore('route-store', {
     },
   },
 })
+
+/** 归一化路由路径：去掉末尾斜杠（根路径除外）。 */
+function normalizePath(path: string) {
+  return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path
+}

@@ -35,6 +35,32 @@ pub struct SearchResults {
     pub estimated_total_hits: u64,
 }
 
+/// 异步任务详情，对应 `GET /tasks/{uid}`。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchTaskDetail {
+    /// 任务 ID。
+    pub uid: u64,
+    /// 任务状态：enqueued / processing / succeeded / failed / canceled。
+    pub status: String,
+    /// 目标索引。
+    #[serde(default)]
+    pub index_uid: Option<String>,
+    /// 失败原因；仅失败任务返回。
+    #[serde(default)]
+    pub error: Option<SearchTaskError>,
+}
+
+/// 任务失败原因。
+#[derive(Debug, Clone, Deserialize)]
+pub struct SearchTaskError {
+    /// 面向调用方的说明。
+    pub message: String,
+    /// Meilisearch 错误码。
+    #[serde(default)]
+    pub code: String,
+}
+
 /// Meilisearch 连接句柄；克隆共享同一 HTTP 客户端。
 #[derive(Clone)]
 pub struct MeilisearchClient {
@@ -142,6 +168,16 @@ impl MeilisearchClient {
             return Err(self.failure("search documents", status, &body));
         }
         Self::parse(&body, "search documents")
+    }
+
+    /// 读取异步任务状态，供写入后等待索引完成。
+    pub async fn task(&self, uid: u64) -> Result<SearchTaskDetail, StoreError> {
+        let path = format!("/tasks/{uid}");
+        let (status, body) = self.send(self.http.get(self.url(&path))).await?;
+        if !status.is_success() {
+            return Err(self.failure("read the task", status, &body));
+        }
+        Self::parse(&body, "read the task")
     }
 
     /// 拼接完整 URL。
@@ -269,6 +305,32 @@ mod tests {
         let results = client.search("docs", "demo", 5).await.expect("检索失败");
         assert_eq!(results.estimated_total_hits, 1);
         assert_eq!(results.hits[0]["title"], "demo");
+    }
+
+    #[tokio::test]
+    async fn reads_task_detail() {
+        let server = server_with_health().await;
+        Mock::given(method("GET"))
+            .and(path("/tasks/7"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "uid": 7,
+                "indexUid": "docs",
+                "status": "failed",
+                "error": { "message": "invalid document", "code": "invalid_document" }
+            })))
+            .mount(&server)
+            .await;
+
+        let client = MeilisearchClient::connect(&server.uri(), "", Duration::from_secs(1))
+            .await
+            .expect("连接 Meilisearch 失败");
+        let task = client.task(7).await.expect("读取任务失败");
+        assert_eq!(task.uid, 7);
+        assert_eq!(task.status, "failed");
+        assert_eq!(
+            task.error.as_ref().map(|error| error.message.as_str()),
+            Some("invalid document")
+        );
     }
 
     #[tokio::test]

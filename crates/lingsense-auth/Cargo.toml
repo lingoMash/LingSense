@@ -1,9 +1,10 @@
 [package]
 name = "lingsense-auth"
-description = "认证与授权：登录会话、主体快照、权限码、数据范围与单次授权判定。"
+description = "Authentication and authorization: login sessions, principal snapshots, permission codes, data scopes, and single-shot authorization decisions."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

@@ -110,6 +110,38 @@ impl<'a> SysMenuRepository<'a> {
         Ok(rows.into_iter().map(SysMenu::from).collect())
     }
 
+    /// 全部启用且可见的页面路径，不受角色授权过滤。
+    ///
+    /// 前端用它区分「平台存在但当前用户无权限」与「路由不存在」。
+    pub async fn page_paths(&self) -> Result<Vec<String>, StoreError> {
+        let paths = sqlx::query_scalar::<_, String>(
+            "SELECT path FROM sys_menus
+             WHERE workspace_id = $1 AND type = 'page' AND status = 'active'
+               AND visible AND path IS NOT NULL
+             ORDER BY sort, id",
+        )
+        .bind(self.inner.scope().workspace_id().as_i64())
+        .fetch_all(self.inner.pool())
+        .await?;
+        Ok(paths)
+    }
+
+    /// 全部启用目录，按排序值升序；用于脚本功能页面选择挂载目录。
+    pub async fn active_directories(&self) -> Result<Vec<SysMenu>, StoreError> {
+        let rows = sqlx::query_as::<_, SysMenuRow>(
+            "SELECT id, workspace_id, parent_id, type AS menu_type, name, name_en, path,
+                    component, permission, icon, sort, visible, status, keep_alive,
+                    is_system, version, created_at, updated_at
+             FROM sys_menus
+             WHERE workspace_id = $1 AND type = 'dir' AND status = 'active'
+             ORDER BY sort, id",
+        )
+        .bind(self.inner.scope().workspace_id().as_i64())
+        .fetch_all(self.inner.pool())
+        .await?;
+        Ok(rows.into_iter().map(SysMenu::from).collect())
+    }
+
     /// 按 ID 读取菜单。
     pub async fn find(&self, id: SnowflakeId) -> Result<Option<SysMenu>, StoreError> {
         let row = sqlx::query_as::<_, SysMenuRow>(
@@ -311,6 +343,27 @@ impl<'a> SysMenuRepository<'a> {
         {
             return Err(StoreError::Conflict(
                 "system menu identity fields are immutable".to_owned(),
+            ));
+        }
+        let bound_script_page: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sys_script_pages
+                 WHERE workspace_id = $1 AND menu_id = $2
+             )",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(id.as_i64())
+        .fetch_one(&mut *tx)
+        .await?;
+        if bound_script_page
+            && (current.menu_type != input.menu_type
+                || current.permission != input.permission
+                || current.path != input.path
+                || current.component != input.component
+                || current.status != input.status)
+        {
+            return Err(StoreError::Conflict(
+                "script page menu identity fields are immutable".to_owned(),
             ));
         }
         self.ensure_parent(&mut tx, input.parent_id, Some(id))

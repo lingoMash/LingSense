@@ -10,7 +10,7 @@ use url::Url;
 
 use crate::error::MqError;
 
-/// run 分发使用的 subject；调度与手动触发共用同一条队列（PLAN §3.5）。
+/// run 分发使用的 subject；调度与手动触发共用同一条队列。
 pub const RUN_QUEUE_SUBJECT: &str = "runs.queued";
 
 /// NATS 连接与 JetStream 上下文句柄。

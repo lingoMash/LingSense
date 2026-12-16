@@ -55,13 +55,12 @@ impl AuthError {
     /// 映射到对外错误码；API 层据此构造统一信封。
     pub fn code(&self) -> ErrorCode {
         match self {
-            Self::InvalidCredentials
-            | Self::Unauthenticated
-            | Self::SessionExpired
-            | Self::SessionRevoked => ErrorCode::Unauthorized,
-            Self::AccountDisabled | Self::Forbidden { .. } | Self::WorkspaceMismatch => {
-                ErrorCode::Forbidden
+            Self::InvalidCredentials => ErrorCode::InvalidCredentials,
+            Self::Unauthenticated | Self::SessionExpired | Self::SessionRevoked => {
+                ErrorCode::Unauthorized
             }
+            Self::AccountDisabled => ErrorCode::AccountDisabled,
+            Self::Forbidden { .. } | Self::WorkspaceMismatch => ErrorCode::Forbidden,
             Self::WeakPassword => ErrorCode::InvalidArguments,
             Self::TooManyAttempts { .. } => ErrorCode::RateLimited,
             Self::Unavailable => ErrorCode::Internal,
@@ -83,13 +82,17 @@ mod tests {
         let cases = [
             (
                 AuthError::InvalidCredentials,
-                ErrorCode::Unauthorized,
+                ErrorCode::InvalidCredentials,
                 false,
             ),
             (AuthError::Unauthenticated, ErrorCode::Unauthorized, false),
             (AuthError::SessionExpired, ErrorCode::Unauthorized, false),
             (AuthError::SessionRevoked, ErrorCode::Unauthorized, false),
-            (AuthError::AccountDisabled, ErrorCode::Forbidden, false),
+            (
+                AuthError::AccountDisabled,
+                ErrorCode::AccountDisabled,
+                false,
+            ),
             (AuthError::WeakPassword, ErrorCode::InvalidArguments, false),
             (
                 AuthError::TooManyAttempts {

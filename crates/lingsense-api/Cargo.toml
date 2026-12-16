@@ -1,18 +1,26 @@
 [package]
 name = "lingsense-api"
-description = "HTTP 接入层：路由、鉴权、SSE、统一 Invoke API、OpenAPI 与静态资源内嵌。"
+description = "HTTP layer: routing, authentication, SSE, unified Invoke API, OpenAPI, and static asset embedding."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]
 axum.workspace = true
+base64.workspace = true
+cbc.workspace = true
 chrono.workspace = true
+getrandom.workspace = true
 metrics-exporter-prometheus.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sm2.workspace = true
+sm3.workspace = true
+sm4.workspace = true
+sysinfo.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 unicode-normalization = "0.1"
@@ -22,11 +30,14 @@ lingsense-core.workspace = true
 lingsense-mq.workspace = true
 lingsense-rhai.workspace = true
 lingsense-store.workspace = true
+lingsense-tool.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+futures.workspace = true
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

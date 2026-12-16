@@ -15,7 +15,7 @@ import {
 } from '@/service'
 import { usePermission } from '@/hooks'
 import { useAuthStore, useDictStore } from '@/store'
-import { formatDateTime, sumColumnWidth } from '@/utils'
+import { formatDateTime, sumColumnWidth, validateForm } from '@/utils'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -269,7 +269,8 @@ function openEdit(row: UserRecord) {
 }
 
 async function submit() {
-  await formRef.value?.validate()
+  if (!await validateForm(formRef.value))
+    return
   saving.value = true
   try {
     const payload = {

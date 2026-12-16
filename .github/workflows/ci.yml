@@ -12,12 +12,12 @@ env:
 
 jobs:
   check:
-    name: 构建与契约
+    name: Build & contract
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: 安装工具链
+      - name: Install toolchain
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.0"
@@ -25,32 +25,32 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: 格式检查
+      - name: Format check
         run: cargo fmt --all --check
 
-      - name: 静态检查
+      - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: 测试
+      - name: Test
         run: cargo test --workspace
 
-      - name: 依赖树边界审计
+      - name: Dependency tree boundary audit
         run: |
           set -euo pipefail
           cargo tree --workspace --prefix none > tree.txt
-          # reqwest 是 rig-core 官方 HTTP 客户端的实现依赖，属预期；只禁止多余的解析与 WebSocket 栈。
+          # reqwest is the expected HTTP client used by rig-core; reject extra parsing and WebSocket stacks.
           for crate in pdf lopdf epub tungstenite rig-tungstenite; do
             if grep -Eq "^${crate} v" tree.txt; then
-              echo "::error::依赖树中出现禁用 crate: ${crate}"
+              echo "::error::Disallowed crate in dependency tree: ${crate}"
               exit 1
             fi
           done
           if ! grep -q "^rig-core v" tree.txt; then
-            echo "::error::rig-core 未进入依赖树，边界审计失效"
+            echo "::error::rig-core missing from dependency tree; boundary audit is ineffective"
             exit 1
           fi
-          echo "--- rig-core 反向依赖 ---"
+          echo "--- reverse dependencies of rig-core ---"
           cargo tree -i rig-core
 
-      - name: 许可证与漏洞
+      - name: Licenses & vulnerabilities
         uses: EmbarkStudios/cargo-deny-action@v2

@@ -13,7 +13,7 @@ import {
   updateDictType,
 } from '@/service'
 import { usePermission } from '@/hooks'
-import { sumColumnWidth } from '@/utils'
+import { sumColumnWidth, validateForm } from '@/utils'
 
 const { t } = useI18n()
 const { hasPermission } = usePermission()
@@ -202,7 +202,8 @@ function openTypeEdit(type: DictTypeRecord) {
 }
 
 async function submitType() {
-  await typeFormRef.value?.validate()
+  if (!await validateForm(typeFormRef.value))
+    return
   typeSaving.value = true
   try {
     const payload = {
@@ -267,7 +268,8 @@ function openItemEdit(item: DictItemRecord) {
 async function submitItem() {
   if (!selectedType.value)
     return
-  await itemFormRef.value?.validate()
+  if (!await validateForm(itemFormRef.value))
+    return
   itemSaving.value = true
   try {
     const payload = {

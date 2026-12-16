@@ -5,7 +5,7 @@ import type { ParameterRecord } from '@/service/api/system'
 import { createParameter, deleteParameter, fetchParameters, updateParameter } from '@/service'
 import { usePermission } from '@/hooks'
 import { useAuthStore } from '@/store'
-import { formatDateTime, sumColumnWidth } from '@/utils'
+import { formatDateTime, sumColumnWidth, validateForm } from '@/utils'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -152,7 +152,8 @@ function openEdit(row: ParameterRecord) {
 }
 
 async function submit() {
-  await formRef.value?.validate()
+  if (!await validateForm(formRef.value))
+    return
   saving.value = true
   try {
     const payload = {

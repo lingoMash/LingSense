@@ -1,5 +1,7 @@
 //! 系统管理 API：用户、部门、角色、岗位、字典、参数与菜单。
 
+use std::collections::HashSet;
+
 use axum::Json;
 use axum::Router;
 use axum::extract::{Extension, Path, State};
@@ -347,8 +349,11 @@ pub struct PositionPayload {
 }
 
 /// 角色 DTO。
+///
+/// 与 `auth::RoleDto` 同名，OpenAPI 中以 `system.RoleDto` 区分。
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = system::RoleDto)]
 pub struct RoleDto {
     /// 角色 ID。
     pub id: SnowflakeId,
@@ -476,8 +481,11 @@ pub struct DictTypePayload {
 }
 
 /// 字典项 DTO。
+///
+/// 与 `ui::DictItemDto` 同名，OpenAPI 中以 `system.DictItemDto` 区分。
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = system::DictItemDto)]
 pub struct DictItemDto {
     /// 项 ID。
     pub id: SnowflakeId,
@@ -581,8 +589,11 @@ pub struct ParameterPayload {
 }
 
 /// 菜单 DTO。
+///
+/// 与 `ui::MenuDto` 同名，OpenAPI 中以 `system.MenuDto` 区分。
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
+#[schema(as = system::MenuDto)]
 pub struct MenuDto {
     /// 菜单 ID。
     pub id: SnowflakeId,
@@ -951,6 +962,13 @@ fn forbidden(request_id: &RequestId, locale: Locale, reason: &str) -> ApiError {
     get,
     path = "/api/v1/system/users",
     tag = "system",
+    params(
+        ("keyword" = Option<String>, Query, description = "用户名 / 昵称关键字"),
+        ("status" = Option<String>, Query, description = "状态"),
+        ("deptId" = Option<String>, Query, description = "部门 ID"),
+        ("page" = Option<i64>, Query, description = "页码"),
+        ("pageSize" = Option<i64>, Query, description = "每页数量")
+    ),
     responses((status = 200, description = "用户列表", body = PageResponse<UserDto>))
 )]
 pub async fn list_users(
@@ -989,7 +1007,7 @@ pub async fn list_users(
     get,
     path = "/api/v1/system/users/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "用户 ID")),
+    params(("id" = String, Path, description = "用户 ID")),
     responses((status = 200, description = "用户详情", body = UserDto))
 )]
 pub async fn get_user(
@@ -1156,7 +1174,7 @@ pub async fn list_user_dept_options(
         .list_all()
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
-    let visible: std::collections::HashSet<SnowflakeId> = if data_scope.all {
+    let visible: HashSet<SnowflakeId> = if data_scope.all {
         items.iter().map(|item| item.id).collect()
     } else {
         data_scope.dept_ids.iter().copied().collect()
@@ -1166,7 +1184,10 @@ pub async fn list_user_dept_options(
         .filter_map(|item| {
             let manageable = dept_manageable(&principal, &data_scope, &item);
             let mut dto = department_dto(item, manageable);
-            dto.parent_id = scoped_parent(dto.id, dto.parent_id, &visible)?;
+            let (parent_id, ancestors) =
+                scoped_department(dto.id, dto.parent_id, &dto.ancestors, &visible)?;
+            dto.parent_id = parent_id;
+            dto.ancestors = ancestors;
             Some(dto)
         })
         .collect();
@@ -1178,7 +1199,7 @@ pub async fn list_user_dept_options(
     put,
     path = "/api/v1/system/users/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "用户 ID")),
+    params(("id" = String, Path, description = "用户 ID")),
     request_body = UpdateUserPayload,
     responses((status = 200, description = "更新成功", body = UserDto))
 )]
@@ -1265,7 +1286,7 @@ pub async fn update_user(
     put,
     path = "/api/v1/system/users/{id}/status",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "用户 ID")),
+    params(("id" = String, Path, description = "用户 ID")),
     request_body = UserStatusPayload,
     responses((status = 200, description = "更新成功"))
 )]
@@ -1315,7 +1336,7 @@ pub async fn update_user_status(
     put,
     path = "/api/v1/system/users/{id}/password",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "用户 ID")),
+    params(("id" = String, Path, description = "用户 ID")),
     request_body = ResetPasswordPayload,
     responses((status = 200, description = "密码已重置"))
 )]
@@ -1375,7 +1396,7 @@ pub async fn reset_user_password(
     delete,
     path = "/api/v1/system/users/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "用户 ID")),
+    params(("id" = String, Path, description = "用户 ID")),
     responses((status = 200, description = "删除成功"))
 )]
 pub async fn delete_user(
@@ -1550,6 +1571,9 @@ fn dept_manageable(
 }
 
 /// 部门列表（扁平，前端组树）。
+///
+/// 只返回当前主体数据范围内的部门；范围内部门的上级若不在范围内，
+/// `parentId` 置空，使前端把该部门作为顶级节点渲染。
 #[utoipa::path(
     get,
     path = "/api/v1/system/departments",
@@ -1571,15 +1595,26 @@ pub async fn list_departments(
         .list_all()
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
-    Ok(Json(
-        items
-            .into_iter()
-            .map(|item| {
-                let manageable = dept_manageable(&principal, &data_scope, &item);
-                department_dto(item, manageable)
+    let visible: HashSet<SnowflakeId> = if data_scope.all {
+        items.iter().map(|item| item.id).collect()
+    } else {
+        data_scope.dept_ids.iter().copied().collect()
+    };
+    let departments = items
+        .into_iter()
+        .filter_map(|item| {
+            let manageable = dept_manageable(&principal, &data_scope, &item);
+            let dto = department_dto(item, manageable);
+            let (parent_id, ancestors) =
+                scoped_department(dto.id, dto.parent_id, &dto.ancestors, &visible)?;
+            Some(DepartmentDto {
+                parent_id,
+                ancestors,
+                ..dto
             })
-            .collect(),
-    ))
+        })
+        .collect();
+    Ok(Json(departments))
 }
 
 /// 新增部门。
@@ -1638,7 +1673,7 @@ pub async fn create_department(
     put,
     path = "/api/v1/system/departments/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "部门 ID")),
+    params(("id" = String, Path, description = "部门 ID")),
     request_body = DepartmentPayload,
     responses((status = 200, description = "更新成功", body = DepartmentDto))
 )]
@@ -1712,7 +1747,7 @@ pub async fn update_department(
     delete,
     path = "/api/v1/system/departments/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "部门 ID")),
+    params(("id" = String, Path, description = "部门 ID")),
     responses((status = 200, description = "删除成功"))
 )]
 pub async fn delete_department(
@@ -1768,6 +1803,12 @@ fn position_dto(item: lingsense_store::SysPosition) -> PositionDto {
     get,
     path = "/api/v1/system/positions",
     tag = "system",
+    params(
+        ("keyword" = Option<String>, Query, description = "编码 / 名称关键字"),
+        ("status" = Option<String>, Query, description = "状态"),
+        ("page" = Option<i64>, Query, description = "页码"),
+        ("pageSize" = Option<i64>, Query, description = "每页数量")
+    ),
     responses((status = 200, description = "岗位列表", body = PageResponse<PositionDto>))
 )]
 pub async fn list_positions(
@@ -1855,7 +1896,7 @@ pub async fn create_position(
     put,
     path = "/api/v1/system/positions/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "岗位 ID")),
+    params(("id" = String, Path, description = "岗位 ID")),
     request_body = PositionPayload,
     responses((status = 200, description = "更新成功", body = PositionDto))
 )]
@@ -1923,7 +1964,7 @@ pub async fn update_position(
     delete,
     path = "/api/v1/system/positions/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "岗位 ID")),
+    params(("id" = String, Path, description = "岗位 ID")),
     responses((status = 200, description = "删除成功"))
 )]
 pub async fn delete_position(
@@ -1987,6 +2028,12 @@ fn role_detail_dto(item: lingsense_store::SysRoleDetail) -> RoleDetailDto {
     get,
     path = "/api/v1/system/roles",
     tag = "system",
+    params(
+        ("keyword" = Option<String>, Query, description = "编码 / 名称关键字"),
+        ("status" = Option<String>, Query, description = "状态"),
+        ("page" = Option<i64>, Query, description = "页码"),
+        ("pageSize" = Option<i64>, Query, description = "每页数量")
+    ),
     responses((status = 200, description = "角色列表", body = PageResponse<RoleDto>))
 )]
 pub async fn list_roles(
@@ -2049,7 +2096,7 @@ pub async fn list_all_roles(
     get,
     path = "/api/v1/system/roles/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "角色 ID")),
+    params(("id" = String, Path, description = "角色 ID")),
     responses((status = 200, description = "角色详情", body = RoleDetailDto))
 )]
 pub async fn get_role(
@@ -2129,7 +2176,7 @@ pub async fn create_role(
     put,
     path = "/api/v1/system/roles/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "角色 ID")),
+    params(("id" = String, Path, description = "角色 ID")),
     request_body = RolePayload,
     responses((status = 200, description = "更新成功", body = RoleDto))
 )]
@@ -2198,7 +2245,7 @@ pub async fn update_role(
     put,
     path = "/api/v1/system/roles/{id}/permissions",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "角色 ID")),
+    params(("id" = String, Path, description = "角色 ID")),
     request_body = RoleGrantPayload,
     responses((status = 200, description = "授权成功", body = RoleDetailDto))
 )]
@@ -2265,7 +2312,7 @@ pub async fn grant_role(
     delete,
     path = "/api/v1/system/roles/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "角色 ID")),
+    params(("id" = String, Path, description = "角色 ID")),
     responses((status = 200, description = "删除成功"))
 )]
 pub async fn delete_role(
@@ -2377,6 +2424,37 @@ fn scoped_parent(
     Some(parent_id.filter(|parent| visible.contains(parent)))
 }
 
+/// 按可见部门集合裁剪部门：隐藏不可见部门，父级不可见时上提为根节点，
+/// 并只保留从父级向上连续的可见祖先，避免泄露范围外部门路径。
+fn scoped_department(
+    id: SnowflakeId,
+    parent_id: Option<SnowflakeId>,
+    ancestors: &str,
+    visible: &std::collections::HashSet<SnowflakeId>,
+) -> Option<(Option<SnowflakeId>, String)> {
+    let parent_id = scoped_parent(id, parent_id, visible)?;
+    if parent_id.is_none() {
+        return Some((None, String::new()));
+    }
+    let mut kept: Vec<SnowflakeId> = Vec::new();
+    for part in ancestors.split(',').filter(|part| !part.is_empty()).rev() {
+        let Ok(ancestor) = part.parse::<SnowflakeId>() else {
+            break;
+        };
+        if !visible.contains(&ancestor) {
+            break;
+        }
+        kept.push(ancestor);
+    }
+    kept.reverse();
+    let path = kept
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    Some((parent_id, path))
+}
+
 /// 写用户时的部门范围校验：目标部门变化后必须落在操作者数据范围内。
 ///
 /// 未挂部门（`None`）不追加限制；部门未变化时直接放行，避免「仅本人」范围
@@ -2465,6 +2543,12 @@ fn dict_item_dto(item: lingsense_store::SysDictItem) -> DictItemDto {
     get,
     path = "/api/v1/system/dict/types",
     tag = "system",
+    params(
+        ("keyword" = Option<String>, Query, description = "编码 / 名称关键字"),
+        ("status" = Option<String>, Query, description = "状态"),
+        ("page" = Option<i64>, Query, description = "页码"),
+        ("pageSize" = Option<i64>, Query, description = "每页数量")
+    ),
     responses((status = 200, description = "字典类型列表", body = PageResponse<DictTypeDto>))
 )]
 pub async fn list_dict_types(
@@ -2534,7 +2618,7 @@ pub async fn create_dict_type(
     put,
     path = "/api/v1/system/dict/types/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "字典类型 ID")),
+    params(("id" = String, Path, description = "字典类型 ID")),
     request_body = DictTypePayload,
     responses((status = 200, description = "更新成功", body = DictTypeDto))
 )]
@@ -2583,7 +2667,7 @@ pub async fn update_dict_type(
     delete,
     path = "/api/v1/system/dict/types/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "字典类型 ID")),
+    params(("id" = String, Path, description = "字典类型 ID")),
     responses((status = 200, description = "删除成功"))
 )]
 pub async fn delete_dict_type(
@@ -2617,7 +2701,11 @@ pub async fn delete_dict_type(
     get,
     path = "/api/v1/system/dict/types/{code}/items",
     tag = "system",
-    params(("code" = String, Path, description = "字典编码")),
+    params(
+        ("code" = String, Path, description = "字典编码"),
+        ("keyword" = Option<String>, Query, description = "标签 / 键值关键字"),
+        ("status" = Option<String>, Query, description = "状态")
+    ),
     responses((status = 200, description = "字典项", body = Vec<DictItemDto>))
 )]
 pub async fn list_dict_items(
@@ -2692,7 +2780,7 @@ pub async fn create_dict_item(
     put,
     path = "/api/v1/system/dict/items/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "字典项 ID")),
+    params(("id" = String, Path, description = "字典项 ID")),
     request_body = DictItemPayload,
     responses((status = 200, description = "更新成功", body = DictItemDto))
 )]
@@ -2741,7 +2829,7 @@ pub async fn update_dict_item(
     delete,
     path = "/api/v1/system/dict/items/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "字典项 ID")),
+    params(("id" = String, Path, description = "字典项 ID")),
     responses((status = 200, description = "删除成功"))
 )]
 pub async fn delete_dict_item(
@@ -2815,6 +2903,11 @@ fn parameter_dto(item: lingsense_store::SysParameter) -> ParameterDto {
     get,
     path = "/api/v1/system/parameters",
     tag = "system",
+    params(
+        ("keyword" = Option<String>, Query, description = "键 / 名称关键字"),
+        ("page" = Option<i64>, Query, description = "页码"),
+        ("pageSize" = Option<i64>, Query, description = "每页数量")
+    ),
     responses((status = 200, description = "参数列表", body = PageResponse<ParameterDto>))
 )]
 pub async fn list_parameters(
@@ -2890,7 +2983,7 @@ pub async fn create_parameter(
     put,
     path = "/api/v1/system/parameters/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "参数 ID")),
+    params(("id" = String, Path, description = "参数 ID")),
     request_body = ParameterPayload,
     responses((status = 200, description = "更新成功", body = ParameterDto))
 )]
@@ -2957,7 +3050,7 @@ pub async fn update_parameter(
     delete,
     path = "/api/v1/system/parameters/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "参数 ID")),
+    params(("id" = String, Path, description = "参数 ID")),
     responses((status = 200, description = "删除成功"))
 )]
 pub async fn delete_parameter(
@@ -3093,7 +3186,7 @@ pub async fn create_menu(
     put,
     path = "/api/v1/system/menus/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "菜单 ID")),
+    params(("id" = String, Path, description = "菜单 ID")),
     request_body = MenuPayload,
     responses((status = 200, description = "更新成功", body = MenuDto))
 )]
@@ -3138,7 +3231,7 @@ pub async fn update_menu(
     delete,
     path = "/api/v1/system/menus/{id}",
     tag = "system",
-    params(("id" = SnowflakeId, Path, description = "菜单 ID")),
+    params(("id" = String, Path, description = "菜单 ID")),
     responses((status = 200, description = "删除成功"))
 )]
 pub async fn delete_menu(
@@ -3312,6 +3405,47 @@ mod tests {
             kept,
             Some(Some(SnowflakeId::from_raw(1))),
             "父级在范围内时保持树形"
+        );
+    }
+
+    #[test]
+    fn scoped_department_hides_out_of_scope_and_reroots() {
+        let visible: std::collections::HashSet<_> =
+            [2, 3, 4].into_iter().map(SnowflakeId::from_raw).collect();
+        assert_eq!(
+            scoped_department(SnowflakeId::from_raw(1), None, "", &visible),
+            None,
+            "范围外部门不应出现在部门管理"
+        );
+        assert_eq!(
+            scoped_department(
+                SnowflakeId::from_raw(2),
+                Some(SnowflakeId::from_raw(1)),
+                "1",
+                &visible
+            ),
+            Some((None, String::new())),
+            "上级不可见时本部门成为顶级"
+        );
+        assert_eq!(
+            scoped_department(
+                SnowflakeId::from_raw(3),
+                Some(SnowflakeId::from_raw(2)),
+                "1,2",
+                &visible
+            ),
+            Some((Some(SnowflakeId::from_raw(2)), "2".to_owned())),
+            "父级可见时保留树形，祖先只保留可见链"
+        );
+        assert_eq!(
+            scoped_department(
+                SnowflakeId::from_raw(4),
+                Some(SnowflakeId::from_raw(3)),
+                "1,2,3",
+                &visible
+            ),
+            Some((Some(SnowflakeId::from_raw(3)), "2,3".to_owned())),
+            "多级子孙保留完整可见祖先链"
         );
     }
 }

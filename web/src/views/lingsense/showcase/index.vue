@@ -3,7 +3,7 @@ import type { NavigationInput, NavigationPage, ScriptLog } from '@/service/api/l
 import { invokeScript } from '@/service'
 import { useRouteStore } from '@/store'
 import { formatDateTime } from '@/utils'
-import ResultView from '../script/result-view.vue'
+import ResultView from '@/components/schema/ResultView.vue'
 
 /** 独立页面绑定的统计入口；与 demo_form 的 entries 对齐。 */
 const STATS_ENTRY = 'stats'
@@ -103,7 +103,7 @@ async function refreshStats() {
       entry: STATS_ENTRY,
       channel: 'frontend',
       args: {},
-    })
+    }, { encrypt: current.requireEncryption })
     if (isSuccess && data?.result)
       stats.value = { total: data.result.total ?? null, last: data.result.last ?? null }
   }
@@ -127,7 +127,7 @@ async function submit() {
       entry: current.entry,
       channel: 'frontend',
       args: buildArgs(),
-    })
+    }, { encrypt: current.requireEncryption })
     if (!isSuccess || !data) {
       errorMessage.value = message || t('lingsense.script.failed')
       return

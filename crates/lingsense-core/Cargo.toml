@@ -1,9 +1,10 @@
 [package]
 name = "lingsense-core"
-description = "领域类型、ID、错误码、事件、配置 schema 与稳定 DTO；不做任何 IO。"
+description = "Domain types, IDs, error codes, events, config schema, and stable DTOs; performs no I/O."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

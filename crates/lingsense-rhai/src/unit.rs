@@ -38,6 +38,7 @@ impl ScriptUnit {
                 .iter()
                 .map(|exposure| exposure.as_str().to_owned())
                 .collect(),
+            require_encryption: self.manifest.require_encryption,
             load_order: self.manifest.load_order,
         }
     }
@@ -68,6 +69,8 @@ pub struct ScriptSummary {
     pub requires: Vec<String>,
     /// 暴露通道。
     pub exposure: Vec<String>,
+    /// 业务接口（`invoke` / `schema`）是否强制加密传输。
+    pub require_encryption: bool,
     /// 加载排序值。
     pub load_order: i32,
 }

@@ -19,6 +19,7 @@ members = [
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.0"
+license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
@@ -30,6 +31,7 @@ lingsense-llm = { version = "0.1.0", path = "crates/lingsense-llm" }
 lingsense-mq = { version = "0.1.0", path = "crates/lingsense-mq" }
 lingsense-rhai = { version = "0.1.0", path = "crates/lingsense-rhai" }
 lingsense-store = { version = "0.1.0", path = "crates/lingsense-store" }
+lingsense-tool = { version = "0.1.0", path = "crates/lingsense-tool" }
 
 # 运行时与 Web 框架。
 axum = { version = "=0.8.9", features = ["multipart"] }
@@ -37,6 +39,7 @@ tokio = { version = "=1.54.2", features = [
   "rt-multi-thread",
   "macros",
   "signal",
+  "sync",
   "time",
   "net",
 ] }
@@ -45,6 +48,16 @@ tokio = { version = "=1.54.2", features = [
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0"
 toml = "1.2.3"
+# 环境变量文件加载：根目录 .env 只补充未设置的进程环境变量。
+dotenvy = "=0.15.7"
+
+# 通信加密：SM2 包裹 SM4 会话密钥 + SM4-CBC 正文加解密（见 crates/lingsense-api/src/crypto.rs）。
+base64 = "=0.22.1"
+cbc = { version = "=0.2.1", features = ["alloc"] }
+getrandom = "=0.4.4"
+sm2 = { version = "=0.14.0", default-features = false, features = ["pke", "std"] }
+sm3 = "=0.5.0"
+sm4 = "=0.6.0"
 # 时间处理：UTC 基准，对外输出毫秒时间戳（AGENTS 10-i18n-time）。
 chrono = { version = "=0.4.46", default-features = false, features = [
   "std",
@@ -73,7 +86,7 @@ async-nats = "=0.53.0"
 futures = "0.3"
 url = "2"
 
-# 对象存储：S3 协议客户端，MinIO 只是默认实现（PLAN §2.10）。
+# 对象存储：S3 协议客户端，MinIO 只是默认实现。
 object_store = { version = "=0.14.2", default-features = false, features = ["aws"] }
 
 # 检索基础设施：Qdrant / Meilisearch 走 HTTP，Memgraph 走 Bolt。
@@ -93,12 +106,17 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter"] }
 metrics = "0.25.1"
 metrics-exporter-prometheus = "0.19.0"
+# 主机资源采集：CPU / 内存 / 磁盘 / 负载 / 运行时长（基础设施监控）。
+sysinfo = { version = "=0.40.5", default-features = false, features = [
+  "system",
+  "disk",
+] }
 
 # 错误处理。
 anyhow = "1.0.105"
 thiserror = "2.0.21"
 
-# 内容摘要：文件按 SHA-256 去重（web 端用 Web Crypto 计算同一算法）。
+# 内容摘要：文件按 SHA-256 内容寻址并共享对象内容（web 端用 Web Crypto 计算同一算法）。
 sha2 = "0.10"
 
 # 异步 trait：认证服务需要在 trait object 后保持 object-safe。

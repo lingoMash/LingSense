@@ -3,8 +3,8 @@
   "type": "module",
   "version": "0.1.0",
   "private": true,
-  "description": "LingSense 管理台，基于 nova-admin 0.9.18（Vue3 + Vite + TypeScript + Naive UI）",
-  "license": "MIT",
+  "description": "LingSense admin console, built on nova-admin 0.9.18 (Vue 3 + Vite + TypeScript + Naive UI)",
+  "license": "Apache-2.0",
   "keywords": [
     "Vue",
     "Vue3",
@@ -48,6 +48,7 @@
     "pro-naive-ui": "2.4.3",
     "quill": "^2.0.3",
     "radash": "^12.1.1",
+    "sm-crypto": "^0.5.9",
     "vue": "^3.5.18",
     "vue-draggable-plus": "^0.6.0",
     "vue-i18n": "^11.1.11",

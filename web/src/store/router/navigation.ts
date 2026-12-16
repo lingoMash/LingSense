@@ -32,6 +32,7 @@ function toInternalPage(page: NavigationApiPage): NavigationPage {
     component: page.script?.component ?? null,
     description: page.script?.description,
     view: page.script?.view ?? 'form',
+    requireEncryption: page.script?.requireEncryption ?? true,
     schema: page.script?.schema ?? null,
     inputs: page.script?.inputs ?? [],
   }

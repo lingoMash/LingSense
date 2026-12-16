@@ -53,10 +53,9 @@ export const useAuthStore = defineStore('auth-store', {
 
       const route = unref(router.currentRoute)
       const query = route.query as { redirect?: string }
-      // 跳转目标必须已在动态路由中注册；越权地址会命中 404 兜底，回退到首个可见页面
+      // 仅回跳已注册且安全的业务页面；错误页、登录页与越权地址回退首个可见页面
       const requested = query.redirect
-      const available = requested && router.resolve(requested).name !== '404'
-      const target = (available ? requested : routeStore.firstPagePath) || '/403'
+      const target = (isSafeRedirect(requested) ? requested : routeStore.firstPagePath) || '/403'
       router.push({ path: target })
     },
 
@@ -81,12 +80,14 @@ export const useAuthStore = defineStore('auth-store', {
     },
 
     /* 登录退出，重置用户信息等 */
-    async logout() {
-      try {
-        await fetchLogout()
-      }
-      catch {
-        // 后端不可用时仍然清理本地会话
+    async logout(remote = true) {
+      if (remote) {
+        try {
+          await fetchLogout()
+        }
+        catch {
+          // 后端不可用时仍然清理本地会话
+        }
       }
       const route = unref(router.currentRoute)
       this.clearAuthStorage()
@@ -111,3 +112,26 @@ export const useAuthStore = defineStore('auth-store', {
     },
   },
 })
+
+/** 登录页回跳禁止命中的静态错误页与登录页。 */
+const UNSAFE_REDIRECT_PATHS = ['/login', '/403', '/404', '/500']
+/** 对应的路由名，避免带查询串或尾斜杠时绕过路径判断。 */
+const UNSAFE_REDIRECT_NAMES = ['login', '403', '404', '500']
+
+/**
+ * 登录后回跳地址是否安全：只允许站内、已注册且非错误页的路径。
+ *
+ * 外部地址、`/403`、`/404`、`/500`、登录页以及当前角色无权访问的页面
+ * （未注册进动态路由，解析为 404 兜底）一律拒绝，由调用方回退首个可见页面。
+ */
+function isSafeRedirect(path: string | undefined): path is string {
+  if (!path || !path.startsWith('/') || path.startsWith('//'))
+    return false
+  const normalized = path.split(/[?#]/)[0] || '/'
+  if (UNSAFE_REDIRECT_PATHS.some(item => normalized === item || normalized.startsWith(`${item}/`)))
+    return false
+  if (normalized === '/')
+    return true
+  const resolved = router.resolve(normalized)
+  return resolved.name !== undefined && !UNSAFE_REDIRECT_NAMES.includes(String(resolved.name))
+}

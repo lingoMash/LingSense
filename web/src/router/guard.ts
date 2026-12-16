@@ -71,6 +71,12 @@ export function setupRouterGuard(router: Router) {
       }
     }
 
+    // 平台存在但当前用户未获授权的页面按 403 处理，与真正不存在的路径区分。
+    if (to.name === '404' && routeStore.isKnownPage(to.path)) {
+      next({ path: '/403', replace: true })
+      return
+    }
+
     next()
   })
 

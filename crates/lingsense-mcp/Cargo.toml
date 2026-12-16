@@ -1,9 +1,10 @@
 [package]
 name = "lingsense-mcp"
-description = "MCP 客户端与服务端；唯一允许依赖 rmcp 的 crate。"
+description = "MCP client and server; the only crate allowed to depend on rmcp."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lints]

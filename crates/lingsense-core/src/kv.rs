@@ -1,7 +1,7 @@
 //! 脚本 KV 的能力契约：Rhai Host API 通过该接口访问持久化层。
 //!
 //! 接口刻意保持同步：Rhai 的 Host API 在阻塞线程中执行，异步存储实现负责在自身
-//! 边界内完成桥接（PLAN §2.3）。键值按 `workspace + package` 命名空间隔离。
+//! 边界内完成桥接。键值按 `workspace + package` 命名空间隔离。
 
 use serde_json::Value;
 

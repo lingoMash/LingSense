@@ -1,5 +1,5 @@
 /**
- * 统一化存储单位，字节转化为英文缩写`bytes`, `KB`, `MB`, `GB`
+ * 统一化存储单位，字节转化为英文缩写`bytes`, `KB`, `MB`, `GB`, `TB`, `PB`
  *
  * @param {number} bytes 需要转换的字节大小
  * @returns {string} 转化后的字节字符串
@@ -13,8 +13,8 @@ export function normalizeSizeUnits(bytes: number): string {
   if (bytes === 0)
     return '0 bytes'
 
-  const units = ['bytes', 'KB', 'MB', 'GB']
-  const index = Math.floor(Math.log(bytes) / Math.log(1024))
+  const units = ['bytes', 'KB', 'MB', 'GB', 'TB', 'PB']
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
   const size = +(bytes / 1024 ** index).toFixed(2)
   const unit = units[index]
 

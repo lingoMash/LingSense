@@ -70,7 +70,11 @@ impl Locale {
                 "Request payload exceeds the size limit",
             ),
             ErrorCode::Unauthorized => self.pick("未认证", "Authentication required"),
+            ErrorCode::InvalidCredentials => {
+                self.pick("用户名或密码错误", "Invalid username or password")
+            }
             ErrorCode::Forbidden => self.pick("无权限执行该操作", "Permission denied"),
+            ErrorCode::AccountDisabled => self.pick("账号已停用", "Account disabled"),
             ErrorCode::NotFound => self.pick("资源不存在", "Resource not found"),
             ErrorCode::MethodNotAllowed => self.pick("请求方法不受支持", "Method not allowed"),
             ErrorCode::Conflict => self.pick("状态冲突", "Conflict"),
@@ -131,7 +135,9 @@ mod tests {
             ErrorCode::InvalidArguments,
             ErrorCode::PayloadTooLarge,
             ErrorCode::Unauthorized,
+            ErrorCode::InvalidCredentials,
             ErrorCode::Forbidden,
+            ErrorCode::AccountDisabled,
             ErrorCode::NotFound,
             ErrorCode::MethodNotAllowed,
             ErrorCode::Conflict,

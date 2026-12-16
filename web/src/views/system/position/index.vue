@@ -4,7 +4,7 @@ import { NButton } from 'naive-ui'
 import type { PositionRecord } from '@/service/api/system'
 import { createPosition, deletePosition, fetchPositions, updatePosition } from '@/service'
 import { usePermission } from '@/hooks'
-import { formatDateTime, sumColumnWidth } from '@/utils'
+import { formatDateTime, sumColumnWidth, validateForm } from '@/utils'
 
 const { t } = useI18n()
 const { hasPermission } = usePermission()
@@ -149,7 +149,8 @@ function openEdit(row: PositionRecord) {
 }
 
 async function submit() {
-  await formRef.value?.validate()
+  if (!await validateForm(formRef.value))
+    return
   saving.value = true
   try {
     const payload = {

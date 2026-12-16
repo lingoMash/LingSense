@@ -28,6 +28,6 @@ stats.html
 components.d.ts
 auto-imports.d.ts
 
-# Lock files：pnpm-lock.yaml 入库保证依赖可复现（PLAN §2.2）
+# Lock files：pnpm-lock.yaml 入库保证依赖可复现
 package-lock.json
 yarn.lock

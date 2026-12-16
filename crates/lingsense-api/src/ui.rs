@@ -6,7 +6,10 @@ use axum::Json;
 use axum::extract::{Extension, Path, State};
 use lingsense_auth::ToolCode;
 use lingsense_core::i18n::Locale;
-use lingsense_store::{SysDictRepository, SysMenu, SysMenuRepository};
+use lingsense_rhai::ui::localize_schema;
+use lingsense_store::{
+    SysDictRepository, SysMenu, SysMenuRepository, SysScriptPageBinding, SysScriptPageRepository,
+};
 use serde::Serialize;
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -47,6 +50,8 @@ pub struct ScriptPageDto {
     pub component: Option<String>,
     /// 视图类型。
     pub view: String,
+    /// 业务接口（`invoke` / `schema`）是否强制加密传输（来自脚本清单开关）。
+    pub require_encryption: bool,
     /// 说明。
     pub description: Option<String>,
     /// UI Schema。
@@ -105,6 +110,8 @@ pub struct NavigationResponse {
     pub menus: Vec<MenuDto>,
     /// 页面列表。
     pub pages: Vec<PageDto>,
+    /// 平台全部可导航页面路径（不按授权裁剪），用于区分无权限与不存在。
+    pub known_page_paths: Vec<String>,
 }
 
 /// 运行时字典项。
@@ -140,14 +147,30 @@ pub async fn navigation(
         .navigation_menus(&role_ids, principal.is_super_admin())
         .await
         .map_err(|error| ApiError::from_store(&request_id, locale, error))?;
+    let known_page_paths = menus
+        .page_paths()
+        .await
+        .map_err(|error| ApiError::from_store(&request_id, locale, error))?;
+    let bindings: HashMap<i64, SysScriptPageBinding> =
+        SysScriptPageRepository::new(&state.database, &scope)
+            .published_bindings()
+            .await
+            .map_err(|error| ApiError::from_store(&request_id, locale, error))?
+            .into_iter()
+            .map(|binding| (binding.menu_id.as_i64(), binding))
+            .collect();
 
     let mut response = NavigationResponse {
         version: principal.authz_version().max(0) as u64,
         menus: Vec::new(),
         pages: Vec::new(),
+        known_page_paths,
     };
-    append_database_navigation(&mut response, &db_menus, locale);
-    append_script_navigation(&mut response, &state, &principal, locale);
+    let runtime = state.scripts.current();
+    append_database_navigation(&mut response, &db_menus, &bindings, locale, &runtime);
+    append_script_navigation(&mut response, &runtime, &principal, locale);
+    response.known_page_paths.sort();
+    response.known_page_paths.dedup();
     Ok(Json(response))
 }
 
@@ -187,7 +210,9 @@ pub async fn dict_items(
 fn append_database_navigation(
     response: &mut NavigationResponse,
     menus: &[SysMenu],
+    bindings: &HashMap<i64, SysScriptPageBinding>,
     locale: Locale,
+    runtime: &lingsense_rhai::ScriptRuntime,
 ) {
     let pages: Vec<&SysMenu> = menus
         .iter()
@@ -228,6 +253,23 @@ fn append_database_navigation(
                 });
             }
             "page" => {
+                let script = bindings
+                    .get(&menu.id.as_i64())
+                    .map(|binding| ScriptPageDto {
+                        script: binding.script_id.clone(),
+                        entry: binding.entry.clone(),
+                        component: None,
+                        view: "schema".to_owned(),
+                        require_encryption: runtime
+                            .requires_encryption(&binding.script_id)
+                            .unwrap_or(true),
+                        description: binding
+                            .description
+                            .as_ref()
+                            .map(|zh| localized(zh, binding.description_en.as_deref(), locale)),
+                        schema: Some(localize_schema(binding.schema.clone(), locale)),
+                        inputs: Vec::new(),
+                    });
                 response.pages.push(PageDto {
                     key: db_page_key(menu.id),
                     menu: menu.parent_id.map(db_menu_key),
@@ -236,7 +278,7 @@ fn append_database_navigation(
                     icon: menu.icon.clone(),
                     order: menu.sort,
                     component_path: menu.component.clone(),
-                    script: None,
+                    script,
                 });
             }
             _ => {}
@@ -246,11 +288,14 @@ fn append_database_navigation(
 
 fn append_script_navigation(
     response: &mut NavigationResponse,
-    state: &AppState,
+    runtime: &lingsense_rhai::ScriptRuntime,
     principal: &lingsense_auth::Principal,
     locale: Locale,
 ) {
-    let snapshot = state.scripts.navigation(locale);
+    let snapshot = runtime.navigation(locale);
+    response
+        .known_page_paths
+        .extend(snapshot.pages.iter().map(|page| page.path.clone()));
     let visible_menu_keys: HashSet<String> = snapshot
         .pages
         .iter()
@@ -304,6 +349,7 @@ fn append_script_navigation(
         if !principal.has_tool(&tool) {
             continue;
         }
+        let require_encryption = runtime.requires_encryption(&page.script).unwrap_or(true);
         response.pages.push(PageDto {
             key: script_page_key(&page.key),
             menu: page.menu.as_ref().map(|menu| script_menu_key(menu)),
@@ -322,6 +368,7 @@ fn append_script_navigation(
                     lingsense_rhai::PageView::Schema => "schema",
                 }
                 .to_owned(),
+                require_encryption,
                 description: page.description,
                 schema: page.schema,
                 inputs: page

@@ -1,0 +1,22 @@
+# 业务脚本：资产领用示例。schema 入口返回功能页面 JSON，其余入口处理查询与审核。
+kind = "script"
+id = "asset_manage"
+name = "资产领用"
+name_en = "Asset Requisition"
+version = "0.4.0"
+description = "资产领用申请、查询与审核"
+description_en = "Asset requisition, query and approval"
+load_order = 100
+entry = "schema"
+entries = ["schema", "stats", "list", "create", "approve", "set_urgent"]
+exposure = ["api", "frontend"]
+# 该脚本的 invoke/schema 业务接口是否强制加密传输（默认 true；false 时前后端对该脚本走明文）。
+require_encryption = true
+permissions = { kv = true }
+
+# 入口级按钮权限：发布时在「资产领用」页面菜单下登记按钮权限节点，
+# 前端按权限码显隐按钮，后端调用对应入口时校验同一权限码。
+[entry_permissions]
+create = { code = "asset_manage_create", name = "新建领用", name_en = "New Requisition" }
+approve = { code = "asset_manage_approve", name = "审核领用", name_en = "Approve Requisition" }
+set_urgent = { code = "asset_manage_set_urgent", name = "设置加急", name_en = "Mark Urgent" }

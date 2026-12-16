@@ -51,11 +51,26 @@ export type ScriptInputKind = 'string' | 'number' | 'boolean' | 'json'
 /** 页面视图：表单、JSON 或后端下发的 UI Schema。 */
 export type ScriptPageView = 'form' | 'json' | 'schema'
 
-/** Schema 按钮动作：调用脚本入口并绑定结果。 */
+/** Schema 动作的确认弹窗配置。 */
+export interface SchemaConfirm {
+  /** 标题。 */
+  title?: string
+  /** 说明内容。 */
+  content?: string
+  /** 确认按钮文案。 */
+  positiveText?: string
+  /** 取消按钮文案。 */
+  negativeText?: string
+}
+
+/** Schema 按钮动作：调用脚本入口、写入本地状态或重置查询条件。 */
 export interface SchemaAction {
-  kind: 'invoke'
-  entry: string
+  kind: 'invoke' | 'set' | 'reset'
+  /** invoke 调用的脚本入口。 */
+  entry?: string
+  /** 表单名；提交该表单的全部字段。 */
   form?: string
+  /** 附加参数；值为 `$` 开头的绑定表达式时按上下文解析。 */
   args?: Record<string, any>
   /** 结果绑定名；写入 `$data.<name>`。 */
   bind?: string
@@ -63,6 +78,47 @@ export interface SchemaAction {
   track?: 'result' | 'none'
   /** 成功后继续执行的动作。 */
   onSuccess?: SchemaAction[]
+  /** 执行前确认弹窗。 */
+  confirm?: SchemaConfirm
+  /** set 动作写入 `$data.<path>` 的路径。 */
+  path?: string
+  /** set 动作写入的值；字符串以 `$` 开头时按绑定解析。 */
+  value?: any
+  /** reset 动作同时清理的 `$data` 字段路径。 */
+  data?: string[]
+}
+
+/** 表格列定义。 */
+export interface SchemaTableColumn {
+  key: string
+  title?: string
+  width?: number
+  /** text 默认文本；tag 状态标签；datetime 毫秒时间戳；switch 行内开关。 */
+  type?: 'text' | 'tag' | 'datetime' | 'switch'
+  /** 字典编码；自动映射 label 与 tagType。 */
+  dict?: string
+  /** 文本列单行省略并显示 tooltip。 */
+  ellipsis?: boolean
+  /** 文本列最大行数（多行省略，带 tooltip）。 */
+  maxLines?: number
+  /** switch 列的变更动作；args 可用 `$value`。 */
+  action?: SchemaAction
+  /** switch 列禁用条件。 */
+  disabled?: boolean | string
+  /** switch 列所需按钮权限码；无权限时禁用开关。 */
+  permission?: string
+}
+
+/** 表格行操作。 */
+export interface SchemaRowAction {
+  text: string
+  type?: 'default' | 'primary' | 'info' | 'success' | 'warning' | 'error'
+  /** 显示条件（`$row.*` 绑定表达式真值）。 */
+  when?: string
+  /** 按钮权限码；无权限时隐藏该行操作。 */
+  permission?: string
+  confirm?: SchemaConfirm
+  action: SchemaAction
 }
 
 /** UI Schema 组件树节点。 */
@@ -88,6 +144,8 @@ export interface ScriptPageBinding {
   component?: string | null
   description?: string
   view: ScriptPageView
+  /** 该脚本业务接口是否强制加密传输（来自脚本清单 require_encryption 开关）。 */
+  requireEncryption?: boolean
   schema?: SchemaNode | null
   inputs: NavigationInput[]
 }
@@ -120,6 +178,8 @@ export interface NavigationPage {
   component?: string | null
   description?: string
   view: ScriptPageView
+  /** 该脚本业务接口是否强制加密传输（来自脚本清单 require_encryption 开关）。 */
+  requireEncryption?: boolean
   /** `view = "schema"` 时后端下发的组件树。 */
   schema?: SchemaNode | null
   inputs: NavigationInput[]
@@ -132,6 +192,8 @@ export interface Navigation {
   version: number
   menus: NavigationMenu[]
   pages: NavigationApiPage[]
+  /** 平台全部可导航页面路径（不按授权裁剪），用于区分无权限与不存在。 */
+  knownPagePaths: string[]
 }
 
 /** 脚本目录项。 */
@@ -145,6 +207,8 @@ export interface ScriptInfo {
   entries: string[]
   requires: string[]
   exposure: string[]
+  /** 业务接口（invoke/schema）是否强制加密传输（脚本清单 require_encryption 开关）。 */
+  requireEncryption: boolean
   loadOrder: number
 }
 
@@ -170,6 +234,69 @@ export interface ScriptInvocation {
   operations: number
 }
 
+/** 脚本 Schema 生成结果。 */
+export interface ScriptSchemaPreview {
+  entry: string
+  schema: SchemaNode
+  logs: ScriptLog[]
+  durationMs: number
+  operations: number
+}
+
+/** 已发布功能页面记录。 */
+export interface ScriptPageRecord {
+  id: string
+  scriptId: string
+  entry: string
+  menuId: string
+  parentId?: string | null
+  name: string
+  nameEn?: string | null
+  path: string
+  icon?: string | null
+  sort: number
+  visible: boolean
+  status: 'published' | 'offline'
+  permission: string
+  version: number
+  description?: string | null
+  descriptionEn?: string | null
+  updatedAt: number
+}
+
+/** 可挂载目录选项。 */
+export interface ScriptPageOption {
+  id: string
+  name: string
+  nameEn?: string | null
+  parentId?: string | null
+}
+
+/** 可挂载目录响应。 */
+export interface ScriptPageOptionsResponse {
+  directories: ScriptPageOption[]
+}
+
+/** 新建发布载荷。 */
+export interface ScriptPagePublishPayload {
+  scriptId: string
+  entry: string
+  parentId: string
+  name: string
+  nameEn?: string | null
+  path: string
+  icon?: string | null
+  sort: number
+  visible: boolean
+  description?: string | null
+  descriptionEn?: string | null
+}
+
+/** 更新发布载荷。 */
+export interface ScriptPageUpdatePayload extends Omit<ScriptPagePublishPayload, 'scriptId'> {
+  version: number
+}
+
 /** 进程存活检查。 */
 export function fetchHealth() {
   return request.Get<Service.ResponseResult<HealthStatus>>('/healthz')
@@ -185,20 +312,149 @@ export function fetchScripts() {
   return request.Get<Service.ResponseResult<ScriptListResponse>>('/api/v1/scripts')
 }
 
+/** 脚本业务调用的加密配置：`encrypt=false` 时走明文，缺省沿用默认加密。 */
+interface ScriptCallOptions {
+  encrypt?: boolean
+}
+
+function encryptionConfig(encrypt?: boolean) {
+  return encrypt === undefined ? undefined : { meta: { encrypt } }
+}
+
 /** 调用脚本入口；channel=frontend 时由页面动作触发。 */
 export function invokeScript(
   id: string,
   payload: { entry?: string, channel?: 'api' | 'frontend', args?: any },
+  options: ScriptCallOptions = {},
 ) {
   return request.Post<Service.ResponseResult<ScriptInvocation>>(
     `/api/v1/scripts/${encodeURIComponent(id)}/invoke`,
     payload,
+    encryptionConfig(options.encrypt),
   )
+}
+
+/** 生成并校验功能页面 Schema。 */
+export function fetchScriptSchema(
+  id: string,
+  payload: { entry?: string, args?: Record<string, any> } = {},
+  options: ScriptCallOptions = {},
+) {
+  return request.Post<Service.ResponseResult<ScriptSchemaPreview>>(
+    `/api/v1/scripts/${encodeURIComponent(id)}/schema`,
+    payload,
+    encryptionConfig(options.encrypt),
+  )
+}
+
+/** 重新装载脚本运行时。 */
+export function reloadScripts() {
+  return request.Post<Service.ResponseResult<ScriptListResponse>>('/api/v1/scripts/reload', {})
+}
+
+/** 功能页面列表；可按脚本 ID 过滤。 */
+export function fetchScriptPages(scriptId?: string) {
+  return request.Get<Service.ResponseResult<ScriptPageRecord[]>>('/api/v1/script-pages', {
+    params: scriptId ? { scriptId } : {},
+  })
+}
+
+/** 可挂载目录选项。 */
+export function fetchScriptPageOptions() {
+  return request.Get<Service.ResponseResult<ScriptPageOptionsResponse>>('/api/v1/script-pages/options')
+}
+
+/** 发布功能页面并挂载菜单。 */
+export function publishScriptPage(payload: ScriptPagePublishPayload) {
+  return request.Post<Service.ResponseResult<ScriptPageRecord>>('/api/v1/script-pages', payload)
+}
+
+/** 更新发布并刷新 Schema 快照。 */
+export function updateScriptPage(id: string, payload: ScriptPageUpdatePayload) {
+  return request.Put<Service.ResponseResult<ScriptPageRecord>>(`/api/v1/script-pages/${id}`, payload)
+}
+
+/** 下线功能页面。 */
+export function offlineScriptPage(id: string, version: number) {
+  return request.Post<Service.ResponseResult<ScriptPageRecord>>(`/api/v1/script-pages/${id}/offline`, { version })
+}
+
+/** 重新上线功能页面。 */
+export function onlineScriptPage(id: string, version: number) {
+  return request.Post<Service.ResponseResult<ScriptPageRecord>>(`/api/v1/script-pages/${id}/online`, { version })
 }
 
 /** 依赖就绪检查；核心依赖不可用时后端返回 503，响应体仍是 Readiness。 */
 export function fetchReadiness() {
   return request.Get<Service.ResponseResult<Readiness>>('/readyz')
+}
+
+/** 外部存储的启用与探活状态。 */
+export interface TestStoreStatus {
+  enabled: boolean
+  reachable: boolean
+  detail?: string
+}
+
+/** 测试用例页面的依赖状态。 */
+export interface TestStores {
+  graph: TestStoreStatus
+  vector: TestStoreStatus
+  search: TestStoreStatus
+}
+
+/** 图数据库演示结果。 */
+export interface GraphDemoResult {
+  statements: string[]
+  rows: any[]
+  durationMs: number
+}
+
+/** 向量检索命中。 */
+export interface VectorDemoHit {
+  id: number
+  score: number
+  payload: any
+}
+
+/** 向量库演示结果。 */
+export interface VectorDemoResult {
+  collection: string
+  dimension: number
+  upserted: number
+  query: string
+  hits: VectorDemoHit[]
+  durationMs: number
+}
+
+/** 搜索引擎演示结果。 */
+export interface SearchDemoResult {
+  index: string
+  query: string
+  hits: any[]
+  estimatedTotalHits: number
+  taskUid: number
+  durationMs: number
+}
+
+/** 读取测试用例依赖的启用与探活状态。 */
+export function fetchTestStores() {
+  return request.Get<Service.ResponseResult<TestStores>>('/api/v1/tests/stores')
+}
+
+/** 运行图数据库演示：清理并写入演示节点与关系，再读回路径。 */
+export function runGraphDemo(payload: { name?: string, topic?: string }) {
+  return request.Post<Service.ResponseResult<GraphDemoResult>>('/api/v1/tests/graph', payload)
+}
+
+/** 运行向量库演示：写入演示向量并按相似度检索。 */
+export function runVectorDemo(payload: { text?: string, limit?: number }) {
+  return request.Post<Service.ResponseResult<VectorDemoResult>>('/api/v1/tests/vector', payload)
+}
+
+/** 运行搜索引擎演示：写入演示文档并检索。 */
+export function runSearchDemo(payload: { query?: string, limit?: number }) {
+  return request.Post<Service.ResponseResult<SearchDemoResult>>('/api/v1/tests/search', payload)
 }
 
 /** spike 通道的 SSE 事件。 */

@@ -1,4 +1,5 @@
-import { $t, currentLocale, local, te } from '@/utils'
+import { $t, currentLocale, te } from '@/utils'
+import { handleUnauthorized } from './auth-redirect'
 
 /** 后端错误信封：与成功信封同层，额外携带业务码与说明。 */
 interface ErrorEnvelopeBody {
@@ -74,16 +75,13 @@ export function unwrapSuccess(body: any): { data: any, requestId?: string } {
 /**
  * 处理 HTTP 非 2xx 响应：解析后端错误信封，失败时回退到状态码文案。
  * 后端 503（`/readyz` 核心依赖不可用）同样带就绪详情，因此把响应体一并返回给调用方。
+ * `body` 由调用方在已完成解密 / 读取时传入，避免重复消费响应流。
  */
-export async function handleResponseError(response: Response): Promise<Service.RequestError> {
-  if (response.status === 401) {
-    local.remove('accessToken')
-    local.remove('userInfo')
-    if (!window.location.hash.startsWith('#/login'))
-      window.location.hash = '#/login'
-  }
-  const body = await response.json().catch(() => null)
-  const error = toRequestError(response.status, body)
+export async function handleResponseError(response: Response, body?: any): Promise<Service.RequestError> {
+  const payload = body === undefined ? await response.json().catch(() => null) : body
+  const error = toRequestError(response.status, payload)
+  if (response.status === 401 && handleUnauthorized(payload?.error_code))
+    return error
   showError(error)
   return error
 }

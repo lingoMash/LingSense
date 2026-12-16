@@ -14,7 +14,7 @@ use lingsense_core::i18n::Locale;
 use lingsense_core::id::SnowflakeId;
 use lingsense_store::DataScope;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::net::SocketAddr;
 use utoipa::ToSchema;
 
@@ -261,13 +261,13 @@ pub async fn logout(
     Authenticated(principal): Authenticated,
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
-) -> Result<(), ApiError> {
+) -> Result<Json<Value>, ApiError> {
     state
         .auth
         .logout(&principal)
         .await
         .map_err(|error| auth_error(&request_id, locale, error))?;
-    Ok(())
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// 当前用户快照。
@@ -303,7 +303,7 @@ pub async fn change_password(
     Extension(request_id): Extension<RequestId>,
     RequestLocale(locale): RequestLocale,
     ApiJson(payload): ApiJson<ChangePasswordPayload>,
-) -> Result<(), ApiError> {
+) -> Result<Json<Value>, ApiError> {
     state
         .auth
         .change_password(
@@ -315,7 +315,7 @@ pub async fn change_password(
         )
         .await
         .map_err(|error| auth_error(&request_id, locale, error))?;
-    Ok(())
+    Ok(Json(json!({ "ok": true })))
 }
 
 fn user_snapshot(principal: &Principal) -> Result<UserSnapshot, AuthError> {

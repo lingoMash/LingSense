@@ -1,11 +1,12 @@
 /target
 /data
 /.run
-/.screenshots
-/config/local.toml
 .env
 .env.*
+!.env.example
 *.log
+.DS_Store
+Thumbs.db
 
 # 前端基础配置入库（只放非敏感默认值，凭据仍走环境变量）
 !web/.env

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { FormInst } from 'naive-ui'
 import { useAuthStore } from '@/store'
-import { local } from '@/utils'
+import { local, validateForm } from '@/utils'
 
 const authStore = useAuthStore()
 
@@ -28,25 +28,23 @@ const isRemember = ref(false)
 const isLoading = ref(false)
 
 const formRef = ref<FormInst | null>(null)
-function handleLogin() {
-  formRef.value?.validate(async (errors) => {
-    if (errors)
-      return
+async function handleLogin() {
+  if (!await validateForm(formRef.value))
+    return
 
-    isLoading.value = true
-    const { account, pwd } = formValue.value
+  isLoading.value = true
+  const { account, pwd } = formValue.value
 
-    if (isRemember.value)
-      local.set('loginAccount', account)
-    else local.remove('loginAccount')
+  if (isRemember.value)
+    local.set('loginAccount', account)
+  else local.remove('loginAccount')
 
-    try {
-      await authStore.login(account, pwd, isRemember.value)
-    }
-    finally {
-      isLoading.value = false
-    }
-  })
+  try {
+    await authStore.login(account, pwd, isRemember.value)
+  }
+  finally {
+    isLoading.value = false
+  }
 }
 onMounted(() => {
   checkUserAccount()

@@ -1,14 +1,21 @@
-//! 脚本扩展接入层：脚本目录与统一调用入口。
+//! 脚本扩展接入层：脚本目录、预览、重载与统一调用入口。
 //!
-//! 鉴权：脚本目录需要 `sys_script_read`；调用需要对应脚本工具码。
+//! 鉴权：脚本目录需要 `sys_script_read`；调用与 Schema 预览需要对应脚本工具码；
+//! 重载脚本需要 `sys_package_publish`。
+
+use std::collections::HashSet;
 
 use axum::Json;
 use axum::extract::Extension;
 use axum::extract::{Path, State};
-use lingsense_auth::ToolCode;
+use lingsense_auth::{Principal, ToolCode};
 use lingsense_core::error::ErrorCode;
 use lingsense_core::i18n::Locale;
-use lingsense_rhai::{InvocationChannel, LogLevel, ScriptError, ScriptErrorKind, ScriptSummary};
+use lingsense_rhai::{
+    EntryPermission, InvocationChannel, LogLevel, ScriptError, ScriptErrorKind, ScriptLog,
+    ScriptRuntime, ScriptSummary,
+};
+use lingsense_store::{SysAuditEntry, SysAuditRepository, WorkspaceScope};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -51,6 +58,8 @@ pub struct ScriptInfo {
     pub requires: Vec<String>,
     /// 暴露通道。
     pub exposure: Vec<String>,
+    /// 业务接口（`invoke` / `schema`）是否强制加密传输。
+    pub require_encryption: bool,
     /// 加载排序值。
     pub load_order: i32,
 }
@@ -69,14 +78,14 @@ pub async fn list(
     RequestLocale(locale): RequestLocale,
 ) -> Result<Json<ScriptListResponse>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_SCRIPT_READ)?;
+    let runtime = state.scripts.current();
     Ok(Json(ScriptListResponse {
-        scripts: state
-            .scripts
+        scripts: runtime
             .summaries()
             .into_iter()
             .map(|summary| script_info(summary, locale))
             .collect(),
-        load_order: state.scripts.load_order().to_vec(),
+        load_order: runtime.load_order().to_vec(),
     }))
 }
 
@@ -95,6 +104,7 @@ fn script_info(summary: ScriptSummary, locale: Locale) -> ScriptInfo {
         entries: summary.entries,
         requires: summary.requires,
         exposure: summary.exposure,
+        require_encryption: summary.require_encryption,
         load_order: summary.load_order,
     }
 }
@@ -166,6 +176,162 @@ impl From<lingsense_rhai::ScriptLog> for ScriptLogInfo {
     }
 }
 
+/// Schema 预览请求。
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SchemaPreviewRequest {
+    /// 生成 Schema 的入口函数；缺省 `schema`。
+    #[serde(default)]
+    pub entry: Option<String>,
+    /// 入参；省略或 null 时视为空对象。
+    #[serde(default)]
+    #[schema(value_type = Object)]
+    pub args: Value,
+}
+
+/// Schema 预览响应。
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaPreviewResponse {
+    /// 实际入口。
+    pub entry: String,
+    /// 已本地化的 UI Schema。
+    #[schema(value_type = Object)]
+    pub schema: Value,
+    /// 脚本日志。
+    pub logs: Vec<ScriptLogInfo>,
+    /// 墙钟耗时（毫秒）。
+    pub duration_ms: u64,
+    /// 累计操作数。
+    pub operations: u64,
+}
+
+/// 一次 Schema 生成结果（内部复用）。
+pub(crate) struct SchemaRun {
+    /// 实际入口。
+    pub entry: String,
+    /// 未本地化的原始 Schema。
+    pub schema: Value,
+    /// 脚本日志。
+    pub logs: Vec<ScriptLog>,
+    /// 墙钟耗时（毫秒）。
+    pub duration_ms: u64,
+    /// 累计操作数。
+    pub operations: u64,
+}
+
+/// Schema 生成失败：脚本执行错误或 Schema 校验失败。
+pub(crate) enum SchemaRunError {
+    /// 脚本执行错误。
+    Script(ScriptError),
+    /// Schema 结构或入口引用不合法。
+    Invalid(String),
+}
+
+impl From<ScriptError> for SchemaRunError {
+    fn from(error: ScriptError) -> Self {
+        Self::Script(error)
+    }
+}
+
+/// 调用脚本入口生成 Schema 并完成结构、入口与通道校验。
+pub(crate) async fn run_schema_entry(
+    runtime: &ScriptRuntime,
+    script_id: &str,
+    entry: &str,
+    args: Value,
+) -> Result<SchemaRun, SchemaRunError> {
+    let invocation = runtime
+        .invoke(script_id, Some(entry), args, InvocationChannel::Frontend)
+        .await?;
+    validate_schema_result(runtime, script_id, &invocation.result)
+        .map_err(SchemaRunError::Invalid)?;
+    Ok(SchemaRun {
+        entry: invocation.entry,
+        schema: invocation.result,
+        logs: invocation.logs,
+        duration_ms: invocation.duration_ms,
+        operations: invocation.operations,
+    })
+}
+
+/// 校验 Schema 结构，并确认动作引用的入口均属于该脚本且脚本开放 frontend 通道。
+pub(crate) fn validate_schema_result(
+    runtime: &ScriptRuntime,
+    script_id: &str,
+    schema: &Value,
+) -> Result<(), String> {
+    lingsense_rhai::ui::validate_schema(schema)?;
+    let summary = runtime
+        .summary(script_id)
+        .ok_or_else(|| format!("script `{script_id}` not found"))?;
+    if summary.kind != lingsense_rhai::ScriptKind::Script {
+        return Err(format!("script `{script_id}` is not a business script"));
+    }
+    if !summary
+        .exposure
+        .iter()
+        .any(|exposure| exposure == "frontend")
+    {
+        return Err(format!(
+            "script `{script_id}` is not exposed to the frontend channel"
+        ));
+    }
+    let entries: HashSet<&str> = summary.entries.iter().map(String::as_str).collect();
+    for entry in lingsense_rhai::ui::schema_invoke_entries(schema) {
+        if !entries.contains(entry.as_str()) {
+            return Err(format!(
+                "action entry `{entry}` is not declared in script `{script_id}` entries"
+            ));
+        }
+    }
+    let declared = runtime.entry_permissions(script_id).unwrap_or_default();
+    let permission_codes: HashSet<&str> = declared
+        .values()
+        .map(|permission| permission.code.as_str())
+        .collect();
+    for code in lingsense_rhai::ui::schema_permissions(schema) {
+        if !permission_codes.contains(code.as_str()) {
+            return Err(format!(
+                "schema permission `{code}` is not declared in script `{script_id}` entry_permissions"
+            ));
+        }
+    }
+    for (entry, permission) in lingsense_rhai::ui::schema_invoke_permission_contexts(schema) {
+        if let Some(expected) = declared.get(&entry)
+            && permission.as_deref() != Some(expected.code.as_str())
+        {
+            return Err(format!(
+                "action entry `{entry}` requires permission `{}`",
+                expected.code
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// 从 Schema 中提取本次发布需登记的按钮权限（按出现顺序，显示名来自清单声明）。
+pub(crate) fn schema_page_permissions(
+    runtime: &ScriptRuntime,
+    script_id: &str,
+    schema: &Value,
+) -> Vec<EntryPermission> {
+    let declared = runtime.entry_permissions(script_id).unwrap_or_default();
+    let mut result = Vec::new();
+    for code in lingsense_rhai::ui::schema_permissions(schema) {
+        if result
+            .iter()
+            .any(|permission: &EntryPermission| permission.code == code)
+        {
+            continue;
+        }
+        if let Some(permission) = declared.values().find(|permission| permission.code == code) {
+            result.push(permission.clone());
+        }
+    }
+    result
+}
+
 /// 调用脚本入口。
 #[utoipa::path(
     post,
@@ -215,8 +381,11 @@ pub async fn invoke(
         body.args
     };
 
-    let invocation = state
-        .scripts
+    let runtime = state.scripts.current();
+    if let Some(permission) = runtime.entry_permission(&id, body.entry.as_deref()) {
+        require_entry_permission(&request_id, locale, &principal, &permission)?;
+    }
+    let invocation = runtime
         .invoke(&id, body.entry.as_deref(), args, channel)
         .await
         .map_err(|error| script_error(&request_id, locale, &error))?;
@@ -231,15 +400,162 @@ pub async fn invoke(
     }))
 }
 
+/// 生成并校验功能页面 Schema。
+#[utoipa::path(
+    post,
+    path = "/api/v1/scripts/{id}/schema",
+    tag = "scripts",
+    params(("id" = String, Path, description = "脚本 ID")),
+    request_body = SchemaPreviewRequest,
+    responses(
+        (status = 200, description = "生成成功", body = SchemaPreviewResponse),
+        (status = 400, description = "入口或 Schema 非法"),
+        (status = 403, description = "无权限或未开放 frontend 通道"),
+        (status = 404, description = "脚本不存在")
+    )
+)]
+pub async fn schema(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+    ApiJson(body): ApiJson<SchemaPreviewRequest>,
+) -> Result<Json<SchemaPreviewResponse>, ApiError> {
+    let tool = ToolCode::for_script(id.clone()).map_err(|_| {
+        ApiError::new(&request_id, ErrorCode::InvalidArguments, locale)
+            .with_details(json!({ "field": "id" }))
+    })?;
+    require_permission(&request_id, locale, &principal, tool)?;
+
+    let args = match body.args {
+        Value::Null => json!({}),
+        Value::Object(map) => Value::Object(map),
+        _ => {
+            return Err(
+                ApiError::new(&request_id, ErrorCode::InvalidArguments, locale)
+                    .with_details(json!({ "field": "args" })),
+            );
+        }
+    };
+    let entry = body.entry.unwrap_or_else(|| "schema".to_owned());
+    let runtime = state.scripts.current();
+    if let Some(permission) = runtime.entry_permission(&id, Some(entry.as_str())) {
+        require_entry_permission(&request_id, locale, &principal, &permission)?;
+    }
+    let run = run_schema_entry(&runtime, &id, &entry, args)
+        .await
+        .map_err(|error| schema_error(&request_id, locale, error))?;
+    let schema = lingsense_rhai::ui::localize_schema(run.schema, locale);
+    Ok(Json(SchemaPreviewResponse {
+        entry: run.entry,
+        schema,
+        logs: run.logs.into_iter().map(Into::into).collect(),
+        duration_ms: run.duration_ms,
+        operations: run.operations,
+    }))
+}
+
+/// 重新装载脚本运行时。
+#[utoipa::path(
+    post,
+    path = "/api/v1/scripts/reload",
+    tag = "scripts",
+    responses(
+        (status = 200, description = "重载成功", body = ScriptListResponse),
+        (status = 400, description = "脚本校验或编译失败"),
+        (status = 403, description = "无权限")
+    )
+)]
+pub async fn reload(
+    State(state): State<AppState>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+) -> Result<Json<ScriptListResponse>, ApiError> {
+    require_permission(
+        &request_id,
+        locale,
+        &principal,
+        ToolCode::SYS_PACKAGE_PUBLISH,
+    )?;
+    let runtime = state
+        .scripts
+        .reload()
+        .await
+        .map_err(|error| script_error(&request_id, locale, &error))?;
+    let audit = SysAuditEntry::new(principal.subject().audit_actor(), "script.reload")
+        .with_actor_context(principal.subject().actor_user_id(), principal.dept_id())
+        .target("scripts")
+        .detail(json!({ "scripts": runtime.summaries().len() }));
+    if let Err(error) = SysAuditRepository::new(
+        &state.database,
+        &WorkspaceScope::new(principal.workspace_id()),
+    )
+    .record(audit)
+    .await
+    {
+        tracing::warn!(error = %error, "failed to record script reload audit");
+    }
+    Ok(Json(ScriptListResponse {
+        scripts: runtime
+            .summaries()
+            .into_iter()
+            .map(|summary| script_info(summary, locale))
+            .collect(),
+        load_order: runtime.load_order().to_vec(),
+    }))
+}
+
+/// 校验入口级按钮权限；权限码来自清单声明，未声明时调用方只校验脚本工具码。
+fn require_entry_permission(
+    request_id: &RequestId,
+    locale: Locale,
+    principal: &Principal,
+    permission: &str,
+) -> Result<(), ApiError> {
+    let tool = ToolCode::parse(permission.to_owned()).map_err(|_| {
+        ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+            .with_details(json!({ "field": "entryPermissions" }))
+    })?;
+    require_permission(request_id, locale, principal, tool)
+}
+
+/// 把 Schema 生成失败映射为统一错误信封。
+pub(crate) fn schema_error(
+    request_id: &RequestId,
+    locale: Locale,
+    error: SchemaRunError,
+) -> ApiError {
+    match error {
+        SchemaRunError::Script(error) => script_error(request_id, locale, &error),
+        SchemaRunError::Invalid(message) => {
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
+                .with_details(json!({ "field": "schema", "reason": message }))
+        }
+    }
+}
+
 /// 把脚本错误映射为统一错误信封。
-fn script_error(request_id: &RequestId, locale: Locale, error: &ScriptError) -> ApiError {
+pub(crate) fn script_error(
+    request_id: &RequestId,
+    locale: Locale,
+    error: &ScriptError,
+) -> ApiError {
     let kind = error.kind();
     let code = match kind {
         ScriptErrorKind::NotFound => ErrorCode::NotFound,
         ScriptErrorKind::NotExposed | ScriptErrorKind::NotDeclared | ScriptErrorKind::KvDenied => {
             ErrorCode::Forbidden
         }
-        ScriptErrorKind::EntryMissing => ErrorCode::InvalidArguments,
+        ScriptErrorKind::EntryMissing
+        | ScriptErrorKind::Manifest
+        | ScriptErrorKind::DuplicateId
+        | ScriptErrorKind::DependencyMissing
+        | ScriptErrorKind::DependencyCycle
+        | ScriptErrorKind::SystemDependency
+        | ScriptErrorKind::Compile
+        | ScriptErrorKind::Ui => ErrorCode::InvalidArguments,
         ScriptErrorKind::Timeout
         | ScriptErrorKind::Runtime
         | ScriptErrorKind::CallDepth
@@ -257,6 +573,94 @@ fn script_error(request_id: &RequestId, locale: Locale, error: &ScriptError) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    use lingsense_core::id::IdGenerator;
+    use lingsense_rhai::{ScriptLimits, ScriptRuntimeConfig};
+
+    fn temp_runtime(script_id: &str) -> (PathBuf, ScriptRuntime) {
+        let dir = std::env::temp_dir().join(format!(
+            "lingsense-api-script-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let script_dir = dir.join(script_id);
+        std::fs::create_dir_all(&script_dir).expect("create temp script dir");
+        std::fs::write(
+            script_dir.join("manifest.toml"),
+            format!(
+                "kind = \"script\"\nid = \"{script_id}\"\nname = \"测试\"\nversion = \"0.1.0\"\nentry = \"schema\"\nentries = [\"schema\", \"create\"]\nexposure = [\"frontend\"]\n\n[entry_permissions]\ncreate = {{ code = \"{script_id}_create\", name = \"新建领用\" }}\n"
+            ),
+        )
+        .expect("write manifest");
+        std::fs::write(
+            script_dir.join("main.rhai"),
+            "fn schema(ctx, args) {\n    let action = #{ kind: \"invoke\", entry: \"create\" };\n    let props = #{ text: \"新建领用\", permission: \"entry_permission_check_create\", action: action };\n    #{ type: \"page\", children: [ #{ type: \"button\", props: props } ] }\n}\n\nfn create(ctx, args) {\n    #{ ok: true }\n}\n",
+        )
+        .expect("write script");
+        let ids = IdGenerator::new(0).expect("valid node id");
+        let workspace_id = ids.next_id();
+        let runtime = ScriptRuntime::load(ScriptRuntimeConfig::new(
+            dir.clone(),
+            workspace_id,
+            ids,
+            ScriptLimits::default(),
+        ))
+        .expect("runtime loads");
+        (dir, runtime)
+    }
+
+    #[test]
+    fn schema_permissions_are_validated_against_manifest() {
+        let (dir, runtime) = temp_runtime("entry_permission_check");
+        let valid = json!({
+            "type": "page",
+            "children": [{
+                "type": "button",
+                "props": {
+                    "text": "新建领用",
+                    "permission": "entry_permission_check_create",
+                    "action": { "kind": "invoke", "entry": "create" }
+                }
+            }]
+        });
+        assert!(validate_schema_result(&runtime, "entry_permission_check", &valid).is_ok());
+        let permissions = schema_page_permissions(&runtime, "entry_permission_check", &valid);
+        assert_eq!(permissions.len(), 1);
+        assert_eq!(permissions[0].code, "entry_permission_check_create");
+        assert_eq!(permissions[0].name, "新建领用");
+
+        let missing = json!({
+            "type": "page",
+            "children": [{
+                "type": "button",
+                "props": {
+                    "text": "新建领用",
+                    "action": { "kind": "invoke", "entry": "create" }
+                }
+            }]
+        });
+        assert!(validate_schema_result(&runtime, "entry_permission_check", &missing).is_err());
+
+        let undeclared = json!({
+            "type": "page",
+            "children": [{
+                "type": "button",
+                "props": {
+                    "text": "新建领用",
+                    "permission": "entry_permission_check_other",
+                    "action": { "kind": "invoke", "entry": "create" }
+                }
+            }]
+        });
+        assert!(validate_schema_result(&runtime, "entry_permission_check", &undeclared).is_err());
+
+        drop(runtime);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn script_error_maps_to_expected_codes() {
@@ -282,6 +686,13 @@ mod tests {
                 },
                 ErrorCode::ToolError,
             ),
+            (
+                ScriptError::Compile {
+                    script: "demo_echo".to_owned(),
+                    message: "syntax".to_owned(),
+                },
+                ErrorCode::InvalidArguments,
+            ),
         ];
 
         for (error, expected) in cases {
@@ -289,5 +700,19 @@ mod tests {
             assert_eq!(mapped.0.error_code, expected, "{error:?}");
             assert_eq!(mapped.0.request_id, "req-1");
         }
+    }
+
+    #[test]
+    fn schema_error_reports_validation_reason() {
+        let request_id = RequestId("req-1".to_owned());
+        let mapped = schema_error(
+            &request_id,
+            Locale::ZhCn,
+            SchemaRunError::Invalid("unknown node".to_owned()),
+        );
+        assert_eq!(mapped.0.error_code, ErrorCode::InvalidArguments);
+        let details = mapped.0.details.expect("details");
+        assert_eq!(details["field"], json!("schema"));
+        assert_eq!(details["reason"], json!("unknown node"));
     }
 }

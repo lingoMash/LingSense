@@ -5,7 +5,7 @@ declare namespace Service {
   interface AlovaConfig {
     baseURL: string
     timeout?: number
-    beforeRequest?: (method: Method<globalThis.Ref<unknown>>) => void
+    beforeRequest?: (method: Method<globalThis.Ref<unknown>>) => void | Promise<void>
   }
 
   /** 后端接口返回的数据结构配置 */

@@ -15,7 +15,7 @@ import {
 } from '@/service'
 import { usePermission } from '@/hooks'
 import { useAuthStore, useDictStore } from '@/store'
-import { formatDateTime, sumColumnWidth } from '@/utils'
+import { formatDateTime, sumColumnWidth, validateForm } from '@/utils'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -273,7 +273,8 @@ function resetPermission() {
 }
 
 async function submit() {
-  await formRef.value?.validate()
+  if (!await validateForm(formRef.value))
+    return
   if (form.dataScope === 'custom' && canGrant.value && !permission.deptIds.length) {
     activeTab.value = 'dept'
     window.$message?.warning(t('system.role.customDeptRule'))

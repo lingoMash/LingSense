@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { NavigationPage, ScriptLog } from '@/service/api/lingsense'
 import { invokeScript } from '@/service'
+import ResultView from '@/components/schema/ResultView.vue'
+import SchemaRenderer from '@/components/schema/SchemaRenderer.vue'
 import { useRouteStore } from '@/store'
-import ResultView from './result-view.vue'
-import SchemaPage from './schema-page.vue'
 
 const route = useRoute()
 const routeStore = useRouteStore()
@@ -112,7 +112,7 @@ async function execute() {
       entry: current.entry,
       channel: 'frontend',
       args,
-    })
+    }, { encrypt: current.requireEncryption })
     if (!isSuccess || !data) {
       errorMessage.value = message || t('lingsense.script.failed')
       requestId.value = id ?? ''
@@ -143,31 +143,17 @@ function logTagType(level: ScriptLog['level']) {
 </script>
 
 <template>
-  <div class="script-page">
-    <n-card v-if="page && page.view === 'schema'" :title="page.title" :bordered="false">
-      <template #header-extra>
-        <n-space align="center" size="small">
-          <n-tag size="small" type="info">
-            {{ page.script }}
-          </n-tag>
-          <n-tag size="small">
-            {{ page.entry }}
-          </n-tag>
-          <n-tag size="small" type="success">
-            schema
-          </n-tag>
-        </n-space>
-      </template>
+  <SchemaRenderer
+    v-if="page && page.view === 'schema'"
+    :schema="page.schema ?? null"
+    :script="page.script"
+    :title="page.title"
+    :description="page.description"
+    :require-encryption="page.requireEncryption"
+  />
 
-      <n-space vertical size="large">
-        <n-text v-if="page.description" depth="3">
-          {{ page.description }}
-        </n-text>
-        <SchemaPage :page="page" />
-      </n-space>
-    </n-card>
-
-    <div v-else-if="page" class="script-grid">
+  <div v-else class="script-page">
+    <div v-if="page" class="script-grid">
       <n-card :title="page.title" :bordered="false" class="script-card">
         <template #header-extra>
           <n-space align="center" size="small">

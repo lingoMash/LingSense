@@ -1,0 +1,111 @@
+# 单一配置文件：本地 compose 与单机部署的基线值；本机差异与凭据通过 `.env` 或进程环境变量覆盖（环境变量优先）。
+
+[log]
+# 日志级别：trace / debug / info / warn / error / off；LOG_LEVEL 环境变量设置后优先。
+# 设为 debug 时输出前端提交日志（含请求参数与返回，敏感字段已脱敏）。
+level = "info"
+
+[crypto]
+# 前后端通信加密：SM2 包裹随机 SM4 会话密钥 + SM4-CBC 加密 JSON 正文 + SM3 摘要防篡改，请求头 X-Encrypted: sm2+sm4+sm3 标注。
+# SM2 私钥：64 位十六进制（32 字节），只放 `.env`（CRYPTO_SM2_PRIVATE_KEY）或进程环境变量，不要提交。
+# 为空时不启用；公钥由私钥推导后经 GET /api/v1/crypto/public-key 下发给前端。
+sm2_private_key = ""
+# 强制加密的接口路径模式（`*` 匹配任意字符序列）；命中且未带合法加密头的明文请求返回 400（reason=encryption_required）。
+# 仅在配置了 sm2_private_key 时生效；默认覆盖用户管理与脚本管理接口。
+# 脚本业务接口 /api/v1/scripts/{id}/invoke、/schema 是否强制加密由对应脚本 manifest.toml 的 require_encryption 开关决定（默认 true）。
+required_paths = [
+  "/api/v1/system/users",
+  "/api/v1/system/users/*",
+  "/api/v1/scripts",
+  "/api/v1/scripts/reload",
+  "/api/v1/script-pages",
+  "/api/v1/script-pages/*",
+]
+
+[server]
+bind = "0.0.0.0:8088"
+probe_timeout_ms = 2000
+# 可信反向代理地址或网段，用于决定是否采信 X-Forwarded-For。
+# 为空（默认）= 服务直接面向客户端，登录限流与登录日志一律使用 TCP 对端地址。
+# 前置 nginx / 网关时填其地址，例如 ["10.0.0.0/8", "127.0.0.1"]。
+trusted_proxies = []
+
+[id]
+# 雪花 ID 节点号：部署内必须唯一，取值 0..=1023。
+node_id = 0
+
+[database]
+url = "postgres://lemon:lemon@localhost:5432/lingsense"
+max_connections = 10
+
+[redis]
+url = "redis://:123123@localhost:6379"
+# 业务缓存统一过期时间（秒）；会话等强一致数据不受此值影响。
+cache_ttl_seconds = 300
+
+[nats]
+url = "nats://lemon:lemon@localhost:4222"
+stream = "LINGSENSE_RUNS"
+
+[blob]
+endpoint = "http://localhost:9000"
+bucket = "lingsense"
+# 单文件上传上限（字节），默认 50 MiB；部署时按需调整。
+max_upload_bytes = 52428800
+# 凭据只从 `.env` 或进程环境变量注入（S3_ACCESS_KEY / S3_SECRET_KEY），不写入配置文件。
+access_key = ""
+secret_key = ""
+
+[vector]
+# 向量数据库（Qdrant）；enabled = false 时不建立连接，也不参与就绪判定。
+enabled = false
+url = "http://localhost:6333"
+# api_key 只从 `.env` 或 QDRANT_API_KEY 注入。
+api_key = ""
+timeout_ms = 5000
+
+[graph]
+# 图数据库（Memgraph）；通过 Bolt 访问，Memgraph 的默认库名为 memgraph。
+enabled = false
+url = "bolt://localhost:7687"
+database = "memgraph"
+# 凭据只从 `.env` 或进程环境变量注入；Memgraph 关闭认证时留空。
+username = ""
+password = ""
+timeout_ms = 5000
+
+[search]
+# 关键字搜索（Meilisearch）；生产实例必须配置主密钥。
+enabled = false
+url = "http://localhost:7700"
+# api_key 只从 `.env` 或 MEILISEARCH_API_KEY 注入。
+api_key = ""
+timeout_ms = 5000
+
+[model]
+provider = "openai"
+base_url = "https://api.openai.com/v1"
+name = "gpt-4o-mini"
+timeout_ms = 60000
+# api_key 只从 `.env` 或 MODEL_API_KEY 注入；为空时 /spike/chat 不启用。
+api_key = ""
+
+[scripts]
+# 脚本来源：dir（本地 scripts 目录，调试用）或 file_library（文件管理中的发布目录）。
+source = "dir"
+# 文件库来源的发布目录路径（按 / 分段）；仅 source = "file_library" 生效。
+file_folder = "system/script"
+# 系统脚本与业务脚本的根目录；启动时按 manifest 的加载顺序编译并装配；仅 source = "dir" 生效。
+dir = "scripts"
+timeout_ms = 5000
+max_operations = 200000
+
+[auth]
+# 普通登录会话有效期（分钟）与「记住我」有效期（天）。
+session_ttl_minutes = 720
+remember_ttl_days = 30
+# 登录失败限流：窗口内失败次数上限与窗口长度（分钟）。
+login_max_failures = 5
+login_failure_window_minutes = 15
+# 免登录 URL 白名单：按请求路径匹配，`*` 匹配任意字符序列，可配置多条。s
+url_whitelist = ["/api/v1/auth/login", "/api/v1/crypto/public-key"]

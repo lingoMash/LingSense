@@ -128,7 +128,7 @@ fn is_infra_path(path: &str) -> bool {
 }
 
 /// 通配符匹配：`*` 匹配任意字符序列（含 `/`），其余字符逐字比较。
-fn glob_match(pattern: &str, text: &str) -> bool {
+pub(crate) fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern = pattern.as_bytes();
     let text = text.as_bytes();
     let (mut p, mut t) = (0, 0);

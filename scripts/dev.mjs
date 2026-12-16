@@ -9,7 +9,7 @@
  *   node scripts/dev.mjs status  [all|backend|frontend]
  *
  * 环境变量：
- *   BIND_ADDR        后端监听地址，默认沿用 config/default.toml（0.0.0.0:8088）
+ *   BIND_ADDR        后端监听地址，默认沿用 config/config.toml（0.0.0.0:8088）
  *   FRONTEND_PORT    前端开发端口，默认 9980
  *   LINGSENSE_RUN    运行目录，默认 <仓库>/.run（PID 与日志）
  *
@@ -131,7 +131,7 @@ function resolveTargets(value) {
   throw new Error(`未知目标：${value}`)
 }
 
-/** 后端端口：从 BIND_ADDR 读取，缺省与 config/default.toml 一致。 */
+/** 后端端口：从 BIND_ADDR 读取，缺省与 config/config.toml 一致。 */
 function resolveBackendPort() {
   const bind = (process.env.BIND_ADDR || '').trim()
   if (!bind)

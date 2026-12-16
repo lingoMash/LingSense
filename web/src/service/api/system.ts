@@ -1,4 +1,5 @@
 import { request } from '../http'
+import type { ProbeState } from './lingsense'
 import type { ListQuery } from './query'
 import { toListParams } from './query'
 
@@ -107,6 +108,51 @@ export interface PositionPayload {
   sort: number
   status: 'active' | 'disabled'
   version?: number
+}
+
+/** 工具记录。 */
+export interface ToolRecord {
+  id: string
+  code: string
+  name: string
+  nameEn?: string | null
+  description: string
+  descriptionEn?: string | null
+  parameters: Record<string, unknown>
+  source: 'builtin' | 'manual'
+  status: 'active' | 'disabled'
+  version: number
+  createdAt: number
+  updatedAt: number
+}
+
+/** 工具注册载荷。 */
+export interface RegisterToolPayload {
+  code: string
+  name: string
+  nameEn?: string | null
+  description: string
+  descriptionEn?: string | null
+  parameters: Record<string, unknown>
+}
+
+/** 工具启停载荷。 */
+export interface ToolStatusPayload {
+  status: 'active' | 'disabled'
+  version: number
+}
+
+/** 工具功能分组统计。 */
+export interface ToolGroupStat {
+  group: string
+  total: number
+  active: number
+  disabled: number
+}
+
+/** 工具功能分组节点（树型展示）。 */
+export interface ToolGroupRecord extends ToolGroupStat {
+  tools: ToolRecord[]
 }
 
 /** 角色可见性：本部门 / 部门及以下。 */
@@ -343,6 +389,78 @@ export function kickUserSessions(userId: string) {
   )
 }
 
+/** 基础设施依赖标识。 */
+export type InfrastructureDependencyName = 'postgres' | 'migrations' | 'redis' | 'nats' | 'objectStorage' | 'vector' | 'graph' | 'search'
+
+/** 单项依赖探活结果。 */
+export interface InfrastructureDependency {
+  name: InfrastructureDependencyName
+  status: ProbeState
+  latencyMs: number
+  detail?: string
+  applied?: number
+  latestVersion?: number
+}
+
+/** CPU 使用情况。 */
+export interface HostCpuSnapshot {
+  cores: number
+  usagePercent: number
+}
+
+/** 物理内存使用情况。 */
+export interface HostMemorySnapshot {
+  totalBytes: number
+  usedBytes: number
+  availableBytes: number
+  usagePercent: number
+}
+
+/** 系统平均负载。 */
+export interface HostLoadSnapshot {
+  one: number
+  five: number
+  fifteen: number
+}
+
+/** 单个磁盘分区的使用情况。 */
+export interface HostDiskSnapshot {
+  name: string
+  mountPoint: string
+  fileSystem: string
+  totalBytes: number
+  usedBytes: number
+  availableBytes: number
+  usagePercent: number
+}
+
+/** 主机资源快照。 */
+export interface HostSnapshot {
+  hostname: string
+  os: string
+  kernelVersion: string
+  uptimeSeconds: number
+  cpu: HostCpuSnapshot
+  memory: HostMemorySnapshot
+  loadAverage: HostLoadSnapshot
+  disks: HostDiskSnapshot[]
+}
+
+/** 基础设施监控快照。 */
+export interface InfrastructureSnapshot {
+  status: ProbeState
+  version: string
+  collectedAt: number
+  host: HostSnapshot
+  dependencies: InfrastructureDependency[]
+  schedulerLeader: boolean
+}
+
+/** 基础设施监控快照（依赖探活 + 主机资源）。 */
+export function fetchInfrastructure() {
+  return request.Get<Service.ResponseResult<InfrastructureSnapshot>>('/api/v1/system/infrastructure')
+}
+
 /** 用户列表。 */
 export function fetchUsers(query: ListQuery = {}) {
   return request.Get<Service.ResponseResult<PageResult<UserRecord>>>('/api/v1/system/users', {
@@ -430,6 +548,37 @@ export function updatePosition(id: string, data: PositionPayload) {
 /** 删除岗位。 */
 export function deletePosition(id: string) {
   return request.Delete<Service.ResponseResult<null>>(`/api/v1/system/positions/${id}`)
+}
+
+/** 工具列表。 */
+export function fetchTools(query: ListQuery = {}) {
+  return request.Get<Service.ResponseResult<PageResult<ToolRecord>>>('/api/v1/system/tools', {
+    params: toListParams(query),
+  })
+}
+
+/** 注册工具。 */
+export function registerTool(data: RegisterToolPayload) {
+  return request.Post<Service.ResponseResult<ToolRecord>>('/api/v1/system/tools', data)
+}
+
+/** 启用 / 停用工具。 */
+export function updateToolStatus(id: string, data: ToolStatusPayload) {
+  return request.Put<Service.ResponseResult<ToolRecord>>(`/api/v1/system/tools/${id}/status`, data)
+}
+
+/** 工具统计（按功能分组）。 */
+export function fetchToolStats(query: ListQuery = {}) {
+  return request.Get<Service.ResponseResult<ToolGroupStat[]>>('/api/v1/system/tools/stats', {
+    params: toListParams(query),
+  })
+}
+
+/** 工具树（按功能分组，不分页）。 */
+export function fetchToolTree(query: ListQuery = {}) {
+  return request.Get<Service.ResponseResult<ToolGroupRecord[]>>('/api/v1/system/tools/tree', {
+    params: toListParams(query),
+  })
 }
 
 /** 角色列表。 */

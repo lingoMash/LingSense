@@ -128,7 +128,9 @@ const layoutTheme = computed(() => {
     </template>
 
     <template #sidebar>
-      <n-menu v-bind="layout.verticalMenuProps" :collapsed-width="sidebarCollapsedWidth" />
+      <n-scrollbar class="flex-[1_0_0]">
+        <n-menu v-bind="layout.verticalMenuProps" :collapsed-width="sidebarCollapsedWidth" />
+      </n-scrollbar>
     </template>
 
     <template #sidebar-extra>

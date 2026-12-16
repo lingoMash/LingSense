@@ -214,7 +214,7 @@ impl<'a> SysDepartmentRepository<'a> {
         &self,
         id: SnowflakeId,
         version: i64,
-        input: SysDepartmentInput,
+        mut input: SysDepartmentInput,
         data_scope: &DataScope,
         audit: &SysAuditEntry,
     ) -> Result<WriteResult<SysDepartment>, StoreError> {
@@ -249,6 +249,17 @@ impl<'a> SysDepartmentRepository<'a> {
             ));
         }
 
+        if !data_scope.all && input.parent_id.is_none() {
+            if let Some(parent_id) = current.parent_id {
+                let parent_id = SnowflakeId::from(parent_id);
+                // 上级不可见时列表已把当前部门上提为根，表单回传的
+                // `parentId = null` 表示保持原状，而不是移动到根。
+                if !data_scope.dept_ids.contains(&parent_id) {
+                    input.parent_id = Some(parent_id);
+                }
+            }
+        }
+
         if let Some(parent_id) = input.parent_id {
             if parent_id == id {
                 return Err(StoreError::Invalid(
@@ -263,17 +274,15 @@ impl<'a> SysDepartmentRepository<'a> {
         }
 
         let parent_changed = input.parent_id != current.parent_id.map(SnowflakeId::from);
-        if parent_changed {
-            if !data_scope.all {
-                // 移动会连带改写全部子孙的 ancestors，因此要求整棵子树都在范围内。
-                if input.parent_id.is_none() {
-                    return Err(StoreError::Forbidden(
-                        "department move exceeds actor".to_owned(),
-                    ));
-                }
-                self.ensure_subtree_in_scope(&mut tx, workspace_id, id, data_scope)
-                    .await?;
+        if parent_changed && !data_scope.all {
+            // 移动会连带改写全部子孙的 ancestors，因此要求整棵子树都在范围内。
+            if input.parent_id.is_none() {
+                return Err(StoreError::Forbidden(
+                    "department move exceeds actor".to_owned(),
+                ));
             }
+            self.ensure_subtree_in_scope(&mut tx, workspace_id, id, data_scope)
+                .await?;
         }
 
         let old_path = join_path(&current.ancestors, id);

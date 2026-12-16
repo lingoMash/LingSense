@@ -11,7 +11,7 @@ use crate::AppState;
 
 /// 安装 Prometheus 记录器；进程内只能安装一次。
 ///
-/// 导出器对计数器只在缺少 `_total` 时补齐，因此指标名按 PLAN §10 原样书写即可。
+/// 导出器对计数器只在缺少 `_total` 时补齐，因此指标名按指标清单原样书写即可。
 pub fn install() -> PrometheusHandle {
     PrometheusBuilder::new()
         .install_recorder()
@@ -43,7 +43,7 @@ struct MetricSpec {
     help: &'static str,
 }
 
-/// PLAN §10 定义的平台指标清单；名称与类型的唯一来源。
+/// 平台指标清单；名称与类型的唯一来源。
 ///
 /// HELP 面向 Prometheus 与日志系统，统一英文，不做本地化。
 const METRICS: &[MetricSpec] = &[
