@@ -4,13 +4,16 @@ mod support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
+use lingsense_core::script_source::{
+    ScriptPackageSnapshot, ScriptPackageSource, ScriptPackageSourceError,
+};
 use lingsense_rhai::{
-    InvocationChannel, ScriptError, ScriptLimits, ScriptRuntime, ScriptRuntimeConfig,
+    InvocationChannel, ScriptError, ScriptHost, ScriptLimits, ScriptRuntime, ScriptRuntimeConfig,
 };
 use serde_json::json;
 use support::MemoryKv;
@@ -160,6 +163,181 @@ fn run(ctx, args) {
 
 fn config(root: &TempRoot, kv: Arc<dyn KvStore>) -> ScriptRuntimeConfig {
     ScriptRuntimeConfig::new(root.path(), workspace(), ids(), ScriptLimits::default()).with_kv(kv)
+}
+
+/// 内存脚本包来源：直接提供快照列表，测试中可替换内容以验证重载。
+#[derive(Default)]
+struct MemorySource {
+    packages: Mutex<Vec<ScriptPackageSnapshot>>,
+}
+
+impl MemorySource {
+    fn new(packages: Vec<ScriptPackageSnapshot>) -> Self {
+        Self {
+            packages: Mutex::new(packages),
+        }
+    }
+
+    fn replace(&self, packages: Vec<ScriptPackageSnapshot>) {
+        *self.packages.lock().expect("packages lock") = packages;
+    }
+}
+
+impl ScriptPackageSource for MemorySource {
+    fn load_packages(&self) -> Result<Vec<ScriptPackageSnapshot>, ScriptPackageSourceError> {
+        Ok(self.packages.lock().expect("packages lock").clone())
+    }
+}
+
+const SNAPSHOT_ECHO_MANIFEST: &str = r#"
+kind = "script"
+id = "demo_echo"
+name = "回显"
+name_en = "Echo"
+version = "0.2.0"
+load_order = 10
+exposure = ["api"]
+"#;
+
+const SNAPSHOT_ECHO_SOURCE: &str = r#"
+fn run(ctx, args) {
+    #{ echo: args, script: ctx.script }
+}
+"#;
+
+const SNAPSHOT_CALLER_MANIFEST: &str = r#"
+kind = "script"
+id = "demo_caller"
+name = "调用方"
+version = "0.2.0"
+load_order = 0
+requires = ["demo_echo"]
+exposure = ["api"]
+"#;
+
+const SNAPSHOT_CALLER_SOURCE: &str = r#"
+fn run(ctx, args) {
+    script.invoke("demo_echo", "run", #{ from: "caller" })
+}
+"#;
+
+#[tokio::test]
+async fn memory_source_matches_directory_source() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_caller",
+        SNAPSHOT_CALLER_MANIFEST,
+        SNAPSHOT_CALLER_SOURCE,
+    );
+    root.package("demo_echo", SNAPSHOT_ECHO_MANIFEST, SNAPSHOT_ECHO_SOURCE);
+    let from_dir = ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default())))
+        .expect("directory source loads");
+
+    let snapshots = vec![
+        ScriptPackageSnapshot {
+            label: "snapshot/demo_echo".to_owned(),
+            manifest: SNAPSHOT_ECHO_MANIFEST.to_owned(),
+            source: SNAPSHOT_ECHO_SOURCE.to_owned(),
+        },
+        ScriptPackageSnapshot {
+            label: "snapshot/demo_caller".to_owned(),
+            manifest: SNAPSHOT_CALLER_MANIFEST.to_owned(),
+            source: SNAPSHOT_CALLER_SOURCE.to_owned(),
+        },
+    ];
+    let source_config = ScriptRuntimeConfig::from_source(
+        Arc::new(MemorySource::new(snapshots)),
+        workspace(),
+        ids(),
+        ScriptLimits::default(),
+    )
+    .with_kv(Arc::new(MemoryKv::default()));
+    let from_memory = ScriptRuntime::load(source_config).expect("snapshot source loads");
+
+    assert_eq!(from_memory.load_order(), from_dir.load_order());
+    assert_eq!(from_memory.load_order(), ["demo_echo", "demo_caller"]);
+    let dir_summaries: Vec<_> = from_dir
+        .summaries()
+        .into_iter()
+        .map(|summary| serde_json::to_value(summary).expect("serialize summary"))
+        .collect();
+    let memory_summaries: Vec<_> = from_memory
+        .summaries()
+        .into_iter()
+        .map(|summary| serde_json::to_value(summary).expect("serialize summary"))
+        .collect();
+    assert_eq!(memory_summaries, dir_summaries);
+    for locale in [Locale::ZhCn, Locale::EnUs] {
+        assert_eq!(
+            serde_json::to_value(from_memory.navigation(locale)).expect("serialize navigation"),
+            serde_json::to_value(from_dir.navigation(locale)).expect("serialize navigation"),
+        );
+    }
+
+    let args = json!({ "name": "LingSense" });
+    let dir_result = from_dir
+        .invoke("demo_caller", None, args.clone(), InvocationChannel::Api)
+        .await
+        .expect("invoke directory runtime");
+    let memory_result = from_memory
+        .invoke("demo_caller", None, args, InvocationChannel::Api)
+        .await
+        .expect("invoke snapshot runtime");
+    assert_eq!(memory_result.result, dir_result.result);
+}
+
+#[tokio::test]
+async fn script_host_reloads_from_source_and_keeps_old_runtime_on_error() {
+    let package = |source: &str| {
+        vec![ScriptPackageSnapshot {
+            label: "memory/demo_echo".to_owned(),
+            manifest: SNAPSHOT_ECHO_MANIFEST.to_owned(),
+            source: source.to_owned(),
+        }]
+    };
+    let source = Arc::new(MemorySource::new(package(
+        "fn run(ctx, args) { #{ version: 1 } }",
+    )));
+    let runtime_config = ScriptRuntimeConfig::from_source(
+        source.clone(),
+        workspace(),
+        ids(),
+        ScriptLimits::default(),
+    );
+    let runtime = ScriptRuntime::load(runtime_config.clone()).expect("initial load");
+    let host = ScriptHost::new(runtime_config, runtime);
+
+    let first = host
+        .current()
+        .invoke("demo_echo", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect("invoke initial runtime");
+    assert_eq!(first.result["version"], 1);
+
+    source.replace(package("fn run(ctx, args) { #{ version: 2 } }"));
+    let reloaded = host.reload().await.expect("reload succeeds");
+    let second = reloaded
+        .invoke("demo_echo", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect("invoke reloaded runtime");
+    assert_eq!(second.result["version"], 2);
+
+    source.replace(vec![ScriptPackageSnapshot {
+        label: "memory/demo_echo".to_owned(),
+        manifest: "kind = \"script\"\nid = \"demo_echo\"\n".to_owned(),
+        source: String::new(),
+    }]);
+    let error = match host.reload().await {
+        Ok(_) => panic!("invalid source must fail reload"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, ScriptError::Manifest { .. }), "{error:?}");
+    let retained = host
+        .current()
+        .invoke("demo_echo", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect("old runtime must be retained");
+    assert_eq!(retained.result["version"], 2);
 }
 
 #[test]
@@ -380,6 +558,31 @@ fn run(ctx, args) {
         .await
         .expect_err("operation limit expected");
     assert!(matches!(busy, ScriptError::Runtime { .. }), "{busy:?}");
+}
+
+#[test]
+fn directory_source_preserves_manifest_and_io_error_kinds() {
+    let missing_source = TempRoot::new();
+    missing_source.package("demo_echo", SNAPSHOT_ECHO_MANIFEST, SNAPSHOT_ECHO_SOURCE);
+    fs::remove_file(missing_source.path().join("demo_echo").join("main.rhai"))
+        .expect("remove source");
+    let error = match ScriptRuntime::load(config(&missing_source, Arc::new(MemoryKv::default()))) {
+        Ok(_) => panic!("missing source must fail"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, ScriptError::Io { .. }), "{error:?}");
+
+    let broken_manifest = TempRoot::new();
+    broken_manifest.package(
+        "demo_echo",
+        "kind = \"script\"\nid = \"demo_echo\"\n",
+        SNAPSHOT_ECHO_SOURCE,
+    );
+    let error = match ScriptRuntime::load(config(&broken_manifest, Arc::new(MemoryKv::default()))) {
+        Ok(_) => panic!("broken manifest must fail"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, ScriptError::Manifest { .. }), "{error:?}");
 }
 
 #[test]

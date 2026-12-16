@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use lingsense_core::script_source::ScriptPackageSourceError;
 use serde_json::{Value, json};
 
 /// 脚本错误类别。
@@ -325,5 +326,26 @@ impl ScriptError {
             }
         }
         detail
+    }
+}
+
+impl From<ScriptPackageSourceError> for ScriptError {
+    fn from(error: ScriptPackageSourceError) -> Self {
+        match error {
+            ScriptPackageSourceError::Unavailable { message } => Self::Unavailable { message },
+            ScriptPackageSourceError::Manifest { path, message } => Self::Manifest {
+                path: PathBuf::from(path),
+                message,
+            },
+            ScriptPackageSourceError::Io {
+                script,
+                path,
+                message,
+            } => Self::Io {
+                script,
+                path: PathBuf::from(path),
+                message,
+            },
+        }
     }
 }

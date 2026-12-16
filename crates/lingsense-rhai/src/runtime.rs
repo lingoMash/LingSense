@@ -1,29 +1,31 @@
 //! 脚本装载与执行：目录发现、加载顺序、编译、系统脚本装配与对外调用。
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
+use lingsense_core::script_source::ScriptPackageSource;
 use rhai::{AST, Engine, FnAccess};
 use serde_json::{Value, json};
 
 use crate::error::ScriptError;
 use crate::host::{self, HostEnv, InvocationChannel, ScriptInvocation};
 use crate::limits::ScriptLimits;
-use crate::manifest::{MANIFEST_FILE, ScriptKind, ScriptManifest};
+use crate::manifest::{EntryPermission, MANIFEST_FILE, ScriptKind, ScriptManifest};
+use crate::source::FsScriptSource;
 use crate::ui::{Navigation, UiSnapshot};
 use crate::unit::{ScriptSummary, ScriptUnit};
 
 /// 运行时装载配置。
 #[derive(Clone)]
 pub struct ScriptRuntimeConfig {
-    /// 脚本根目录；每个包含 `manifest.toml` 的目录是一个脚本包。
-    pub root: PathBuf,
+    /// 脚本包来源；目录来源与文件库来源都通过它提供包快照。
+    pub source: Arc<dyn ScriptPackageSource>,
     /// 当前工作区。
     pub workspace_id: SnowflakeId,
     /// 进程内共享的雪花 ID 生成器；`id.next()` 使用。
@@ -35,15 +37,30 @@ pub struct ScriptRuntimeConfig {
 }
 
 impl ScriptRuntimeConfig {
-    /// 以脚本根目录、工作区、ID 生成器与默认限额构造。
+    /// 以脚本根目录、工作区、ID 生成器与默认限额构造本地目录来源。
     pub fn new(
         root: impl Into<PathBuf>,
         workspace_id: SnowflakeId,
         ids: IdGenerator,
         limits: ScriptLimits,
     ) -> Self {
+        Self::from_source(
+            Arc::new(FsScriptSource::new(root.into())),
+            workspace_id,
+            ids,
+            limits,
+        )
+    }
+
+    /// 以任意脚本包来源构造；来源负责产出与目录来源同形的包快照。
+    pub fn from_source(
+        source: Arc<dyn ScriptPackageSource>,
+        workspace_id: SnowflakeId,
+        ids: IdGenerator,
+        limits: ScriptLimits,
+    ) -> Self {
         Self {
-            root: root.into(),
+            source,
             workspace_id,
             ids,
             limits,
@@ -72,30 +89,30 @@ impl ScriptRuntime {
     /// 系统脚本在返回前执行默认入口；任何注册或执行失败都会中止启动。
     pub fn load(config: ScriptRuntimeConfig) -> Result<Self, ScriptError> {
         let started = Instant::now();
-        let packages = discover(&config.root)?;
-        if packages.is_empty() {
+        let snapshots = config.source.load_packages()?;
+        if snapshots.is_empty() {
             return Err(ScriptError::Unavailable {
-                message: format!("no `{MANIFEST_FILE}` found under {}", config.root.display()),
+                message: "no script packages found in source".to_owned(),
             });
         }
 
-        let mut manifests = Vec::with_capacity(packages.len());
-        for directory in &packages {
-            let manifest_path = directory.join(MANIFEST_FILE);
-            let manifest = ScriptManifest::load(&manifest_path)?;
+        let mut manifests = Vec::with_capacity(snapshots.len());
+        for snapshot in &snapshots {
+            let manifest_path = Path::new(&snapshot.label).join(MANIFEST_FILE);
+            let manifest = ScriptManifest::parse(&manifest_path, &snapshot.manifest)?;
             manifest
                 .validate()
                 .map_err(|message| ScriptError::Manifest {
                     path: manifest_path,
                     message,
                 })?;
-            manifests.push((directory.clone(), manifest));
+            manifests.push(manifest);
         }
 
         let order = resolve_order(&manifests)?;
         let resolved_ids: Vec<String> = order
             .iter()
-            .map(|index| manifests[*index].1.id.clone())
+            .map(|index| manifests[*index].id.clone())
             .collect();
         let env = Arc::new(HostEnv::new(
             config.limits,
@@ -108,20 +125,14 @@ impl ScriptRuntime {
 
         let mut scripts: HashMap<String, Arc<ScriptUnit>> = HashMap::with_capacity(order.len());
         for index in order {
-            let (directory, manifest) = &manifests[index];
-            let source_path = directory.join(&manifest.file);
-            let source =
-                std::fs::read_to_string(&source_path).map_err(|error| ScriptError::Io {
-                    script: manifest.id.clone(),
-                    path: source_path.clone(),
-                    message: error.to_string(),
-                })?;
-            let ast = engine
-                .compile(&source)
-                .map_err(|error| ScriptError::Compile {
-                    script: manifest.id.clone(),
-                    message: error.to_string(),
-                })?;
+            let manifest = &manifests[index];
+            let ast =
+                engine
+                    .compile(&snapshots[index].source)
+                    .map_err(|error| ScriptError::Compile {
+                        script: manifest.id.clone(),
+                        message: error.to_string(),
+                    })?;
             let functions = public_functions(&ast);
             validate_entries(manifest, &functions)?;
             scripts.insert(
@@ -180,6 +191,37 @@ impl ScriptRuntime {
     /// 全部脚本摘要。
     pub fn summaries(&self) -> Vec<ScriptSummary> {
         self.env.summaries()
+    }
+
+    /// 按 ID 读取单个脚本摘要。
+    pub fn summary(&self, id: &str) -> Option<ScriptSummary> {
+        self.env.script(id).map(|unit| unit.summary())
+    }
+
+    /// 指定脚本的 `invoke` / `schema` 业务接口是否强制加密传输；脚本不存在时返回 `None`。
+    pub fn requires_encryption(&self, id: &str) -> Option<bool> {
+        self.env
+            .script(id)
+            .map(|unit| unit.manifest.require_encryption)
+    }
+
+    /// 读取脚本声明的入口级按钮权限（入口 -> 声明）。
+    pub fn entry_permissions(&self, id: &str) -> Option<BTreeMap<String, EntryPermission>> {
+        self.env
+            .script(id)
+            .map(|unit| unit.manifest.entry_permissions.clone())
+    }
+
+    /// 读取指定入口所需按钮权限码；未声明时返回 `None`。
+    pub fn entry_permission(&self, script_id: &str, entry: Option<&str>) -> Option<String> {
+        let unit = self.env.script(script_id)?;
+        let entry = entry
+            .map(str::to_owned)
+            .unwrap_or_else(|| unit.manifest.entry().to_owned());
+        unit.manifest
+            .entry_permissions
+            .get(&entry)
+            .map(|permission| permission.code.clone())
     }
 
     /// 实际加载顺序。
@@ -261,6 +303,56 @@ impl ScriptRuntime {
             "script invocation completed"
         );
         Ok(result)
+    }
+}
+
+/// 可替换的脚本运行时句柄：支持按原装载配置重新加载并原子切换。
+pub struct ScriptHost {
+    config: ScriptRuntimeConfig,
+    current: RwLock<Arc<ScriptRuntime>>,
+    reload_lock: tokio::sync::Mutex<()>,
+}
+
+impl ScriptHost {
+    /// 由装载配置与首次加载得到的运行时构造。
+    pub fn new(config: ScriptRuntimeConfig, runtime: ScriptRuntime) -> Self {
+        Self {
+            config,
+            current: RwLock::new(Arc::new(runtime)),
+            reload_lock: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// 当前生效的运行时快照；在途调用继续持有旧快照。
+    pub fn current(&self) -> Arc<ScriptRuntime> {
+        Arc::clone(
+            &self
+                .current
+                .read()
+                .expect("script host runtime lock poisoned"),
+        )
+    }
+
+    /// 重新扫描并装载脚本；失败时保留旧运行时，成功时原子切换。
+    pub async fn reload(&self) -> Result<Arc<ScriptRuntime>, ScriptError> {
+        let _guard = self.reload_lock.lock().await;
+        let config = self.config.clone();
+        let runtime = tokio::task::spawn_blocking(move || ScriptRuntime::load(config))
+            .await
+            .map_err(|error| ScriptError::Unavailable {
+                message: format!("script reload task failed: {error}"),
+            })??;
+        let runtime = Arc::new(runtime);
+        *self
+            .current
+            .write()
+            .expect("script host runtime lock poisoned") = Arc::clone(&runtime);
+        tracing::info!(
+            scripts = runtime.summaries().len(),
+            load_order = ?runtime.load_order(),
+            "rhai scripts reloaded"
+        );
+        Ok(runtime)
     }
 }
 
@@ -351,9 +443,9 @@ fn validate_entries(
 }
 
 /// 依赖优先的确定性拓扑排序：系统脚本排在前，随后按 `load_order` 与 ID。
-fn resolve_order(manifests: &[(PathBuf, ScriptManifest)]) -> Result<Vec<usize>, ScriptError> {
+fn resolve_order(manifests: &[ScriptManifest]) -> Result<Vec<usize>, ScriptError> {
     let mut by_id = HashMap::with_capacity(manifests.len());
-    for (index, (_, manifest)) in manifests.iter().enumerate() {
+    for (index, manifest) in manifests.iter().enumerate() {
         if by_id.insert(manifest.id.clone(), index).is_some() {
             return Err(ScriptError::DuplicateId {
                 id: manifest.id.clone(),
@@ -363,7 +455,7 @@ fn resolve_order(manifests: &[(PathBuf, ScriptManifest)]) -> Result<Vec<usize>, 
 
     let mut indegree = vec![0_usize; manifests.len()];
     let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); manifests.len()];
-    for (index, (_, manifest)) in manifests.iter().enumerate() {
+    for (index, manifest) in manifests.iter().enumerate() {
         for dependency in &manifest.requires {
             let Some(&dependency_index) = by_id.get(dependency) else {
                 return Err(ScriptError::DependencyMissing {
@@ -372,7 +464,7 @@ fn resolve_order(manifests: &[(PathBuf, ScriptManifest)]) -> Result<Vec<usize>, 
                 });
             };
             if manifest.kind == ScriptKind::System
-                && manifests[dependency_index].1.kind != ScriptKind::System
+                && manifests[dependency_index].kind != ScriptKind::System
             {
                 return Err(ScriptError::SystemDependency {
                     script: manifest.id.clone(),
@@ -387,7 +479,7 @@ fn resolve_order(manifests: &[(PathBuf, ScriptManifest)]) -> Result<Vec<usize>, 
     let mut ready = BinaryHeap::new();
     for (index, degree) in indegree.iter().enumerate() {
         if *degree == 0 {
-            ready.push(Reverse(priority(&manifests[index].1)));
+            ready.push(Reverse(priority(&manifests[index])));
         }
     }
 
@@ -398,7 +490,7 @@ fn resolve_order(manifests: &[(PathBuf, ScriptManifest)]) -> Result<Vec<usize>, 
         for &next in &dependents[index] {
             indegree[next] -= 1;
             if indegree[next] == 0 {
-                ready.push(Reverse(priority(&manifests[next].1)));
+                ready.push(Reverse(priority(&manifests[next])));
             }
         }
     }
@@ -408,7 +500,7 @@ fn resolve_order(manifests: &[(PathBuf, ScriptManifest)]) -> Result<Vec<usize>, 
             .iter()
             .enumerate()
             .filter(|(index, _)| indegree[*index] > 0)
-            .map(|(_, (_, manifest))| manifest.id.clone())
+            .map(|(_, manifest)| manifest.id.clone())
             .collect();
         remaining.sort();
         return Err(ScriptError::DependencyCycle {
@@ -425,44 +517,6 @@ fn priority(manifest: &ScriptManifest) -> (u8, i32, String) {
         ScriptKind::Script => 1,
     };
     (kind_rank, manifest.load_order, manifest.id.clone())
-}
-
-/// 递归发现包含清单的脚本包目录；不进入已识别包的子目录。
-fn discover(root: &Path) -> Result<Vec<PathBuf>, ScriptError> {
-    if !root.is_dir() {
-        return Err(ScriptError::Unavailable {
-            message: format!("script root {} is not a directory", root.display()),
-        });
-    }
-    let mut packages = Vec::new();
-    walk(root, 0, &mut packages).map_err(|error| ScriptError::Unavailable {
-        message: format!("failed to scan {}: {error}", root.display()),
-    })?;
-    packages.sort();
-    Ok(packages)
-}
-
-fn walk(directory: &Path, depth: usize, packages: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    if depth > 3 {
-        return Ok(());
-    }
-    if directory.join(MANIFEST_FILE).is_file() {
-        packages.push(directory.to_path_buf());
-        return Ok(());
-    }
-    let mut entries: Vec<_> = std::fs::read_dir(directory)?.collect::<Result<_, _>>()?;
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        let file_type = entry.file_type()?;
-        if !file_type.is_dir() || file_type.is_symlink() {
-            continue;
-        }
-        if entry.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
-        walk(&entry.path(), depth + 1, packages)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -484,63 +538,58 @@ mod tests {
             entry: None,
             entries: Vec::new(),
             exposure: Vec::new(),
+            require_encryption: true,
             permissions: Default::default(),
+            entry_permissions: BTreeMap::new(),
             limits: Default::default(),
         }
     }
 
-    fn packages(values: Vec<ScriptManifest>) -> Vec<(PathBuf, ScriptManifest)> {
-        values
-            .into_iter()
-            .map(|manifest| (PathBuf::from(&manifest.id), manifest))
-            .collect()
-    }
-
     #[test]
     fn order_prefers_system_then_load_order() {
-        let values = packages(vec![
+        let values = vec![
             manifest("demo_b", ScriptKind::Script, 10, &[]),
             manifest("demo_a", ScriptKind::Script, 0, &[]),
             manifest("system_z", ScriptKind::System, 99, &[]),
             manifest("system_a", ScriptKind::System, 0, &[]),
-        ]);
+        ];
         let order = resolve_order(&values).expect("order");
         let ids: Vec<&str> = order
             .iter()
-            .map(|index| values[*index].1.id.as_str())
+            .map(|index| values[*index].id.as_str())
             .collect();
         assert_eq!(ids, vec!["system_a", "system_z", "demo_a", "demo_b"]);
     }
 
     #[test]
     fn order_honors_dependencies_across_load_order() {
-        let values = packages(vec![
+        let values = vec![
             manifest("demo_first", ScriptKind::Script, 100, &["demo_late"]),
             manifest("demo_late", ScriptKind::Script, 0, &[]),
-        ]);
+        ];
         let order = resolve_order(&values).expect("order");
         let ids: Vec<&str> = order
             .iter()
-            .map(|index| values[*index].1.id.as_str())
+            .map(|index| values[*index].id.as_str())
             .collect();
         assert_eq!(ids, vec!["demo_late", "demo_first"]);
     }
 
     #[test]
     fn detects_cycles_and_system_dependency_violations() {
-        let values = packages(vec![
+        let values = vec![
             manifest("demo_a", ScriptKind::Script, 0, &["demo_b"]),
             manifest("demo_b", ScriptKind::Script, 0, &["demo_a"]),
-        ]);
+        ];
         assert!(matches!(
             resolve_order(&values),
             Err(ScriptError::DependencyCycle { .. })
         ));
 
-        let values = packages(vec![
+        let values = vec![
             manifest("system_a", ScriptKind::System, 0, &["demo_b"]),
             manifest("demo_b", ScriptKind::Script, 0, &[]),
-        ]);
+        ];
         assert!(matches!(
             resolve_order(&values),
             Err(ScriptError::SystemDependency { .. })
@@ -549,12 +598,7 @@ mod tests {
 
     #[test]
     fn unknown_dependency_is_reported() {
-        let values = packages(vec![manifest(
-            "demo_a",
-            ScriptKind::Script,
-            0,
-            &["demo_missing"],
-        )]);
+        let values = vec![manifest("demo_a", ScriptKind::Script, 0, &["demo_missing"])];
         assert!(matches!(
             resolve_order(&values),
             Err(ScriptError::DependencyMissing { .. })

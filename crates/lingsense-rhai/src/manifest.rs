@@ -3,6 +3,7 @@
 //! 清单是脚本的作者契约：标识、加载顺序、依赖、入口与权限都只在这里声明；
 //! 运行期不得扩大清单声明的能力。
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -61,6 +62,19 @@ pub struct ScriptPermissions {
     pub kv: bool,
 }
 
+/// 入口级按钮权限声明；发布时按此在页面菜单下登记按钮权限节点。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntryPermission {
+    /// 权限码：合法工具码，且必须以 `<script_id>_` 开头。
+    pub code: String,
+    /// 中文按钮名称。
+    pub name: String,
+    /// 英文按钮名称；缺省回退中文。
+    #[serde(default)]
+    pub name_en: Option<String>,
+}
+
 /// 脚本清单。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -100,9 +114,15 @@ pub struct ScriptManifest {
     /// 对外暴露的通道；缺省为空。
     #[serde(default)]
     pub exposure: Vec<Exposure>,
+    /// 业务脚本的 `invoke` / `schema` 接口是否强制加密传输；默认 `true`，关闭后该脚本业务走明文。
+    #[serde(default = "default_require_encryption")]
+    pub require_encryption: bool,
     /// Host API 权限。
     #[serde(default)]
     pub permissions: ScriptPermissions,
+    /// 入口级按钮权限：入口名 -> 权限声明；未声明的入口只校验脚本工具码。
+    #[serde(default)]
+    pub entry_permissions: BTreeMap<String, EntryPermission>,
     /// 限额覆盖。
     #[serde(default)]
     pub limits: ManifestLimits,
@@ -112,6 +132,10 @@ fn default_file() -> String {
     "main.rhai".to_owned()
 }
 
+fn default_require_encryption() -> bool {
+    true
+}
+
 impl ScriptManifest {
     /// 读取并解析清单。
     pub fn load(path: &Path) -> Result<Self, ScriptError> {
@@ -119,7 +143,12 @@ impl ScriptManifest {
             path: path.to_path_buf(),
             message: error.to_string(),
         })?;
-        toml::from_str(&text).map_err(|error| ScriptError::Manifest {
+        Self::parse(path, &text)
+    }
+
+    /// 由清单文本解析；`path` 用于错误定位。
+    pub fn parse(path: &Path, text: &str) -> Result<Self, ScriptError> {
+        toml::from_str(text).map_err(|error| ScriptError::Manifest {
             path: path.to_path_buf(),
             message: error.to_string(),
         })
@@ -181,6 +210,35 @@ impl ScriptManifest {
             validate_function_name(entry)?;
             if !entries.insert(entry) {
                 return Err(format!("entries contains duplicate `{entry}`"));
+            }
+        }
+
+        if !self.entry_permissions.is_empty() && self.kind != ScriptKind::Script {
+            return Err("entry_permissions is only allowed for business scripts".to_owned());
+        }
+        let prefix = format!("{}_", self.id);
+        for (entry, permission) in &self.entry_permissions {
+            if !entries.contains(entry.as_str()) {
+                return Err(format!(
+                    "entry_permissions contains undeclared entry `{entry}`"
+                ));
+            }
+            validate_script_id(&permission.code, "entry_permissions.code")?;
+            if !permission.code.starts_with(&prefix) {
+                return Err(format!(
+                    "entry permission `{}` must start with `{prefix}`",
+                    permission.code
+                ));
+            }
+            if permission.name.trim().is_empty() || permission.name.chars().count() > 80 {
+                return Err(
+                    "entry permission name must be non-empty and at most 80 characters".to_owned(),
+                );
+            }
+            if let Some(name_en) = &permission.name_en
+                && (name_en.trim().is_empty() || name_en.chars().count() > 80)
+            {
+                return Err("entry permission name_en must be 1..=80 characters".to_owned());
             }
         }
 
@@ -282,7 +340,9 @@ mod tests {
             entry: None,
             entries: Vec::new(),
             exposure: Vec::new(),
+            require_encryption: true,
             permissions: ScriptPermissions::default(),
+            entry_permissions: BTreeMap::new(),
             limits: ManifestLimits::default(),
         }
     }
@@ -344,6 +404,52 @@ mod tests {
         script.entry = Some("register".to_owned());
         script.entries = vec!["register".to_owned(), "reload".to_owned()];
         assert_eq!(script.entries(), vec!["register", "reload"]);
+    }
+
+    #[test]
+    fn entry_permissions_require_declared_entries_and_script_prefix() {
+        let mut script = manifest("asset_manage");
+        script.entries = vec!["schema".to_owned(), "create".to_owned()];
+        script.entry_permissions.insert(
+            "create".to_owned(),
+            EntryPermission {
+                code: "asset_manage_create".to_owned(),
+                name: "新建领用".to_owned(),
+                name_en: Some("New Requisition".to_owned()),
+            },
+        );
+        assert!(script.validate().is_ok());
+
+        let mut undeclared = script.clone();
+        undeclared.entry_permissions.insert(
+            "missing".to_owned(),
+            EntryPermission {
+                code: "asset_manage_missing".to_owned(),
+                name: "未声明".to_owned(),
+                name_en: None,
+            },
+        );
+        assert!(undeclared.validate().is_err());
+
+        let mut wrong_prefix = script.clone();
+        wrong_prefix
+            .entry_permissions
+            .get_mut("create")
+            .expect("create permission")
+            .code = "other_create".to_owned();
+        assert!(wrong_prefix.validate().is_err());
+
+        let mut reserved = script.clone();
+        reserved
+            .entry_permissions
+            .get_mut("create")
+            .expect("create permission")
+            .code = "sys_create".to_owned();
+        assert!(reserved.validate().is_err());
+
+        let mut system = script.clone();
+        system.kind = ScriptKind::System;
+        assert!(system.validate().is_err());
     }
 
     #[test]
