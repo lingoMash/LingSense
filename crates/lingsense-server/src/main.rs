@@ -182,6 +182,8 @@ async fn main() -> Result<()> {
         ..ScriptLimits::default()
     };
     let script_workspace = WorkspaceScope::bootstrap().workspace_id();
+    let script_publish_folder = (config.scripts.source.trim() == "file_library")
+        .then(|| file_folder_segments(&config.scripts.file_folder));
     let script_config = match config.scripts.source.trim() {
         "file_library" => ScriptRuntimeConfig::from_source(
             Arc::new(FileLibraryScriptSource::new(
@@ -252,6 +254,7 @@ async fn main() -> Result<()> {
         trusted_proxies,
         probe_timeout,
         max_upload_bytes: config.blob.max_upload_bytes,
+        script_publish_folder,
         metrics: lingsense_api::metrics::install(),
     };
     let spike_state = spike::SpikeState {
@@ -677,6 +680,16 @@ fn validate_scripts(scripts: &ScriptsConfig) -> Result<()> {
 /// 脚本来源是否合法。
 fn valid_script_source(source: &str) -> bool {
     matches!(source.trim(), "dir" | "file_library")
+}
+
+/// 把发布目录路径拆成目录名路径段。
+fn file_folder_segments(folder: &str) -> Vec<String> {
+    folder
+        .split('/')
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// 发布目录路径是否合法：按 `/` 分段的目录名，非空、无控制字符、不超过 120 字符。

@@ -210,6 +210,28 @@ async fn file_library_source_resolves_path_and_selects_latest_files() {
     let caller_folder = fixture
         .create_folder("demo_caller", Some(script_root.id))
         .await;
+    let echo_segments = fixture
+        .repository()
+        .folder_path(echo_folder.id)
+        .await
+        .expect("读取目录路径失败")
+        .expect("脚本目录应存在");
+    assert_eq!(
+        echo_segments,
+        vec![
+            root_name.clone(),
+            "script".to_owned(),
+            "demo_echo".to_owned()
+        ]
+    );
+    assert!(
+        fixture
+            .repository()
+            .folder_path(next_id())
+            .await
+            .expect("读取目录路径失败")
+            .is_none()
+    );
 
     let echo_manifest = "kind = \"script\"\nid = \"demo_echo\"\nname = \"回显\"\nversion = \"0.1.0\"\nload_order = 10\nexposure = [\"api\"]\n";
     let caller_manifest = "kind = \"script\"\nid = \"demo_caller\"\nname = \"调用方\"\nversion = \"0.1.0\"\nload_order = 0\nrequires = [\"demo_echo\"]\nexposure = [\"api\"]\n";

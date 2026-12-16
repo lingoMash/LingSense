@@ -144,6 +144,32 @@ impl<'a> SysFileRepository<'a> {
         Ok(row.map(SysFileFolder::from))
     }
 
+    /// 读取目录从根到自身的名称路径；目录不存在返回 `None`。
+    pub async fn folder_path(&self, id: SnowflakeId) -> Result<Option<Vec<String>>, StoreError> {
+        let names = sqlx::query_scalar::<_, String>(
+            "WITH RECURSIVE chain AS (
+                 SELECT id, parent_id, name, 0 AS depth
+                 FROM sys_file_folders
+                 WHERE workspace_id = $1 AND id = $2
+                 UNION ALL
+                 SELECT f.id, f.parent_id, f.name, chain.depth + 1
+                 FROM sys_file_folders AS f
+                 JOIN chain ON f.id = chain.parent_id
+                 WHERE f.workspace_id = $1 AND chain.depth < 64
+             )
+             SELECT name FROM chain ORDER BY depth DESC",
+        )
+        .bind(self.inner.scope().workspace_id().as_i64())
+        .bind(id.as_i64())
+        .fetch_all(self.inner.pool())
+        .await?;
+        if names.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(names))
+        }
+    }
+
     /// 新建目录；同级目录名不区分大小写唯一。
     pub async fn create_folder(
         &self,

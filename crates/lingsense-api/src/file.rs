@@ -259,13 +259,32 @@ pub async fn delete_file(
     Path(id): Path<SnowflakeId>,
 ) -> Result<Json<Value>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_FILE_DELETE)?;
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    let file = repo
+        .find_file(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    if let Some(folder_id) = file.folder_id {
+        let folder_path = repo
+            .folder_path(folder_id)
+            .await
+            .map_err(|error| map_store(&request_id, locale, error))?
+            .ok_or_else(|| not_found(&request_id, locale))?;
+        ensure_publish_permission(
+            &request_id,
+            locale,
+            &principal,
+            state.script_publish_folder.as_deref(),
+            &folder_path,
+        )?;
+    }
     let audit = audit(
         &principal,
         "system.file.delete",
         format!("file:{id}"),
         json!({}),
     );
-    let repo = SysFileRepository::new(&state.database, &scope(&principal));
     let result = repo
         .delete_file(id, &audit, async |object_key| {
             state.blob.delete(object_key).await
@@ -384,13 +403,18 @@ pub async fn upload(
     let workspace = scope(&principal);
     let repo = SysFileRepository::new(&state.database, &workspace);
     if let Some(folder_id) = folder_id {
-        let folder = repo
-            .find_folder(folder_id)
+        let folder_path = repo
+            .folder_path(folder_id)
             .await
-            .map_err(|error| map_store(&request_id, locale, error))?;
-        if folder.is_none() {
-            return Err(not_found(&request_id, locale));
-        }
+            .map_err(|error| map_store(&request_id, locale, error))?
+            .ok_or_else(|| not_found(&request_id, locale))?;
+        ensure_publish_permission(
+            &request_id,
+            locale,
+            &principal,
+            state.script_publish_folder.as_deref(),
+            &folder_path,
+        )?;
     }
     let mut multipart =
         multipart.map_err(|_| invalid_reason(&request_id, locale, "invalid_multipart"))?;
@@ -536,15 +560,22 @@ pub async fn create_folder(
     let name = validate_folder_name(&payload.name)
         .ok_or_else(|| invalid_field(&request_id, locale, "name"))?;
     let repo = SysFileRepository::new(&state.database, &scope(&principal));
-    if let Some(parent_id) = payload.parent_id {
-        let parent = repo
-            .find_folder(parent_id)
+    let mut folder_path = match payload.parent_id {
+        Some(parent_id) => repo
+            .folder_path(parent_id)
             .await
-            .map_err(|error| map_store(&request_id, locale, error))?;
-        if parent.is_none() {
-            return Err(not_found(&request_id, locale));
-        }
-    }
+            .map_err(|error| map_store(&request_id, locale, error))?
+            .ok_or_else(|| not_found(&request_id, locale))?,
+        None => Vec::new(),
+    };
+    folder_path.push(name.clone());
+    ensure_publish_permission(
+        &request_id,
+        locale,
+        &principal,
+        state.script_publish_folder.as_deref(),
+        &folder_path,
+    )?;
     let entry = audit(
         &principal,
         "system.file.folder.create",
@@ -587,13 +618,24 @@ pub async fn rename_folder(
     )?;
     let name = validate_folder_name(&payload.name)
         .ok_or_else(|| invalid_field(&request_id, locale, "name"))?;
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    let current_path = repo
+        .folder_path(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    let mut renamed_path = current_path.clone();
+    renamed_path.pop();
+    renamed_path.push(name.clone());
+    let reserved = state.script_publish_folder.as_deref();
+    ensure_publish_permission(&request_id, locale, &principal, reserved, &current_path)?;
+    ensure_publish_permission(&request_id, locale, &principal, reserved, &renamed_path)?;
     let entry = audit(
         &principal,
         "system.file.folder.update",
         format!("folder:{id}"),
         json!({ "name": name }),
     );
-    let repo = SysFileRepository::new(&state.database, &scope(&principal));
     let result = repo
         .rename_folder(id, &name, &entry)
         .await
@@ -630,13 +672,25 @@ pub async fn delete_folder(
         &principal,
         ToolCode::SYS_FILE_FOLDER_DELETE,
     )?;
+    let repo = SysFileRepository::new(&state.database, &scope(&principal));
+    let folder_path = repo
+        .folder_path(id)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    ensure_publish_permission(
+        &request_id,
+        locale,
+        &principal,
+        state.script_publish_folder.as_deref(),
+        &folder_path,
+    )?;
     let entry = audit(
         &principal,
         "system.file.folder.delete",
         format!("folder:{id}"),
         json!({}),
     );
-    let repo = SysFileRepository::new(&state.database, &scope(&principal));
     let result = repo
         .delete_folder(id, &entry)
         .await
@@ -794,6 +848,37 @@ fn content_disposition(name: &str) -> String {
     format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
 }
 
+/// 目录路径是否与发布目录路径相交：相等、位于其子树内或为其祖先。
+///
+/// 空路径代表文件库根目录，不参与相交判定。
+fn paths_intersect(folder: &[String], reserved: &[String]) -> bool {
+    if folder.is_empty() || reserved.is_empty() {
+        return false;
+    }
+    let common = folder.len().min(reserved.len());
+    folder[..common]
+        .iter()
+        .zip(reserved)
+        .all(|(left, right)| left.eq_ignore_ascii_case(right))
+}
+
+/// 目标或受影响目录与发布目录路径相交时要求 `sys_package_publish` 权限。
+fn ensure_publish_permission(
+    request_id: &RequestId,
+    locale: Locale,
+    principal: &Principal,
+    reserved: Option<&[String]>,
+    folder_path: &[String],
+) -> Result<(), ApiError> {
+    let Some(reserved) = reserved else {
+        return Ok(());
+    };
+    if paths_intersect(folder_path, reserved) {
+        require_permission(request_id, locale, principal, ToolCode::SYS_PACKAGE_PUBLISH)?;
+    }
+    Ok(())
+}
+
 fn scope(principal: &Principal) -> WorkspaceScope {
     WorkspaceScope::new(principal.workspace_id())
 }
@@ -893,5 +978,127 @@ mod tests {
     #[test]
     fn encodes_hex_lowercase() {
         assert_eq!(hex_lower(&[0x00, 0x0f, 0xff]), "000fff");
+    }
+
+    fn test_principal(tools: &[&str]) -> Principal {
+        use lingsense_auth::{Subject, ToolCodeSet, UserVisibility};
+
+        let tools = tools
+            .iter()
+            .map(|code| ToolCode::parse((*code).to_owned()).expect("valid tool code"));
+        Principal::new(
+            Subject::User {
+                id: SnowflakeId::from(7),
+                username: "tester".to_owned(),
+                nickname: "测试用户".to_owned(),
+                email: None,
+            },
+            SnowflakeId::from(1),
+            Vec::new(),
+            Vec::new(),
+            ToolCodeSet::from_tools(tools),
+            UserVisibility::all(),
+            false,
+            None,
+            1,
+            SnowflakeId::from(2),
+            "token-hash".to_owned(),
+            i64::MAX,
+        )
+    }
+
+    fn path(segments: &[&str]) -> Vec<String> {
+        segments
+            .iter()
+            .map(|segment| (*segment).to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn detects_reserved_folder_path_intersections() {
+        let reserved = path(&["system", "script"]);
+        let cases = [
+            (path(&["system", "script"]), true),
+            (path(&["System", "Script"]), true),
+            (path(&["system", "script", "demo_echo"]), true),
+            (path(&["system"]), true),
+            (path(&["system", "other"]), false),
+            (path(&["other", "script"]), false),
+            (path(&["system", "scripting"]), false),
+            (Vec::new(), false),
+        ];
+        for (folder, expected) in cases {
+            assert_eq!(paths_intersect(&folder, &reserved), expected, "{folder:?}");
+        }
+    }
+
+    #[test]
+    fn publish_folder_writes_require_publish_permission() {
+        let request_id = RequestId("req-file-guard".to_owned());
+        let locale = Locale::ZhCn;
+        let reserved = path(&["system", "script"]);
+        let file_only = test_principal(&["sys_file_upload"]);
+        let publisher = test_principal(&["sys_file_upload", "sys_package_publish"]);
+
+        for folder in [
+            path(&["system", "script"]),
+            path(&["system", "script", "demo_echo"]),
+            path(&["system"]),
+        ] {
+            let error = ensure_publish_permission(
+                &request_id,
+                locale,
+                &file_only,
+                Some(reserved.as_slice()),
+                &folder,
+            )
+            .expect_err("缺少发布权限应被拒绝");
+            assert_eq!(error.0.code, 403, "{folder:?}");
+            assert_eq!(
+                error
+                    .0
+                    .details
+                    .as_ref()
+                    .and_then(|details| details["tool"].as_str()),
+                Some("sys_package_publish"),
+                "{folder:?}"
+            );
+            assert!(
+                ensure_publish_permission(
+                    &request_id,
+                    locale,
+                    &publisher,
+                    Some(reserved.as_slice()),
+                    &folder,
+                )
+                .is_ok(),
+                "{folder:?}"
+            );
+        }
+
+        for folder in [path(&["other"]), path(&["system", "other"]), Vec::new()] {
+            assert!(
+                ensure_publish_permission(
+                    &request_id,
+                    locale,
+                    &file_only,
+                    Some(reserved.as_slice()),
+                    &folder,
+                )
+                .is_ok(),
+                "{folder:?}"
+            );
+        }
+        assert!(
+            ensure_publish_permission(
+                &request_id,
+                locale,
+                &file_only,
+                None,
+                &path(&["system", "script"]),
+            )
+            .is_ok(),
+            "未启用保护时应放行"
+        );
     }
 }

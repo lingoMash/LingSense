@@ -1,13 +1,15 @@
 //! HTTP 接入层：路由、鉴权、SSE、统一 Invoke API、OpenAPI 与静态资源内嵌。
 //!
-//! 前端直调与 run 通道共用同一套 Schema、权限、限额与审计（PLAN §3.3）。
+//! 前端直调与 run 通道共用同一套 Schema、权限、限额与审计。
 
 pub mod auth;
 pub mod client_ip;
+pub mod crypto;
 pub mod envelope;
 pub mod error;
 pub mod file;
 pub mod health;
+pub mod infra;
 pub mod locale;
 pub mod log;
 pub mod metrics;
@@ -15,8 +17,13 @@ pub mod online;
 pub mod openapi;
 pub mod query;
 pub mod request_id;
+pub mod request_log;
+pub mod script_pages;
 pub mod scripts;
 pub mod system;
+pub mod test_cases;
+pub mod tool_builtin;
+pub mod tools;
 pub mod ui;
 pub mod whitelist;
 
@@ -29,7 +36,7 @@ use axum::routing::{get, post};
 use lingsense_auth::AuthService;
 use lingsense_core::error::ErrorCode;
 use lingsense_mq::Nats;
-use lingsense_rhai::ScriptRuntime;
+use lingsense_rhai::ScriptHost;
 use lingsense_store::{
     BlobClient, Cache, Database, MeilisearchClient, MemgraphClient, QdrantClient,
 };
@@ -56,8 +63,12 @@ pub struct AppState {
     pub graph: Option<MemgraphClient>,
     /// 关键字搜索连接；未启用时为 `None`。
     pub search: Option<MeilisearchClient>,
-    /// 脚本运行时。
-    pub scripts: Arc<ScriptRuntime>,
+    /// 脚本运行时句柄；支持重载替换。
+    pub scripts: Arc<ScriptHost>,
+    /// 内置工具注册表；启动时经注册接口登记并与持久化工具表对账。
+    pub tools: Arc<lingsense_tool::ToolRegistry>,
+    /// 前后端通信加密上下文；`None` 表示未启用。
+    pub crypto: Option<crypto::CryptoContext>,
     /// 认证服务。
     pub auth: Arc<dyn AuthService>,
     /// 免登录 URL 白名单。
@@ -68,6 +79,8 @@ pub struct AppState {
     pub probe_timeout: std::time::Duration,
     /// 单文件上传大小上限（字节）。
     pub max_upload_bytes: u64,
+    /// 发布脚本的保留目录路径段；`None` 表示未启用保护（脚本来自本地目录）。
+    pub script_publish_folder: Option<Vec<String>>,
     /// Prometheus 渲染句柄。
     pub metrics: PrometheusHandle,
 }
@@ -76,6 +89,10 @@ pub struct AppState {
 pub fn router(state: AppState) -> Router {
     let ids = state.database.id_generator();
     let gate = whitelist::Gate::new(state.url_whitelist.clone(), state.auth.clone());
+    let crypto_layer = crypto::LayerState {
+        context: state.crypto.clone(),
+        scripts: Some(state.scripts.clone()),
+    };
     // multipart 边界与字段头需要少量额外空间；超限由上传流与提取器统一返回 413。
     let upload_limit = usize::try_from(state.max_upload_bytes)
         .unwrap_or(usize::MAX)
@@ -88,19 +105,28 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/change-password", post(auth::change_password))
+        .route("/api/v1/crypto/public-key", get(crypto::public_key))
         .route("/api/v1/me", get(auth::me))
         .route("/api/v1/ui/navigation", get(ui::navigation))
         .route("/api/v1/ui/dicts/{code}", get(ui::dict_items))
         .merge(system::router())
+        .merge(tools::router())
         .merge(log::router())
         .merge(online::router())
+        .merge(infra::router())
+        .merge(test_cases::router())
+        .merge(script_pages::router())
         .merge(file::router().layer(DefaultBodyLimit::max(upload_limit)))
         .route("/api/v1/scripts", get(scripts::list))
+        .route("/api/v1/scripts/reload", post(scripts::reload))
         .route("/api/v1/scripts/{id}/invoke", post(scripts::invoke))
+        .route("/api/v1/scripts/{id}/schema", post(scripts::schema))
         .method_not_allowed_fallback(method_not_allowed)
         .fallback(not_found)
         .layer(middleware::from_fn(envelope::layer))
         .layer(middleware::from_fn_with_state(gate, whitelist::layer))
+        .layer(middleware::from_fn(request_log::layer))
+        .layer(middleware::from_fn_with_state(crypto_layer, crypto::layer))
         .layer(middleware::from_fn_with_state(ids, request_id::layer))
         .with_state(state)
 }
