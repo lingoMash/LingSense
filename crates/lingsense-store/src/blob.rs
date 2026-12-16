@@ -108,6 +108,31 @@ impl BlobClient {
         Ok(BlobDownload { size, stream })
     }
 
+    /// 读取整个对象内容；声明大小或实际读取超过 `max_bytes` 时返回错误。
+    pub async fn download_bytes(&self, key: &str, max_bytes: u64) -> Result<Vec<u8>, StoreError> {
+        let download = self.download(key).await?;
+        if download.size > max_bytes {
+            return Err(StoreError::Blob(format!(
+                "object {key} is {} bytes, exceeding limit {max_bytes}",
+                download.size
+            )));
+        }
+        let mut bytes = Vec::with_capacity(usize::try_from(download.size).unwrap_or_default());
+        let mut stream = download.stream;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            if u64::try_from(bytes.len().saturating_add(chunk.len())).unwrap_or(u64::MAX)
+                > max_bytes
+            {
+                return Err(StoreError::Blob(format!(
+                    "object {key} exceeds size limit {max_bytes}"
+                )));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+
     /// 服务端复制对象，用于上传落定后的内容寻址归档。
     pub async fn copy(&self, from: &str, to: &str) -> Result<(), StoreError> {
         self.store

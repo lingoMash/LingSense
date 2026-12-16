@@ -1,37 +1,46 @@
 //! 二进制入口：配置加载、依赖组装、角色划分与 CLI 子命令。
 
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use lingsense_api::AppState;
 use lingsense_api::client_ip::TrustedProxies;
+use lingsense_api::crypto::CryptoContext;
 use lingsense_api::whitelist::UrlWhitelist;
 use lingsense_auth::{
     AuthSettings, DefaultAuthService, RedisSessionStore, hash_password, validate_password,
 };
-use lingsense_core::config::{AppConfig, ModelConfig};
+use lingsense_core::config::{AppConfig, ModelConfig, ScriptsConfig};
 use lingsense_core::id::IdGenerator;
 use lingsense_llm::{ChatModel, OpenAiChatModel, OpenAiModelConfig};
 use lingsense_mq::Nats;
 use lingsense_rhai::{ScriptLimits, ScriptRuntime, ScriptRuntimeConfig};
 use lingsense_store::{
-    BlobClient, Cache, Database, MeilisearchClient, MemgraphClient, PgScriptKv, QdrantClient,
-    RedisOps, SysDepartmentRepository, SysParameterRepository, SysUserRepository, WorkspaceScope,
+    BlobClient, Cache, Database, FileLibraryScriptSource, MeilisearchClient, MemgraphClient,
+    PgScriptKv, QdrantClient, RedisOps, SysDepartmentRepository, SysParameterRepository,
+    SysToolInput, SysToolRepository, SysUserRepository, TOOL_SOURCE_BUILTIN, WorkspaceScope,
 };
+use lingsense_tool::ToolRegistry;
 use serde::Deserialize;
 
 mod spike;
 
-/// 配置目录，相对当前工作目录。
-const CONFIG_DIR: &str = "config";
+/// 单一配置文件，相对当前工作目录。
+const CONFIG_FILE: &str = "config/config.toml";
+/// 环境变量文件，相对当前工作目录；不存在时忽略。
+const ENV_FILE: &str = ".env";
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    init_tracing();
+    let env_file = load_env()?;
     let config = load_config()?;
+    init_tracing(&config.log.level);
+    if let Some(path) = env_file {
+        tracing::info!(path = %path.display(), "environment variables loaded from .env");
+    }
 
     tracing::info!(bind = %config.server.bind, "starting LingSense");
 
@@ -75,6 +84,11 @@ async fn main() -> Result<()> {
     bootstrap_admin(&database)
         .await
         .context("failed to bootstrap the super administrator")?;
+    // 内置工具经进程内注册接口登记；启动对账把定义写入 sys_tools 并停用已下线项。
+    let tools = Arc::new(ToolRegistry::new());
+    lingsense_api::tool_builtin::register_builtin_tools(&tools)
+        .context("failed to register built-in tools")?;
+    reconcile_builtin_tools(&database, &tools).await?;
     let sessions = Arc::new(RedisSessionStore::new(redis));
     let auth: Arc<dyn lingsense_auth::AuthService> = Arc::new(DefaultAuthService::new(
         database.clone(),
@@ -167,21 +181,60 @@ async fn main() -> Result<()> {
         max_operations: config.scripts.max_operations,
         ..ScriptLimits::default()
     };
-    let script_config = ScriptRuntimeConfig::new(
-        Path::new(&config.scripts.dir),
-        WorkspaceScope::bootstrap().workspace_id(),
-        ids,
-        script_limits,
-    )
+    let script_workspace = WorkspaceScope::bootstrap().workspace_id();
+    let script_config = match config.scripts.source.trim() {
+        "file_library" => ScriptRuntimeConfig::from_source(
+            Arc::new(FileLibraryScriptSource::new(
+                database.clone(),
+                blob.clone(),
+                script_workspace,
+                &config.scripts.file_folder,
+                tokio::runtime::Handle::current(),
+            )),
+            script_workspace,
+            ids,
+            script_limits,
+        ),
+        _ => ScriptRuntimeConfig::new(
+            Path::new(&config.scripts.dir),
+            script_workspace,
+            ids,
+            script_limits,
+        ),
+    }
     .with_kv(Arc::new(PgScriptKv::new(
         database.clone(),
         tokio::runtime::Handle::current(),
     )));
     // 系统脚本在启动时装配菜单/页面，可能调用同步 Host API，因此放到阻塞线程池。
-    let scripts = tokio::task::spawn_blocking(move || ScriptRuntime::load(script_config))
+    let load_config = script_config.clone();
+    let scripts = tokio::task::spawn_blocking(move || ScriptRuntime::load(load_config))
         .await
         .context("script loading task failed")?
         .context("failed to load Rhai scripts")?;
+
+    let crypto = if config.crypto.sm2_private_key.trim().is_empty() {
+        tracing::info!("communication encryption disabled; crypto.sm2_private_key is empty");
+        if !config.crypto.required_paths.is_empty() {
+            tracing::warn!(
+                required_paths = ?config.crypto.required_paths,
+                "crypto.required_paths ignored because communication encryption is disabled"
+            );
+        }
+        None
+    } else {
+        let context = CryptoContext::from_private_hex(&config.crypto.sm2_private_key)
+            .map_err(|error| anyhow::anyhow!("crypto.sm2_private_key is invalid: {error}"))?
+            .with_required_paths(config.crypto.required_paths.clone());
+        tracing::info!("communication encryption enabled (sm2+sm4+sm3)");
+        if !config.crypto.required_paths.is_empty() {
+            tracing::info!(
+                required_paths = ?config.crypto.required_paths,
+                "encrypted transport required for configured paths"
+            );
+        }
+        Some(context)
+    };
 
     let state = AppState {
         database,
@@ -191,7 +244,9 @@ async fn main() -> Result<()> {
         vector,
         graph,
         search,
-        scripts: Arc::new(scripts),
+        scripts: Arc::new(lingsense_rhai::ScriptHost::new(script_config, scripts)),
+        tools,
+        crypto,
         auth: auth.clone(),
         url_whitelist,
         trusted_proxies,
@@ -222,6 +277,37 @@ async fn main() -> Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await
     .context("HTTP server exited with an error")?;
+    Ok(())
+}
+
+/// 把内置工具注册表对账到持久化工具表：补登缺失项、同步定义变更、停用已下线项。
+async fn reconcile_builtin_tools(database: &Database, registry: &ToolRegistry) -> Result<()> {
+    let scope = WorkspaceScope::bootstrap();
+    let definitions: Vec<SysToolInput> = registry
+        .list()
+        .into_iter()
+        .map(|definition| SysToolInput {
+            code: definition.id,
+            name: definition.name,
+            name_en: definition.name_en,
+            description: definition.description,
+            description_en: definition.description_en,
+            parameters: definition.parameters,
+            source: TOOL_SOURCE_BUILTIN.to_owned(),
+        })
+        .collect();
+    let summary = SysToolRepository::new(database, &scope)
+        .reconcile_builtin(&definitions)
+        .await
+        .context("failed to reconcile built-in tools")?;
+    if summary.registered > 0 || summary.updated > 0 || summary.disabled > 0 {
+        tracing::info!(
+            registered = summary.registered,
+            updated = summary.updated,
+            disabled = summary.disabled,
+            "built-in tools reconciled"
+        );
+    }
     Ok(())
 }
 
@@ -282,32 +368,33 @@ async fn bootstrap_admin(database: &Database) -> Result<()> {
     Ok(())
 }
 
-/// 初始化 JSON 结构化日志。
-fn init_tracing() {
+/// 初始化 JSON 结构化日志：级别来自 `log.level`（可被 `LOG_LEVEL` 覆盖）。
+fn init_tracing(level: &str) {
     use tracing_subscriber::EnvFilter;
 
+    let filter = EnvFilter::new(level.trim().to_ascii_lowercase());
     tracing_subscriber::fmt()
         .json()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
+        .with_env_filter(filter)
         .init();
 }
 
-/// 按「默认文件 → 本地文件 → 环境变量」加载配置（PLAN §10）。
-fn load_config() -> Result<AppConfig> {
-    let dir = Path::new(CONFIG_DIR);
-    let default_file = dir.join("default.toml");
-    let mut table = read_table(&default_file)
-        .with_context(|| format!("failed to read {}", default_file.display()))?;
-
-    let local_file = dir.join("local.toml");
-    if local_file.is_file() {
-        let local = read_table(&local_file)
-            .with_context(|| format!("failed to read {}", local_file.display()))?;
-        merge(&mut table, local);
+/// 加载工作目录下的 `.env` 文件；不存在时返回 `None`，解析失败时启动失败。
+///
+/// 已存在的进程环境变量优先，`.env` 只补充未设置的变量。
+fn load_env() -> Result<Option<PathBuf>> {
+    let path = Path::new(ENV_FILE);
+    match dotenvy::from_path(path) {
+        Ok(()) => Ok(Some(path.to_path_buf())),
+        Err(error) if error.not_found() => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("failed to load {}", path.display())),
     }
+}
 
+/// 按「单一配置文件 → 环境变量（`.env` 与进程环境变量，后者优先）」加载配置。
+fn load_config() -> Result<AppConfig> {
+    let file = Path::new(CONFIG_FILE);
+    let table = read_table(file).with_context(|| format!("failed to read {}", file.display()))?;
     let mut config = AppConfig::deserialize(toml::Value::Table(table))
         .context("failed to parse config; check field names and types")?;
     apply_env(&mut config)?;
@@ -321,42 +408,47 @@ fn read_table(path: &Path) -> Result<toml::Table> {
     toml::from_str(&text).map_err(Into::into)
 }
 
-/// 递归合并配置表，后者覆盖前者。
-fn merge(base: &mut toml::Table, overlay: toml::Table) {
-    for (key, value) in overlay {
-        match value {
-            toml::Value::Table(overlay_table) => {
-                if let Some(toml::Value::Table(base_table)) = base.get_mut(&key) {
-                    merge(base_table, overlay_table);
-                    continue;
-                }
-                base.insert(key, toml::Value::Table(overlay_table));
-            }
-            other => {
-                base.insert(key, other);
-            }
-        }
-    }
+/// 逗号分隔的环境变量拆分为去空白的非空条目。
+fn comma_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
-/// 环境变量优先级最高；凭据只从本地配置或环境注入，不写入默认配置。
+/// 环境变量优先级最高（可由 `.env` 提供）；凭据只从环境注入，不写入配置文件。
 fn apply_env(config: &mut AppConfig) -> Result<()> {
+    if let Ok(value) = std::env::var("LOG_LEVEL") {
+        config.log.level = value;
+    }
+    if let Ok(value) = std::env::var("CRYPTO_SM2_PRIVATE_KEY") {
+        config.crypto.sm2_private_key = value;
+    }
+    if let Ok(value) = std::env::var("CRYPTO_REQUIRED_PATHS") {
+        config.crypto.required_paths = comma_list(&value);
+    }
     if let Ok(value) = std::env::var("BIND_ADDR") {
         config.server.bind = value;
     }
+    if let Ok(value) = std::env::var("PROBE_TIMEOUT_MS") {
+        config.server.probe_timeout_ms =
+            value.parse().context("PROBE_TIMEOUT_MS must be a number")?;
+    }
     if let Ok(value) = std::env::var("TRUSTED_PROXIES") {
-        config.server.trusted_proxies = value
-            .split(',')
-            .map(str::trim)
-            .filter(|entry| !entry.is_empty())
-            .map(str::to_owned)
-            .collect();
+        config.server.trusted_proxies = comma_list(&value);
     }
     if let Ok(value) = std::env::var("ID_NODE_ID") {
         config.id.node_id = value.parse().context("ID_NODE_ID must be a number")?;
     }
     if let Ok(value) = std::env::var("DATABASE_URL") {
         config.database.url = value;
+    }
+    if let Ok(value) = std::env::var("DATABASE_MAX_CONNECTIONS") {
+        config.database.max_connections = value
+            .parse()
+            .context("DATABASE_MAX_CONNECTIONS must be a number")?;
     }
     if let Ok(value) = std::env::var("REDIS_URL") {
         config.redis.url = value;
@@ -368,6 +460,9 @@ fn apply_env(config: &mut AppConfig) -> Result<()> {
     }
     if let Ok(value) = std::env::var("NATS_URL") {
         config.nats.url = value;
+    }
+    if let Ok(value) = std::env::var("NATS_STREAM") {
+        config.nats.stream = value;
     }
     if let Ok(value) = std::env::var("S3_ENDPOINT") {
         config.blob.endpoint = value;
@@ -455,6 +550,12 @@ fn apply_env(config: &mut AppConfig) -> Result<()> {
     if let Ok(value) = std::env::var("MODEL_TIMEOUT_MS") {
         config.model.timeout_ms = value.parse().context("MODEL_TIMEOUT_MS must be a number")?;
     }
+    if let Ok(value) = std::env::var("SCRIPTS_SOURCE") {
+        config.scripts.source = value;
+    }
+    if let Ok(value) = std::env::var("SCRIPTS_FILE_FOLDER") {
+        config.scripts.file_folder = value;
+    }
     if let Ok(value) = std::env::var("SCRIPTS_DIR") {
         config.scripts.dir = value;
     }
@@ -488,47 +589,110 @@ fn apply_env(config: &mut AppConfig) -> Result<()> {
             .parse()
             .context("AUTH_LOGIN_FAILURE_WINDOW_MINUTES must be a number")?;
     }
+    if let Ok(value) = std::env::var("AUTH_URL_WHITELIST") {
+        config.auth.url_whitelist = comma_list(&value);
+    }
     Ok(())
+}
+
+/// 合法的日志级别名称，与 `tracing_subscriber::EnvFilter` 保持一致。
+const LOG_LEVELS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "off"];
+
+/// 日志级别是否合法（忽略大小写与首尾空白）。
+fn valid_log_level(level: &str) -> bool {
+    LOG_LEVELS.contains(&level.trim().to_ascii_lowercase().as_str())
 }
 
 /// 启动前校验必填项，缺一不可。
 fn validate(config: &AppConfig) -> Result<()> {
+    if !valid_log_level(&config.log.level) {
+        bail!(
+            "log.level is invalid: {} (expected trace / debug / info / warn / error / off)",
+            config.log.level
+        );
+    }
+    if !config.crypto.sm2_private_key.trim().is_empty()
+        && let Err(error) = CryptoContext::from_private_hex(&config.crypto.sm2_private_key)
+    {
+        bail!("crypto.sm2_private_key is invalid: {error}");
+    }
     if config.database.url.is_empty() {
-        bail!("database.url is empty: set config/default.toml or DATABASE_URL");
+        bail!("database.url is empty: set config/config.toml or DATABASE_URL");
     }
     if config.redis.url.is_empty() {
-        bail!("redis.url is empty: set config/default.toml or REDIS_URL");
+        bail!("redis.url is empty: set config/config.toml or REDIS_URL");
     }
     if config.nats.url.is_empty() {
-        bail!("nats.url is empty: set config/default.toml or NATS_URL");
+        bail!("nats.url is empty: set config/config.toml or NATS_URL");
     }
     if config.blob.endpoint.is_empty() {
-        bail!("blob.endpoint is empty: set config/default.toml or S3_ENDPOINT");
+        bail!("blob.endpoint is empty: set config/config.toml or S3_ENDPOINT");
     }
     if config.blob.bucket.is_empty() {
-        bail!("blob.bucket is empty: set config/default.toml or S3_BUCKET");
+        bail!("blob.bucket is empty: set config/config.toml or S3_BUCKET");
     }
     if config.blob.access_key.is_empty() || config.blob.secret_key.is_empty() {
         bail!(
-            "blob.access_key / blob.secret_key are empty: set config/local.toml or S3_ACCESS_KEY / S3_SECRET_KEY"
+            "blob.access_key / blob.secret_key are empty: set S3_ACCESS_KEY / S3_SECRET_KEY in .env or environment"
         );
     }
     if config.blob.max_upload_bytes == 0 {
         bail!("blob.max_upload_bytes must be greater than 0");
     }
     if config.vector.enabled && config.vector.url.trim().is_empty() {
-        bail!("vector.url is empty: set config/default.toml or QDRANT_URL");
+        bail!("vector.url is empty: set config/config.toml or QDRANT_URL");
     }
     if config.graph.enabled && config.graph.url.trim().is_empty() {
-        bail!("graph.url is empty: set config/default.toml or MEMGRAPH_URL");
+        bail!("graph.url is empty: set config/config.toml or MEMGRAPH_URL");
     }
     if config.search.enabled && config.search.url.trim().is_empty() {
-        bail!("search.url is empty: set config/default.toml or MEILISEARCH_URL");
+        bail!("search.url is empty: set config/config.toml or MEILISEARCH_URL");
     }
-    if config.scripts.dir.trim().is_empty() {
-        bail!("scripts.dir is empty: set config/default.toml or SCRIPTS_DIR");
+    validate_scripts(&config.scripts)?;
+    Ok(())
+}
+
+/// 校验脚本来源与路径配置。
+fn validate_scripts(scripts: &ScriptsConfig) -> Result<()> {
+    let source = scripts.source.trim();
+    if !valid_script_source(source) {
+        bail!(
+            "scripts.source is invalid: {} (expected dir or file_library)",
+            scripts.source
+        );
+    }
+    if source == "dir" {
+        if scripts.dir.trim().is_empty() {
+            bail!("scripts.dir is empty: set config/config.toml or SCRIPTS_DIR");
+        }
+    } else if !valid_file_folder(&scripts.file_folder) {
+        bail!(
+            "scripts.file_folder is invalid: {} (expected `/`-separated folder names such as system/script)",
+            scripts.file_folder
+        );
     }
     Ok(())
+}
+
+/// 脚本来源是否合法。
+fn valid_script_source(source: &str) -> bool {
+    matches!(source.trim(), "dir" | "file_library")
+}
+
+/// 发布目录路径是否合法：按 `/` 分段的目录名，非空、无控制字符、不超过 120 字符。
+fn valid_file_folder(folder: &str) -> bool {
+    let folder = folder.trim();
+    if folder.is_empty() || folder.contains('\\') {
+        return false;
+    }
+    folder.split('/').all(|segment| {
+        !segment.is_empty()
+            && segment == segment.trim()
+            && segment != "."
+            && segment != ".."
+            && segment.chars().count() <= 120
+            && !segment.chars().any(char::is_control)
+    })
 }
 
 /// 按配置构造模型客户端；未配置密钥或供应商不支持时返回 `None`。
@@ -583,4 +747,80 @@ async fn shutdown_signal() {
     }
 
     tracing::info!("shutdown signal received, starting graceful shutdown");
+}
+
+#[cfg(test)]
+mod tests {
+    use lingsense_core::config::ScriptsConfig;
+
+    use super::{valid_file_folder, valid_log_level, valid_script_source, validate_scripts};
+
+    #[test]
+    fn accepts_only_known_log_levels() {
+        let cases = [
+            ("trace", true),
+            ("debug", true),
+            ("INFO", true),
+            (" warn ", true),
+            ("error", true),
+            ("off", true),
+            ("verbose", false),
+            ("", false),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!(valid_log_level(input), expected, "用例：{input}");
+        }
+    }
+
+    #[test]
+    fn validates_script_sources_and_folder_paths() {
+        for source in ["dir", "file_library", " file_library "] {
+            assert!(valid_script_source(source), "source: {source}");
+        }
+        for source in ["", "blob", "files", "file-library"] {
+            assert!(!valid_script_source(source), "source: {source}");
+        }
+        for path in ["system/script", "a/b/c", "脚本目录/发布"] {
+            assert!(valid_file_folder(path), "path: {path}");
+        }
+        for path in [
+            "",
+            "/system",
+            "system/",
+            "system//script",
+            "system/../script",
+            "system/./script",
+            "system\\script",
+            " system / script",
+        ] {
+            assert!(!valid_file_folder(path), "path: {path}");
+        }
+    }
+
+    #[test]
+    fn validate_scripts_enforces_source_rules() {
+        let mut config = ScriptsConfig::default();
+        assert!(validate_scripts(&config).is_ok());
+
+        config.source = "file_library".to_owned();
+        assert!(validate_scripts(&config).is_ok());
+        config.file_folder = "system//script".to_owned();
+        assert!(validate_scripts(&config).is_err());
+
+        config.file_folder = "system/script".to_owned();
+        config.dir = String::new();
+        assert!(
+            validate_scripts(&config).is_ok(),
+            "file_library 不要求 scripts.dir"
+        );
+
+        config.source = "blob".to_owned();
+        assert!(validate_scripts(&config).is_err());
+        config.source = "dir".to_owned();
+        assert!(
+            validate_scripts(&config).is_err(),
+            "dir 来源要求 scripts.dir 非空"
+        );
+    }
 }

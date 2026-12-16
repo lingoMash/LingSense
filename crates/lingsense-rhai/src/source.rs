@@ -40,6 +40,7 @@ impl ScriptPackageSource for FsScriptSource {
             let source = source_text(&directory, &manifest)?;
             snapshots.push(ScriptPackageSnapshot {
                 label: directory.display().to_string(),
+                expected_id: None,
                 manifest,
                 source,
             });

@@ -6,8 +6,10 @@
 /// 单个脚本包的来源快照。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScriptPackageSnapshot {
-    /// 来源侧包标识（目录来源为包目录路径，文件库来源为脚本目录名），用于错误定位。
+    /// 来源侧包标识（目录来源为包目录路径，文件库来源为脚本目录路径），用于错误定位。
     pub label: String,
+    /// 来源要求的脚本 ID（文件库来源为发布目录名）；设置时清单 `id` 必须与之相等。
+    pub expected_id: Option<String>,
     /// 清单（`manifest.toml`）文本。
     pub manifest: String,
     /// 脚本源码文本。

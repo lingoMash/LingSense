@@ -100,6 +100,17 @@ impl ScriptRuntime {
         for snapshot in &snapshots {
             let manifest_path = Path::new(&snapshot.label).join(MANIFEST_FILE);
             let manifest = ScriptManifest::parse(&manifest_path, &snapshot.manifest)?;
+            if let Some(expected_id) = &snapshot.expected_id
+                && manifest.id != *expected_id
+            {
+                return Err(ScriptError::Manifest {
+                    path: manifest_path,
+                    message: format!(
+                        "script id `{}` does not match its source folder `{expected_id}`",
+                        manifest.id
+                    ),
+                });
+            }
             manifest
                 .validate()
                 .map_err(|message| ScriptError::Manifest {

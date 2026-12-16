@@ -81,6 +81,28 @@ pub struct FileWrite {
     pub content_reused: bool,
 }
 
+/// 脚本发布目录中的单个文件元数据。
+#[derive(Debug, Clone)]
+pub struct SysScriptFile {
+    /// 上传时的原始文件名。
+    pub original_name: String,
+    /// 对象存储键。
+    pub object_key: String,
+    /// 字节数。
+    pub size_bytes: i64,
+}
+
+/// 文件库脚本发布目录快照：一个脚本目录及其每个文件名的最新记录。
+#[derive(Debug, Clone)]
+pub struct SysScriptFolder {
+    /// 脚本目录 ID。
+    pub folder_id: SnowflakeId,
+    /// 脚本目录名称（即发布目录约定的脚本 ID）。
+    pub name: String,
+    /// 每个文件名的最新文件元数据，按文件名排序。
+    pub files: Vec<SysScriptFile>,
+}
+
 /// 文件库数据访问。
 pub struct SysFileRepository<'a> {
     inner: Repository<'a>,
@@ -348,6 +370,96 @@ impl<'a> SysFileRepository<'a> {
         Ok(row.map(SysFile::from))
     }
 
+    /// 读取文件库脚本发布目录快照。
+    ///
+    /// 在单个只读事务内按路径段解析发布根目录，列出其直接子目录，并为每个脚本目录
+    /// 取每个文件名的最新记录（`created_at` 降序、`id` 降序）。
+    pub async fn script_folder_snapshot(
+        &self,
+        folder_path: &[String],
+    ) -> Result<Vec<SysScriptFolder>, StoreError> {
+        let workspace_id = self.inner.scope().workspace_id();
+        let mut tx = self.inner.pool().begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        let mut parent_id: Option<i64> = None;
+        for segment in folder_path {
+            let folder_id: Option<i64> = sqlx::query_scalar(
+                "SELECT id FROM sys_file_folders
+                 WHERE workspace_id = $1
+                   AND parent_id IS NOT DISTINCT FROM $2
+                   AND lower(name) = lower($3)
+                 LIMIT 1",
+            )
+            .bind(workspace_id.as_i64())
+            .bind(parent_id)
+            .bind(segment)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(folder_id) = folder_id else {
+                return Err(StoreError::Invalid(format!(
+                    "script folder `{}` does not exist in file library",
+                    folder_path.join("/")
+                )));
+            };
+            parent_id = Some(folder_id);
+        }
+        let root_id = parent_id.ok_or_else(|| {
+            StoreError::Invalid("script folder path must not be empty".to_owned())
+        })?;
+        let folders = sqlx::query_as::<_, ScriptFolderRow>(
+            "SELECT id, name FROM sys_file_folders
+             WHERE workspace_id = $1 AND parent_id = $2
+             ORDER BY lower(name), id",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(root_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        if folders.is_empty() {
+            return Err(StoreError::Invalid(format!(
+                "script folder `{}` contains no script directories",
+                folder_path.join("/")
+            )));
+        }
+        let mut snapshot = Vec::with_capacity(folders.len());
+        for folder in folders {
+            let files = sqlx::query_as::<_, ScriptFileRow>(
+                "SELECT original_name, object_key, size_bytes
+                 FROM (
+                     SELECT original_name, object_key, size_bytes,
+                            row_number() OVER (
+                                PARTITION BY original_name
+                                ORDER BY created_at DESC, id DESC
+                            ) AS rn
+                     FROM sys_files
+                     WHERE workspace_id = $1 AND folder_id = $2
+                 ) AS latest
+                 WHERE rn = 1
+                 ORDER BY original_name",
+            )
+            .bind(workspace_id.as_i64())
+            .bind(folder.id)
+            .fetch_all(&mut *tx)
+            .await?;
+            snapshot.push(SysScriptFolder {
+                folder_id: SnowflakeId::from(folder.id),
+                name: folder.name,
+                files: files
+                    .into_iter()
+                    .map(|file| SysScriptFile {
+                        original_name: file.original_name,
+                        object_key: file.object_key,
+                        size_bytes: file.size_bytes,
+                    })
+                    .collect(),
+            });
+        }
+        tx.commit().await?;
+        Ok(snapshot)
+    }
+
     /// 在目标目录新建文件记录；同工作区同 hash 的增删在事务内串行化。
     ///
     /// `ensure_object` 在事务持有 hash 级咨询锁期间调用，收到工作区是否已有同 hash
@@ -520,6 +632,21 @@ impl From<SysFileFolderRow> for SysFileFolder {
             updated_at: row.updated_at,
         }
     }
+}
+
+/// `sys_file_folders` 行映射（脚本发布目录快照）。
+#[derive(sqlx::FromRow)]
+struct ScriptFolderRow {
+    id: i64,
+    name: String,
+}
+
+/// `sys_files` 行映射（脚本发布目录快照）。
+#[derive(sqlx::FromRow)]
+struct ScriptFileRow {
+    original_name: String,
+    object_key: String,
+    size_bytes: i64,
 }
 
 /// `sys_files` 行映射，含上传者昵称。

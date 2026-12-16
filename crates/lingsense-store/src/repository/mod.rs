@@ -1,7 +1,7 @@
 //! Repository 基座：持有连接池与不可变范围条件。
 //!
 //! 原始连接池只在数据访问层内部可见；workspace 级查询只能经带
-//! [`WorkspaceScope`] 的 Repository 发起（PLAN §6、AGENTS 02-permissions）。
+//! [`WorkspaceScope`] 的 Repository 发起（AGENTS 02-permissions）。
 
 mod audit;
 mod audit_fields;
@@ -14,6 +14,8 @@ mod menu;
 mod param;
 mod position;
 mod role;
+mod script_page;
+mod tool;
 mod usage;
 mod user;
 mod workspace;
@@ -22,7 +24,10 @@ pub use audit::{SysAuditEntry, SysAuditFilter, SysAuditLog, SysAuditRepository};
 pub use audit_fields::AuditFields;
 pub use dept::{SysDepartment, SysDepartmentInput, SysDepartmentRepository};
 pub use dict::{SysDictItem, SysDictItemInput, SysDictRepository, SysDictType, SysDictTypeInput};
-pub use file::{FileWrite, SysFile, SysFileFolder, SysFileInput, SysFileRepository};
+pub use file::{
+    FileWrite, SysFile, SysFileFolder, SysFileInput, SysFileRepository, SysScriptFile,
+    SysScriptFolder,
+};
 pub use kv::SysToolKvRepository;
 pub use login_log::{SysLoginLog, SysLoginLogEntry, SysLoginLogFilter, SysLoginLogRepository};
 pub use menu::{SysMenu, SysMenuInput, SysMenuRepository};
@@ -31,6 +36,15 @@ pub use position::{SysPosition, SysPositionInput, SysPositionRepository};
 pub use role::{
     RoleQueryScope, RoleVisibilityFilter, SysRole, SysRoleDetail, SysRoleGrant, SysRoleInput,
     SysRoleRef, SysRoleRepository,
+};
+pub use script_page::{
+    SCRIPT_PAGE_COMPONENT, SCRIPT_PAGE_STATUS_OFFLINE, SCRIPT_PAGE_STATUS_PUBLISHED, SysScriptPage,
+    SysScriptPageBinding, SysScriptPageCreate, SysScriptPageDetail, SysScriptPagePermission,
+    SysScriptPageRepository, SysScriptPageUpdate,
+};
+pub use tool::{
+    SysTool, SysToolGroupStat, SysToolInput, SysToolReconcile, SysToolRepository,
+    TOOL_SOURCE_BUILTIN, TOOL_SOURCE_MANUAL, TOOL_STATUS_ACTIVE, TOOL_STATUS_DISABLED,
 };
 pub use usage::{SysUsageRecordInput, SysUsageRepository};
 pub use user::{

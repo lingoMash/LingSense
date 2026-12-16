@@ -78,6 +78,31 @@ async fn uploads_downloads_copies_and_deletes_objects() {
 
 #[tokio::test]
 #[ignore = "需要本地 MinIO 与访问凭据"]
+async fn download_bytes_enforces_size_limit() {
+    let client = client().await;
+    let pending = pending_object_key(WORKSPACE, SnowflakeId::from_raw(9_000_000_003));
+    let payload = b"limited".to_vec();
+    let mut writer = client.writer(&pending).await.expect("打开上传失败");
+    writer.write(&payload).await.expect("写入内容失败");
+    writer.finish().await.expect("完成上传失败");
+
+    assert_eq!(
+        client
+            .download_bytes(&pending, 64)
+            .await
+            .expect("读取对象失败"),
+        payload
+    );
+    let error = client
+        .download_bytes(&pending, 2)
+        .await
+        .expect_err("超出上限应失败");
+    assert!(error.to_string().contains("exceeding limit"), "{error}");
+    client.delete(&pending).await.expect("删除对象失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 MinIO 与访问凭据"]
 async fn uploads_empty_objects() {
     let client = client().await;
     let pending = pending_object_key(WORKSPACE, SnowflakeId::from_raw(9_000_000_002));

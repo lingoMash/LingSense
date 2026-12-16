@@ -1,6 +1,7 @@
-//! 应用配置 schema：配置文件与环境变量最终都归一到 [`AppConfig`]。
+//! 应用配置 schema：单一配置文件与环境变量最终都归一到 [`AppConfig`]。
 //!
-//! 本模块只描述配置结构，不读文件也不读环境变量；加载与覆盖顺序由二进制入口负责。
+//! 本模块只描述配置结构，不读文件也不读环境变量；加载与覆盖顺序由二进制入口负责：
+//! `config/config.toml` → `.env` → 进程环境变量，后者覆盖前者。
 
 use serde::Deserialize;
 
@@ -8,6 +9,10 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AppConfig {
+    /// 日志配置。
+    pub log: LogConfig,
+    /// 前后端通信加密配置。
+    pub crypto: CryptoConfig,
     /// HTTP 服务配置。
     pub server: ServerConfig,
     /// 雪花 ID 配置。
@@ -32,6 +37,55 @@ pub struct AppConfig {
     pub scripts: ScriptsConfig,
     /// 认证与会话配置。
     pub auth: AuthConfig,
+}
+
+/// 日志配置。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LogConfig {
+    /// 日志级别：`trace` / `debug` / `info` / `warn` / `error` / `off`；
+    /// `LOG_LEVEL` 环境变量设置后优先。
+    pub level: String,
+}
+
+impl Default for LogConfig {
+    fn default() -> Self {
+        Self {
+            level: "info".to_owned(),
+        }
+    }
+}
+
+/// 前后端通信加密配置。
+///
+/// 加密范围与格式见 `lingsense-api` 的 `crypto` 模块：前端用 SM2 公钥包裹随机 SM4 密钥、
+/// 用 SM4-CBC 加密 JSON 正文并附 SM3 摘要，通过 `X-Encrypted` / `X-Encrypted-Key` 头标注。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CryptoConfig {
+    /// SM2 私钥（64 位十六进制，32 字节标量）；为空时不启用通信加密。
+    pub sm2_private_key: String,
+    /// 强制加密的接口路径模式（`*` 匹配任意字符序列）；命中且未带合法加密头的请求会被拒绝。
+    /// 仅在配置了 `sm2_private_key`（启用通信加密）时生效。
+    pub required_paths: Vec<String>,
+}
+
+impl Default for CryptoConfig {
+    fn default() -> Self {
+        Self {
+            sm2_private_key: String::new(),
+            // 用户管理与脚本管理接口默认强制加密传输；
+            // 脚本业务接口（invoke/schema）是否强制由脚本清单 require_encryption 开关决定。
+            required_paths: vec![
+                "/api/v1/system/users".to_owned(),
+                "/api/v1/system/users/*".to_owned(),
+                "/api/v1/scripts".to_owned(),
+                "/api/v1/scripts/reload".to_owned(),
+                "/api/v1/script-pages".to_owned(),
+                "/api/v1/script-pages/*".to_owned(),
+            ],
+        }
+    }
 }
 
 /// HTTP 服务配置。
@@ -132,9 +186,9 @@ pub struct BlobConfig {
     pub endpoint: String,
     /// 私有桶名称；生产环境由 `S3_BUCKET` 注入。
     pub bucket: String,
-    /// 访问密钥（Access Key）；只能由 `config/local.toml` 或 `S3_ACCESS_KEY` 注入。
+    /// 访问密钥（Access Key）；只能由 `.env` 或 `S3_ACCESS_KEY` 注入。
     pub access_key: String,
-    /// 密钥（Secret Key）；只能由 `config/local.toml` 或 `S3_SECRET_KEY` 注入。
+    /// 密钥（Secret Key）；只能由 `.env` 或 `S3_SECRET_KEY` 注入。
     pub secret_key: String,
     /// 单文件上传大小上限（字节）；默认 50 MiB。
     pub max_upload_bytes: u64,
@@ -241,7 +295,7 @@ pub struct ModelConfig {
     pub provider: String,
     /// OpenAI 兼容 base URL。
     pub base_url: String,
-    /// 访问密钥；只能由 `config/local.toml` 或 `MODEL_API_KEY` 注入。
+    /// 访问密钥；只能由 `.env` 或 `MODEL_API_KEY` 注入。
     pub api_key: String,
     /// 模型名。
     pub name: String,
@@ -265,7 +319,11 @@ impl Default for ModelConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ScriptsConfig {
-    /// 脚本根目录；相对当前工作目录。
+    /// 脚本来源：`dir`（本地目录，调试用）或 `file_library`（文件库发布目录）。
+    pub source: String,
+    /// 文件库来源的发布目录路径，按 `/` 分段；仅 `source = "file_library"` 生效。
+    pub file_folder: String,
+    /// 脚本根目录；相对当前工作目录；仅 `source = "dir"` 生效。
     pub dir: String,
     /// 单次调用默认超时（毫秒）。
     pub timeout_ms: u64,
@@ -276,6 +334,8 @@ pub struct ScriptsConfig {
 impl Default for ScriptsConfig {
     fn default() -> Self {
         Self {
+            source: "dir".to_owned(),
+            file_folder: "system/script".to_owned(),
             dir: "scripts".to_owned(),
             timeout_ms: 5_000,
             max_operations: 200_000,
@@ -306,7 +366,10 @@ impl Default for AuthConfig {
             remember_ttl_days: 30,
             login_max_failures: 5,
             login_failure_window_minutes: 15,
-            url_whitelist: vec!["/api/v1/auth/login".to_owned()],
+            url_whitelist: vec![
+                "/api/v1/auth/login".to_owned(),
+                "/api/v1/crypto/public-key".to_owned(),
+            ],
         }
     }
 }

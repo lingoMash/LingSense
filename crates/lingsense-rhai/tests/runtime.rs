@@ -236,11 +236,13 @@ async fn memory_source_matches_directory_source() {
     let snapshots = vec![
         ScriptPackageSnapshot {
             label: "snapshot/demo_echo".to_owned(),
+            expected_id: None,
             manifest: SNAPSHOT_ECHO_MANIFEST.to_owned(),
             source: SNAPSHOT_ECHO_SOURCE.to_owned(),
         },
         ScriptPackageSnapshot {
             label: "snapshot/demo_caller".to_owned(),
+            expected_id: None,
             manifest: SNAPSHOT_CALLER_MANIFEST.to_owned(),
             source: SNAPSHOT_CALLER_SOURCE.to_owned(),
         },
@@ -291,6 +293,7 @@ async fn script_host_reloads_from_source_and_keeps_old_runtime_on_error() {
     let package = |source: &str| {
         vec![ScriptPackageSnapshot {
             label: "memory/demo_echo".to_owned(),
+            expected_id: None,
             manifest: SNAPSHOT_ECHO_MANIFEST.to_owned(),
             source: source.to_owned(),
         }]
@@ -324,6 +327,7 @@ async fn script_host_reloads_from_source_and_keeps_old_runtime_on_error() {
 
     source.replace(vec![ScriptPackageSnapshot {
         label: "memory/demo_echo".to_owned(),
+        expected_id: None,
         manifest: "kind = \"script\"\nid = \"demo_echo\"\n".to_owned(),
         source: String::new(),
     }]);
@@ -338,6 +342,64 @@ async fn script_host_reloads_from_source_and_keeps_old_runtime_on_error() {
         .await
         .expect("old runtime must be retained");
     assert_eq!(retained.result["version"], 2);
+}
+
+#[test]
+fn rejects_package_id_that_does_not_match_expected_id() {
+    let snapshots = vec![ScriptPackageSnapshot {
+        label: "system/script/wrong_folder".to_owned(),
+        expected_id: Some("wrong_folder".to_owned()),
+        manifest: SNAPSHOT_ECHO_MANIFEST.to_owned(),
+        source: SNAPSHOT_ECHO_SOURCE.to_owned(),
+    }];
+    let config = ScriptRuntimeConfig::from_source(
+        Arc::new(MemorySource::new(snapshots)),
+        workspace(),
+        ids(),
+        ScriptLimits::default(),
+    );
+    let error = match ScriptRuntime::load(config) {
+        Ok(_) => panic!("mismatched folder must fail"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, ScriptError::Manifest { .. }), "{error:?}");
+    let message = error.to_string();
+    assert!(message.contains("demo_echo"), "{message}");
+    assert!(message.contains("wrong_folder"), "{message}");
+}
+
+#[tokio::test]
+async fn packages_with_identical_source_load_together() {
+    let shared = "fn run(ctx, args) { #{ ok: args.value } }";
+    let snapshots = vec![
+        ScriptPackageSnapshot {
+            label: "system/script/demo_echo".to_owned(),
+            expected_id: Some("demo_echo".to_owned()),
+            manifest: SNAPSHOT_ECHO_MANIFEST.to_owned(),
+            source: shared.to_owned(),
+        },
+        ScriptPackageSnapshot {
+            label: "system/script/demo_caller".to_owned(),
+            expected_id: Some("demo_caller".to_owned()),
+            manifest: SNAPSHOT_CALLER_MANIFEST.to_owned(),
+            source: shared.to_owned(),
+        },
+    ];
+    let config = ScriptRuntimeConfig::from_source(
+        Arc::new(MemorySource::new(snapshots)),
+        workspace(),
+        ids(),
+        ScriptLimits::default(),
+    );
+    let runtime = ScriptRuntime::load(config).expect("identical source packages load");
+    assert_eq!(runtime.load_order(), ["demo_echo", "demo_caller"]);
+    for script in ["demo_echo", "demo_caller"] {
+        let result = runtime
+            .invoke(script, None, json!({ "value": 7 }), InvocationChannel::Api)
+            .await
+            .expect("invoke script with shared source");
+        assert_eq!(result.result["ok"], 7, "script: {script}");
+    }
 }
 
 #[test]

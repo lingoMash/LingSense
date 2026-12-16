@@ -18,6 +18,7 @@ pub mod error;
 pub mod graph;
 pub mod kv;
 pub mod redis;
+mod script_source;
 pub mod search;
 pub mod vector;
 
@@ -35,17 +36,23 @@ pub use graph::MemgraphClient;
 pub use kv::PgScriptKv;
 pub use redis::RedisOps;
 pub use repository::{
-    AuditFields, FileWrite, RoleQueryScope, RoleVisibilityFilter, SysAuditEntry, SysAuditFilter,
+    AuditFields, FileWrite, RoleQueryScope, RoleVisibilityFilter, SCRIPT_PAGE_COMPONENT,
+    SCRIPT_PAGE_STATUS_OFFLINE, SCRIPT_PAGE_STATUS_PUBLISHED, SysAuditEntry, SysAuditFilter,
     SysAuditLog, SysAuditRepository, SysDepartment, SysDepartmentInput, SysDepartmentRepository,
     SysDictItem, SysDictItemInput, SysDictRepository, SysDictType, SysDictTypeInput, SysFile,
     SysFileFolder, SysFileInput, SysFileRepository, SysLoginLog, SysLoginLogEntry,
     SysLoginLogFilter, SysLoginLogRepository, SysMenu, SysMenuInput, SysMenuRepository,
     SysParameter, SysParameterInput, SysParameterRepository, SysPosition, SysPositionInput,
     SysPositionRepository, SysPositionSummary, SysRole, SysRoleDetail, SysRoleGrant, SysRoleInput,
-    SysRoleRef, SysRoleRepository, SysToolKvRepository, SysUsageRecordInput, SysUsageRepository,
-    SysUser, SysUserDetail, SysUserInput, SysUserListFilter, SysUserListItem, SysUserRepository,
-    SysUserUpdate, SysWorkspace, SysWorkspaceRepository, WriteResult,
+    SysRoleRef, SysRoleRepository, SysScriptFile, SysScriptFolder, SysScriptPage,
+    SysScriptPageBinding, SysScriptPageCreate, SysScriptPageDetail, SysScriptPagePermission,
+    SysScriptPageRepository, SysScriptPageUpdate, SysTool, SysToolGroupStat, SysToolInput,
+    SysToolKvRepository, SysToolReconcile, SysToolRepository, SysUsageRecordInput,
+    SysUsageRepository, SysUser, SysUserDetail, SysUserInput, SysUserListFilter, SysUserListItem,
+    SysUserRepository, SysUserUpdate, SysWorkspace, SysWorkspaceRepository, TOOL_SOURCE_BUILTIN,
+    TOOL_SOURCE_MANUAL, TOOL_STATUS_ACTIVE, TOOL_STATUS_DISABLED, WriteResult,
 };
 pub use scope::{DEFAULT_WORKSPACE_ID, WorkspaceScope};
-pub use search::{MeilisearchClient, SearchResults, SearchTask};
+pub use script_source::{FileLibraryScriptSource, MAX_SCRIPT_FILE_BYTES};
+pub use search::{MeilisearchClient, SearchResults, SearchTask, SearchTaskDetail, SearchTaskError};
 pub use vector::{QdrantClient, VectorDistance, VectorHit, VectorPoint};
