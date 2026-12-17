@@ -30,12 +30,16 @@ import {
   saveScriptFiles,
   updateScriptPage,
 } from '@/service'
-import { useRouteStore } from '@/store'
+import { useDictStore, useRouteStore } from '@/store'
 import { formatDateTime } from '@/utils'
 
 const { t } = useI18n()
 const router = useRouter()
 const routeStore = useRouteStore()
+const dictStore = useDictStore()
+
+/** 数据库列类型字典编码；脚手架列类型下拉选项来自该字典。 */
+const DB_COLUMN_TYPE_DICT = 'sys_db_column_type'
 
 /** 编辑器按需加载，避免 CodeMirror 进入管理台首包。 */
 const FileCodeEditor = defineAsyncComponent(() => import('./components/FileCodeEditor.vue'))
@@ -250,7 +254,12 @@ watch(selectedScript, (script) => {
 })
 
 onMounted(async () => {
-  await Promise.all([loadScripts(), loadPublishOptions(), loadOnlineScripts()])
+  await Promise.all([
+    loadScripts(),
+    loadPublishOptions(),
+    loadOnlineScripts(),
+    dictStore.load(DB_COLUMN_TYPE_DICT, true),
+  ])
 })
 
 async function loadScripts() {
@@ -706,6 +715,14 @@ const scaffoldForm = reactive({
 function emptyScaffoldColumn(): ScaffoldColumnDraft {
   return { name: '', type: 'bigint', nullable: false, default: '', primaryKey: false }
 }
+
+/** 列类型下拉选项：来自数据库列类型字典，显示中文标签与 PostgreSQL 类型值。 */
+const scaffoldColumnTypeOptions = computed(() =>
+  dictStore.get(DB_COLUMN_TYPE_DICT).map(item => ({
+    label: `${item.label}（${item.value}）`,
+    value: item.value,
+  })),
+)
 
 function openScaffold() {
   Object.assign(scaffoldForm, {
@@ -1294,11 +1311,13 @@ function logTagType(level: ScriptLog['level']) {
               :placeholder="t('system.studio.scaffold.columnName')"
               class="mono-input scaffold-field"
             />
-            <n-input
+            <n-select
               v-model:value="column.type"
               size="small"
+              filterable
+              :options="scaffoldColumnTypeOptions"
               :placeholder="t('system.studio.scaffold.columnType')"
-              class="mono-input scaffold-field"
+              class="scaffold-field"
             />
             <n-checkbox v-model:checked="column.primaryKey" size="small">
               {{ t('system.studio.scaffold.primaryKey') }}

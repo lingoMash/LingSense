@@ -90,7 +90,8 @@ pub struct ScaffoldTable {
 pub struct ScaffoldColumn {
     /// 列名（小写 SQL 标识符）。
     pub name: String,
-    /// 列类型表达式，如 `bigint`、`varchar(64)`、`timestamptz`。
+    /// 列类型表达式（PostgreSQL 类型，如 `bigint`、`varchar(64)`、`timestamptz`）；
+    /// 常见别名 `string` / `string(n)` / `datetime` 分别规范化为 `text` / `varchar(n)` / `timestamptz`。
     #[serde(rename = "type")]
     pub column_type: String,
     /// 是否允许为空；主键列不允许为空。
@@ -468,16 +469,12 @@ fn generate_schema_sql(tables: &[ScaffoldTable]) -> Result<String, ScaffoldError
                 ));
             }
             column_names.push(column_name.to_owned());
-            let column_type = column.column_type.trim();
-            if !valid_column_type(column_type) {
-                return Err(ScaffoldError::new(
+            let column_type = canonical_column_type(&column.column_type).map_err(|reason| {
+                ScaffoldError::new(
                     "tables",
-                    format!(
-                        "invalid type `{}` for column `{column_name}` in table `{table_name}`",
-                        column.column_type
-                    ),
-                ));
-            }
+                    format!("{reason} for column `{column_name}` in table `{table_name}`"),
+                )
+            })?;
             let mut def = format!("    {column_name} {column_type}");
             if column.primary_key {
                 if column.nullable {
@@ -542,8 +539,66 @@ fn valid_identifier(value: &str) -> bool {
     chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
 }
 
-/// 列类型表达式：字母开头，允许类型名、精度括号与逗号，括号需配对。
-fn valid_column_type(value: &str) -> bool {
+/// 受支持的 PostgreSQL 列类型基名（小写，可带精度括号参数）。
+const SUPPORTED_COLUMN_TYPES: &[&str] = &[
+    "smallint",
+    "int2",
+    "integer",
+    "int",
+    "int4",
+    "bigint",
+    "int8",
+    "smallserial",
+    "serial2",
+    "serial",
+    "serial4",
+    "bigserial",
+    "serial8",
+    "real",
+    "float4",
+    "float",
+    "double precision",
+    "float8",
+    "numeric",
+    "decimal",
+    "money",
+    "bool",
+    "boolean",
+    "text",
+    "varchar",
+    "character varying",
+    "char",
+    "character",
+    "bpchar",
+    "name",
+    "bytea",
+    "date",
+    "time",
+    "time without time zone",
+    "timetz",
+    "time with time zone",
+    "timestamp",
+    "timestamp without time zone",
+    "timestamptz",
+    "timestamp with time zone",
+    "interval",
+    "json",
+    "jsonb",
+    "uuid",
+    "inet",
+    "cidr",
+    "macaddr",
+    "macaddr8",
+    "bit",
+    "varbit",
+    "bit varying",
+    "xml",
+    "tsvector",
+    "tsquery",
+];
+
+/// 列类型表达式格式：字母开头，允许类型名、精度括号与逗号，括号需配对。
+fn valid_column_type_shape(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
         && value
@@ -554,6 +609,61 @@ fn valid_column_type(value: &str) -> bool {
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | ' ' | '(' | ')' | ','))
         && balanced_parens(value)
+}
+
+/// 规范化并校验列类型：常见别名映射为 PostgreSQL 类型，只接受受支持的类型表达式。
+///
+/// 生成器直接拼装建表语句，未知类型会导致装载期 SQL 执行失败；
+/// 因此在这里前置校验，避免写入一个无法装载的脚本包。
+fn canonical_column_type(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if !valid_column_type_shape(trimmed) {
+        return Err(format!("invalid type `{}`", value.trim()));
+    }
+    let normalized = trimmed
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    let (raw_name, raw_args) = match normalized.split_once('(') {
+        Some((name, rest)) => (name.trim(), Some(rest)),
+        None => (normalized.as_str(), None),
+    };
+    let name = match raw_name {
+        "string" if raw_args.is_none() => "text",
+        "string" => "varchar",
+        "datetime" => "timestamptz",
+        other => other,
+    };
+    if !SUPPORTED_COLUMN_TYPES.contains(&name) {
+        return Err(format!(
+            "unsupported PostgreSQL type `{}` (use e.g. bigint, integer, text, varchar(64), numeric(18,2), boolean, timestamptz, date, jsonb)",
+            value.trim()
+        ));
+    }
+    let canonical = match raw_args {
+        Some(rest) => {
+            let inner = rest.strip_suffix(')').unwrap_or(rest);
+            if !valid_type_args(inner) {
+                return Err(format!("invalid type `{}`", value.trim()));
+            }
+            format!("{name}({inner})")
+        }
+        None => name.to_owned(),
+    };
+    Ok(canonical)
+}
+
+/// 类型参数：1~2 段非空十进制数字（精度或精度 + 标度）。
+fn valid_type_args(inner: &str) -> bool {
+    let parts: Vec<&str> = inner.split(',').collect();
+    if parts.is_empty() || parts.len() > 2 {
+        return false;
+    }
+    parts.iter().all(|part| {
+        let part = part.trim();
+        !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit())
+    })
 }
 
 /// 默认值表达式：禁止语句分隔、换行与注释标记。
@@ -779,6 +889,69 @@ mod tests {
     type ScaffoldMutation = fn(&mut ScaffoldScriptPayload);
 
     #[test]
+    fn normalizes_common_column_type_aliases() {
+        let mut payload = sample_payload();
+        payload.tables = vec![ScaffoldTable {
+            name: "asset_note".to_owned(),
+            columns: vec![
+                ScaffoldColumn {
+                    name: "id".to_owned(),
+                    column_type: "bigint".to_owned(),
+                    nullable: false,
+                    default: None,
+                    primary_key: true,
+                },
+                ScaffoldColumn {
+                    name: "title".to_owned(),
+                    column_type: "string".to_owned(),
+                    nullable: false,
+                    default: None,
+                    primary_key: false,
+                },
+                ScaffoldColumn {
+                    name: "code".to_owned(),
+                    column_type: "string(32)".to_owned(),
+                    nullable: false,
+                    default: None,
+                    primary_key: false,
+                },
+                ScaffoldColumn {
+                    name: "created_at".to_owned(),
+                    column_type: "DateTime".to_owned(),
+                    nullable: false,
+                    default: None,
+                    primary_key: false,
+                },
+                ScaffoldColumn {
+                    name: "score".to_owned(),
+                    column_type: "  Double   Precision ".to_owned(),
+                    nullable: true,
+                    default: None,
+                    primary_key: false,
+                },
+                ScaffoldColumn {
+                    name: "amount".to_owned(),
+                    column_type: "NUMERIC(18, 2)".to_owned(),
+                    nullable: false,
+                    default: None,
+                    primary_key: false,
+                },
+            ],
+        }];
+        let files = generate_scaffold_files(&payload).expect("generate scaffold");
+        let sql = file_content(&files, "schema.sql");
+        for expected in [
+            "title text NOT NULL",
+            "code varchar(32) NOT NULL",
+            "created_at timestamptz NOT NULL",
+            "score double precision",
+            "amount numeric(18, 2) NOT NULL",
+        ] {
+            assert!(sql.contains(expected), "missing `{expected}` in:\n{sql}");
+        }
+    }
+
+    #[test]
     fn rejects_invalid_config_with_field() {
         let cases: Vec<(&str, ScaffoldMutation)> = vec![
             ("id", |payload| payload.id = "Bad".to_owned()),
@@ -801,6 +974,12 @@ mod tests {
             }),
             ("tables", |payload| {
                 payload.tables[0].columns[0].column_type = "text; drop".to_owned()
+            }),
+            ("tables", |payload| {
+                payload.tables[0].columns[1].column_type = "stringy".to_owned()
+            }),
+            ("tables", |payload| {
+                payload.tables[0].columns[1].column_type = "varchar(abc)".to_owned()
             }),
             ("tables", |payload| {
                 payload.tables[0].columns[2].default = Some("now(); drop".to_owned())
