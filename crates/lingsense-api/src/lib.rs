@@ -18,7 +18,10 @@ pub mod openapi;
 pub mod query;
 pub mod request_id;
 pub mod request_log;
+pub mod script_files;
 pub mod script_pages;
+mod script_publish;
+pub mod script_scaffold;
 pub mod scripts;
 pub mod system;
 pub mod test_cases;
@@ -27,12 +30,13 @@ pub mod tools;
 pub mod ui;
 pub mod whitelist;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Extension};
 use axum::middleware;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use lingsense_auth::AuthService;
 use lingsense_core::error::ErrorCode;
 use lingsense_mq::Nats;
@@ -81,6 +85,12 @@ pub struct AppState {
     pub max_upload_bytes: u64,
     /// 发布脚本的保留目录路径段；`None` 表示未启用保护（脚本来自本地目录）。
     pub script_publish_folder: Option<Vec<String>>,
+    /// 脚本发布产物在文件库中的目录路径段，始终取配置的 `[scripts] file_folder`。
+    pub script_file_folder: Vec<String>,
+    /// 本地脚本目录（`[scripts] dir`）；用于脚手架写入与下线撤回。
+    pub script_local_dir: PathBuf,
+    /// 脚本来源是否为本机目录（`[scripts] source = "dir"`）。
+    pub script_source_is_dir: bool,
     /// Prometheus 渲染句柄。
     pub metrics: PrometheusHandle,
 }
@@ -119,6 +129,12 @@ pub fn router(state: AppState) -> Router {
         .merge(file::router().layer(DefaultBodyLimit::max(upload_limit)))
         .route("/api/v1/scripts", get(scripts::list))
         .route("/api/v1/scripts/reload", post(scripts::reload))
+        .route("/api/v1/scripts/scaffold", post(script_scaffold::scaffold))
+        .route("/api/v1/scripts/{id}", delete(scripts::delete_script))
+        .route(
+            "/api/v1/scripts/{id}/files",
+            get(script_files::get_files).put(script_files::save_files),
+        )
         .route("/api/v1/scripts/{id}/invoke", post(scripts::invoke))
         .route("/api/v1/scripts/{id}/schema", post(scripts::schema))
         .method_not_allowed_fallback(method_not_allowed)

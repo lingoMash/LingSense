@@ -4,6 +4,7 @@
 //! 重载脚本需要 `sys_package_publish`。
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::Extension;
@@ -12,10 +13,10 @@ use lingsense_auth::{Principal, ToolCode};
 use lingsense_core::error::ErrorCode;
 use lingsense_core::i18n::Locale;
 use lingsense_rhai::{
-    EntryPermission, InvocationChannel, LogLevel, ScriptError, ScriptErrorKind, ScriptLog,
-    ScriptRuntime, ScriptSummary,
+    EntryPermission, InvocationChannel, LogLevel, ScriptError, ScriptErrorKind, ScriptKind,
+    ScriptLog, ScriptRuntime, ScriptSummary,
 };
-use lingsense_store::{SysAuditEntry, SysAuditRepository, WorkspaceScope};
+use lingsense_store::{SysAuditEntry, SysAuditRepository, SysScriptPageRepository, WorkspaceScope};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -25,6 +26,7 @@ use crate::auth::{Authenticated, require_permission};
 use crate::error::{ApiError, ApiJson};
 use crate::locale::RequestLocale;
 use crate::request_id::RequestId;
+use crate::script_publish::delete_published_package;
 
 /// 脚本目录响应。
 #[derive(Debug, Serialize, ToSchema)]
@@ -479,11 +481,29 @@ pub async fn reload(
         &principal,
         ToolCode::SYS_PACKAGE_PUBLISH,
     )?;
+    let runtime = reload_runtime(&state, &principal, &request_id, locale).await?;
+    Ok(Json(ScriptListResponse {
+        scripts: runtime
+            .summaries()
+            .into_iter()
+            .map(|summary| script_info(summary, locale))
+            .collect(),
+        load_order: runtime.load_order().to_vec(),
+    }))
+}
+
+/// 重新装载脚本运行时并记录审计；失败时返回脚本错误且保留旧运行时。
+pub(crate) async fn reload_runtime(
+    state: &AppState,
+    principal: &Principal,
+    request_id: &RequestId,
+    locale: Locale,
+) -> Result<Arc<ScriptRuntime>, ApiError> {
     let runtime = state
         .scripts
         .reload()
         .await
-        .map_err(|error| script_error(&request_id, locale, &error))?;
+        .map_err(|error| script_error(request_id, locale, &error))?;
     let audit = SysAuditEntry::new(principal.subject().audit_actor(), "script.reload")
         .with_actor_context(principal.subject().actor_user_id(), principal.dept_id())
         .target("scripts")
@@ -497,14 +517,124 @@ pub async fn reload(
     {
         tracing::warn!(error = %error, "failed to record script reload audit");
     }
-    Ok(Json(ScriptListResponse {
-        scripts: runtime
-            .summaries()
-            .into_iter()
-            .map(|summary| script_info(summary, locale))
-            .collect(),
-        load_order: runtime.load_order().to_vec(),
-    }))
+    Ok(runtime)
+}
+
+/// 删除未上线的业务功能脚本包并重载运行时。
+#[utoipa::path(
+    delete,
+    path = "/api/v1/scripts/{id}",
+    tag = "scripts",
+    params(("id" = String, Path, description = "脚本 ID")),
+    responses(
+        (status = 200, description = "功能已删除"),
+        (status = 400, description = "脚本 ID 非法或为系统脚本"),
+        (status = 403, description = "无权限"),
+        (status = 404, description = "脚本不存在"),
+        (status = 409, description = "功能仍在线或存在依赖")
+    )
+)]
+pub async fn delete_script(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Authenticated(principal): Authenticated,
+    Extension(request_id): Extension<RequestId>,
+    RequestLocale(locale): RequestLocale,
+) -> Result<Json<Value>, ApiError> {
+    require_permission(
+        &request_id,
+        locale,
+        &principal,
+        ToolCode::SYS_PACKAGE_PUBLISH,
+    )?;
+    ToolCode::for_script(id.clone()).map_err(|_| {
+        ApiError::new(&request_id, ErrorCode::InvalidArguments, locale)
+            .with_details(json!({ "field": "id" }))
+    })?;
+    let runtime = state.scripts.current();
+    let Some(summary) = runtime.summary(&id) else {
+        return Err(ApiError::new(&request_id, ErrorCode::NotFound, locale));
+    };
+    if summary.kind != ScriptKind::Script {
+        return Err(
+            ApiError::new(&request_id, ErrorCode::InvalidArguments, locale).with_details(json!({
+                "reason": "system_script_protected",
+                "scriptId": id,
+            })),
+        );
+    }
+    if let Some(dependent) = runtime
+        .summaries()
+        .into_iter()
+        .find(|item| item.id != id && item.requires.iter().any(|required| required == &id))
+    {
+        return Err(
+            ApiError::new(&request_id, ErrorCode::Conflict, locale).with_details(json!({
+                "reason": "script_required_by",
+                "scriptId": id,
+                "requiredBy": dependent.id,
+            })),
+        );
+    }
+    let pages = SysScriptPageRepository::new(
+        &state.database,
+        &WorkspaceScope::new(principal.workspace_id()),
+    );
+    if pages
+        .exists_for_script(&id)
+        .await
+        .map_err(|error| ApiError::from_store(&request_id, locale, error))?
+    {
+        return Err(
+            ApiError::new(&request_id, ErrorCode::Conflict, locale).with_details(json!({
+                "reason": "script_online",
+                "scriptId": id,
+            })),
+        );
+    }
+    delete_published_package(&state, &principal, &request_id, locale, &id).await?;
+    if state.script_source_is_dir {
+        let target = state.script_local_dir.join(&id);
+        if !target.is_dir() {
+            return Err(
+                ApiError::new(&request_id, ErrorCode::NotFound, locale).with_details(json!({
+                    "reason": "script_folder_missing",
+                    "scriptId": id,
+                })),
+            );
+        }
+        tokio::task::spawn_blocking(move || std::fs::remove_dir_all(&target))
+            .await
+            .map_err(|error| {
+                tracing::error!(error = %error, script = %id, "script delete task failed");
+                ApiError::new(&request_id, ErrorCode::Internal, locale)
+            })?
+            .map_err(|error| {
+                tracing::error!(error = %error, script = %id, "failed to delete script directory");
+                ApiError::new(&request_id, ErrorCode::Internal, locale)
+            })?;
+    }
+    if let Err(error) = reload_runtime(&state, &principal, &request_id, locale).await {
+        tracing::warn!(script = %id, "failed to reload scripts after delete");
+        return Err(error);
+    }
+    let audit = SysAuditEntry::new(principal.subject().audit_actor(), "script.delete")
+        .with_actor_context(principal.subject().actor_user_id(), principal.dept_id())
+        .target(format!("script:{id}"))
+        .detail(json!({
+            "scriptId": id,
+            "source": if state.script_source_is_dir { "dir" } else { "file_library" },
+        }));
+    if let Err(error) = SysAuditRepository::new(
+        &state.database,
+        &WorkspaceScope::new(principal.workspace_id()),
+    )
+    .record(audit)
+    .await
+    {
+        tracing::warn!(error = %error, "failed to record script delete audit");
+    }
+    Ok(Json(json!({ "ok": true, "scriptId": id })))
 }
 
 /// 校验入口级按钮权限；权限码来自清单声明，未声明时调用方只校验脚本工具码。

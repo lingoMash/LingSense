@@ -190,6 +190,19 @@ async fn load_source(
         .expect("脚本来源装载任务失败")
 }
 
+async fn ensure_folder(
+    repository: &SysFileRepository<'_>,
+    segments: &[String],
+    action: &str,
+) -> SysFileFolder {
+    repository
+        .ensure_folder_path(segments, |_name, _parent_id| {
+            SysAuditEntry::new("test", action.to_owned())
+        })
+        .await
+        .expect("确保目录链失败")
+}
+
 async fn add_script_root(fixture: &mut Fixture, label: &str) -> (String, SysFileFolder) {
     let root_name = format!("{label}-{}", next_id());
     let root = fixture.create_folder(&root_name, None).await;
@@ -316,6 +329,71 @@ async fn file_library_source_resolves_path_and_selects_latest_files() {
 
 #[tokio::test]
 #[ignore = "需要本地 PostgreSQL 与 MinIO 与访问凭据"]
+async fn file_library_source_reads_latest_sql_file_and_reports_sql_errors() {
+    let mut fixture = Fixture::new("script-source-sql").await;
+    let (folder_path, script_root) = add_script_root(&mut fixture, "sql").await;
+
+    let pkg = fixture
+        .create_folder("demo_sql", Some(script_root.id))
+        .await;
+    let manifest = "kind = \"script\"\nid = \"demo_sql\"\nname = \"SQL\"\nversion = \"0.1.0\"\nsql = \"schema.sql\"\n";
+    let source = "fn run(ctx, args) { #{} }";
+    let sql_v1 = "CREATE TABLE IF NOT EXISTS demo_item (id bigint);";
+    let sql_v2 = "CREATE TABLE IF NOT EXISTS demo_item (id bigint, name text);";
+    fixture
+        .upload_text(pkg.id, "manifest.toml", &unique_hash(), manifest)
+        .await;
+    fixture
+        .upload_text(pkg.id, "main.rhai", &unique_hash(), source)
+        .await;
+    fixture
+        .upload_text(pkg.id, "schema.sql", &unique_hash(), sql_v1)
+        .await;
+    fixture
+        .upload_text(pkg.id, "schema.sql", &unique_hash(), sql_v2)
+        .await;
+
+    let packages = load_source(fixture.source(&folder_path))
+        .await
+        .expect("文件库来源装载失败");
+    assert_eq!(packages.len(), 1);
+    assert_eq!(
+        packages[0].sql.as_deref(),
+        Some(sql_v2),
+        "应取 SQL 同名文件的最新记录"
+    );
+
+    let missing = fixture
+        .create_folder("demo_missing_sql", Some(script_root.id))
+        .await;
+    let missing_manifest = "kind = \"script\"\nid = \"demo_missing_sql\"\nname = \"MissingSQL\"\nversion = \"0.1.0\"\nsql = \"schema.sql\"\n";
+    fixture
+        .upload_text(
+            missing.id,
+            "manifest.toml",
+            &unique_hash(),
+            missing_manifest,
+        )
+        .await;
+    fixture
+        .upload_text(missing.id, "main.rhai", &unique_hash(), source)
+        .await;
+    let error = load_source(fixture.source(&folder_path))
+        .await
+        .expect_err("缺少 SQL 文件应失败");
+    assert!(
+        matches!(error, ScriptPackageSourceError::Io { .. }),
+        "{error:?}"
+    );
+    let message = error.to_string();
+    assert!(message.contains("missing sql file"), "{message}");
+    assert!(message.contains("schema.sql"), "{message}");
+
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL 与 MinIO 与访问凭据"]
 async fn file_library_source_reports_missing_and_invalid_content() {
     let mut fixture = Fixture::new("script-source-errors").await;
 
@@ -426,6 +504,113 @@ async fn file_library_source_reports_missing_and_invalid_content() {
         "{error:?}"
     );
     assert!(error.to_string().contains("not valid UTF-8"), "{error}");
+
+    fixture.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL 与 MinIO 与访问凭据"]
+async fn file_repository_ensures_folder_chain_and_reads_latest_file() {
+    let mut fixture = Fixture::new("script-publish-folder").await;
+    let root_name = format!("publish-{}", next_id());
+    let segments = vec![
+        root_name.clone(),
+        "script".to_owned(),
+        "demo_pkg".to_owned(),
+    ];
+    let action = fixture.audit.action.clone();
+    let folder = ensure_folder(&fixture.repository(), &segments, &action).await;
+    assert_eq!(folder.name, "demo_pkg");
+
+    let folders = fixture
+        .repository()
+        .list_folders()
+        .await
+        .expect("列出目录失败");
+    let root = folders
+        .iter()
+        .find(|item| item.name == root_name && item.parent_id.is_none())
+        .expect("应创建根目录");
+    let script = folders
+        .iter()
+        .find(|item| item.name == "script" && item.parent_id == Some(root.id))
+        .expect("应创建 script 目录");
+    let package = folders
+        .iter()
+        .find(|item| item.name == "demo_pkg" && item.parent_id == Some(script.id))
+        .expect("应创建脚本目录");
+    assert_eq!(package.id, folder.id);
+    fixture.folder_ids.extend([root.id, script.id, package.id]);
+
+    let path = fixture
+        .repository()
+        .folder_path(folder.id)
+        .await
+        .expect("读取目录路径失败")
+        .expect("脚本目录应存在");
+    assert_eq!(path, segments);
+
+    let existing = ensure_folder(&fixture.repository(), &segments, &action).await;
+    assert_eq!(existing.id, folder.id, "已存在的目录链应整体复用");
+
+    let upper = vec![
+        root_name.to_ascii_uppercase(),
+        "SCRIPT".to_owned(),
+        "DEMO_PKG".to_owned(),
+    ];
+    let reused = ensure_folder(&fixture.repository(), &upper, &action).await;
+    assert_eq!(reused.id, folder.id, "同级目录名不区分大小写匹配");
+    assert_eq!(reused.name, "demo_pkg", "复用时应保留既有目录名");
+
+    assert!(
+        fixture
+            .repository()
+            .latest_file_in_folder(folder.id, "manifest.toml")
+            .await
+            .expect("读取最新记录失败")
+            .is_none()
+    );
+    let first_hash = unique_hash();
+    fixture
+        .upload_text(
+            folder.id,
+            "manifest.toml",
+            &first_hash,
+            "kind = \"script\"\nid = \"demo_pkg\"\n",
+        )
+        .await;
+    let first = fixture
+        .repository()
+        .latest_file_in_folder(folder.id, "manifest.toml")
+        .await
+        .expect("读取最新记录失败")
+        .expect("应有 manifest 记录");
+    assert_eq!(first.hash, first_hash);
+    let second_hash = unique_hash();
+    fixture
+        .upload_text(
+            folder.id,
+            "manifest.toml",
+            &second_hash,
+            "kind = \"script\"\nid = \"demo_pkg\"\nname = \"V2\"\n",
+        )
+        .await;
+    let second = fixture
+        .repository()
+        .latest_file_in_folder(folder.id, "manifest.toml")
+        .await
+        .expect("读取最新记录失败")
+        .expect("应有 manifest 记录");
+    assert_eq!(second.hash, second_hash, "应返回同名文件的最新记录");
+    assert_ne!(second.id, first.id);
+    assert!(
+        fixture
+            .repository()
+            .latest_file_in_folder(folder.id, "main.rhai")
+            .await
+            .expect("读取最新记录失败")
+            .is_none()
+    );
 
     fixture.cleanup().await;
 }

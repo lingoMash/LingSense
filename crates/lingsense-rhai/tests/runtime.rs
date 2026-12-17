@@ -9,14 +9,16 @@ use std::sync::{Arc, Mutex};
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
+use lingsense_core::script_db::ScriptDb;
 use lingsense_core::script_source::{
     ScriptPackageSnapshot, ScriptPackageSource, ScriptPackageSourceError,
 };
 use lingsense_rhai::{
-    InvocationChannel, ScriptError, ScriptHost, ScriptLimits, ScriptRuntime, ScriptRuntimeConfig,
+    InvocationChannel, ScriptError, ScriptErrorKind, ScriptHost, ScriptLimits, ScriptRuntime,
+    ScriptRuntimeConfig,
 };
 use serde_json::json;
-use support::MemoryKv;
+use support::{MemoryDb, MemoryKv};
 
 /// 进程内共享的生成器，保证同一测试进程内 ID 不重复。
 fn ids() -> IdGenerator {
@@ -165,6 +167,11 @@ fn config(root: &TempRoot, kv: Arc<dyn KvStore>) -> ScriptRuntimeConfig {
     ScriptRuntimeConfig::new(root.path(), workspace(), ids(), ScriptLimits::default()).with_kv(kv)
 }
 
+fn db_config(root: &TempRoot, memory: Arc<MemoryDb>) -> ScriptRuntimeConfig {
+    let db: Arc<dyn ScriptDb> = memory;
+    ScriptRuntimeConfig::new(root.path(), workspace(), ids(), ScriptLimits::default()).with_db(db)
+}
+
 /// 内存脚本包来源：直接提供快照列表，测试中可替换内容以验证重载。
 #[derive(Default)]
 struct MemorySource {
@@ -239,12 +246,14 @@ async fn memory_source_matches_directory_source() {
             expected_id: None,
             manifest: SNAPSHOT_ECHO_MANIFEST.to_owned(),
             source: SNAPSHOT_ECHO_SOURCE.to_owned(),
+            sql: None,
         },
         ScriptPackageSnapshot {
             label: "snapshot/demo_caller".to_owned(),
             expected_id: None,
             manifest: SNAPSHOT_CALLER_MANIFEST.to_owned(),
             source: SNAPSHOT_CALLER_SOURCE.to_owned(),
+            sql: None,
         },
     ];
     let source_config = ScriptRuntimeConfig::from_source(
@@ -296,6 +305,7 @@ async fn script_host_reloads_from_source_and_keeps_old_runtime_on_error() {
             expected_id: None,
             manifest: SNAPSHOT_ECHO_MANIFEST.to_owned(),
             source: source.to_owned(),
+            sql: None,
         }]
     };
     let source = Arc::new(MemorySource::new(package(
@@ -330,6 +340,7 @@ async fn script_host_reloads_from_source_and_keeps_old_runtime_on_error() {
         expected_id: None,
         manifest: "kind = \"script\"\nid = \"demo_echo\"\n".to_owned(),
         source: String::new(),
+        sql: None,
     }]);
     let error = match host.reload().await {
         Ok(_) => panic!("invalid source must fail reload"),
@@ -351,6 +362,7 @@ fn rejects_package_id_that_does_not_match_expected_id() {
         expected_id: Some("wrong_folder".to_owned()),
         manifest: SNAPSHOT_ECHO_MANIFEST.to_owned(),
         source: SNAPSHOT_ECHO_SOURCE.to_owned(),
+        sql: None,
     }];
     let config = ScriptRuntimeConfig::from_source(
         Arc::new(MemorySource::new(snapshots)),
@@ -377,12 +389,14 @@ async fn packages_with_identical_source_load_together() {
             expected_id: Some("demo_echo".to_owned()),
             manifest: SNAPSHOT_ECHO_MANIFEST.to_owned(),
             source: shared.to_owned(),
+            sql: None,
         },
         ScriptPackageSnapshot {
             label: "system/script/demo_caller".to_owned(),
             expected_id: Some("demo_caller".to_owned()),
             manifest: SNAPSHOT_CALLER_MANIFEST.to_owned(),
             source: shared.to_owned(),
+            sql: None,
         },
     ];
     let config = ScriptRuntimeConfig::from_source(
@@ -430,6 +444,274 @@ fn loads_scripts_in_dependency_order_and_registers_ui() {
     let en = runtime.navigation(Locale::EnUs);
     assert_eq!(en.menus[0].title, "Extensions");
     assert!(en.pages.iter().any(|page| page.title == "Echo"));
+}
+
+#[test]
+fn exposes_loaded_package_content_for_publishing() {
+    let root = TempRoot::new();
+    let manifest = r#"
+kind = "script"
+id = "plain_pkg"
+name = "普通脚本"
+version = "0.1.0"
+"#;
+    let source = "fn run(ctx, args) { #{ version: 1 } }";
+    root.package("plain_pkg", manifest, source);
+
+    let custom_dir = root.path().join("custom_pkg");
+    fs::create_dir_all(&custom_dir).expect("create custom package dir");
+    let custom_manifest = r#"
+kind = "script"
+id = "custom_pkg"
+name = "自定义文件"
+version = "1.2.3"
+file = "entry.rhai"
+"#;
+    let custom_source = "fn run(ctx, args) { #{ version: 2 } }";
+    fs::write(custom_dir.join("manifest.toml"), custom_manifest).expect("write manifest");
+    fs::write(custom_dir.join("entry.rhai"), custom_source).expect("write script");
+
+    let runtime = ScriptRuntime::load(ScriptRuntimeConfig::new(
+        root.path(),
+        workspace(),
+        ids(),
+        ScriptLimits::default(),
+    ))
+    .expect("load scripts");
+
+    let plain = runtime.package("plain_pkg").expect("package should exist");
+    assert_eq!(plain.manifest, manifest);
+    assert_eq!(plain.source_file, "main.rhai");
+    assert_eq!(plain.source, source);
+    assert!(plain.sql_file.is_none());
+    assert!(plain.sql.is_none());
+
+    let custom = runtime.package("custom_pkg").expect("package should exist");
+    assert_eq!(custom.manifest, custom_manifest);
+    assert_eq!(custom.source_file, "entry.rhai");
+    assert_eq!(custom.source, custom_source);
+
+    assert!(runtime.package("missing_pkg").is_none());
+}
+
+#[test]
+fn loads_declared_sql_file_from_directory_package() {
+    let root = TempRoot::new();
+    let manifest = r#"
+kind = "script"
+id = "demo_sql"
+name = "带 SQL"
+version = "0.1.0"
+sql = "schema.sql"
+"#;
+    let sql = "CREATE TABLE IF NOT EXISTS demo_item (id bigint PRIMARY KEY);\n";
+    root.package("demo_sql", manifest, "fn run(ctx, args) { #{ ok: true } }");
+    fs::write(root.path().join("demo_sql").join("schema.sql"), sql).expect("write sql");
+
+    let memory = Arc::new(MemoryDb::default());
+    let db: Arc<dyn ScriptDb> = memory.clone();
+    let runtime = ScriptRuntime::load(
+        ScriptRuntimeConfig::new(root.path(), workspace(), ids(), ScriptLimits::default())
+            .with_db(db),
+    )
+    .expect("load package with sql");
+
+    let package = runtime.package("demo_sql").expect("package should exist");
+    assert_eq!(package.sql_file.as_deref(), Some("schema.sql"));
+    assert_eq!(package.sql.as_deref(), Some(sql));
+    let applied = memory.applied();
+    assert_eq!(applied.len(), 1);
+    assert_eq!(applied[0].len(), 1);
+    assert_eq!(applied[0][0].script_id, "demo_sql");
+    assert_eq!(applied[0][0].sql, sql);
+}
+
+const SQL_ECHO_MANIFEST: &str = r#"
+kind = "script"
+id = "demo_echo"
+name = "回显"
+version = "0.1.0"
+load_order = 10
+exposure = ["api"]
+sql = "schema.sql"
+"#;
+
+const SQL_CALLER_MANIFEST: &str = r#"
+kind = "script"
+id = "demo_caller"
+name = "调用方"
+version = "0.1.0"
+load_order = 0
+requires = ["demo_echo"]
+exposure = ["api"]
+sql = "schema.sql"
+"#;
+
+fn sql_snapshots(echo_sql: Option<&str>, caller_sql: Option<&str>) -> Vec<ScriptPackageSnapshot> {
+    vec![
+        ScriptPackageSnapshot {
+            label: "memory/demo_echo".to_owned(),
+            expected_id: None,
+            manifest: SQL_ECHO_MANIFEST.to_owned(),
+            source: SNAPSHOT_ECHO_SOURCE.to_owned(),
+            sql: echo_sql.map(str::to_owned),
+        },
+        ScriptPackageSnapshot {
+            label: "memory/demo_caller".to_owned(),
+            expected_id: None,
+            manifest: SQL_CALLER_MANIFEST.to_owned(),
+            source: SNAPSHOT_CALLER_SOURCE.to_owned(),
+            sql: caller_sql.map(str::to_owned),
+        },
+    ]
+}
+
+#[test]
+fn executes_sql_batches_in_load_order_during_load() {
+    let memory = Arc::new(MemoryDb::default());
+    let db: Arc<dyn ScriptDb> = memory.clone();
+    let config = ScriptRuntimeConfig::from_source(
+        Arc::new(MemorySource::new(sql_snapshots(
+            Some("CREATE TABLE IF NOT EXISTS echo_item (id bigint);"),
+            Some("CREATE TABLE IF NOT EXISTS caller_item (id bigint);"),
+        ))),
+        workspace(),
+        ids(),
+        ScriptLimits::default(),
+    )
+    .with_db(db);
+    let runtime = ScriptRuntime::load(config).expect("load with sql");
+    assert_eq!(runtime.load_order(), ["demo_echo", "demo_caller"]);
+    let applied = memory.applied();
+    assert_eq!(applied.len(), 1);
+    let batch_ids: Vec<&str> = applied[0]
+        .iter()
+        .map(|batch| batch.script_id.as_str())
+        .collect();
+    assert_eq!(batch_ids, ["demo_echo", "demo_caller"]);
+    assert_eq!(
+        applied[0][0].sql,
+        "CREATE TABLE IF NOT EXISTS echo_item (id bigint);"
+    );
+    assert_eq!(
+        applied[0][1].sql,
+        "CREATE TABLE IF NOT EXISTS caller_item (id bigint);"
+    );
+}
+
+#[test]
+fn fails_when_snapshot_lacks_declared_sql_content() {
+    let memory = Arc::new(MemoryDb::default());
+    let db: Arc<dyn ScriptDb> = memory.clone();
+    let config = ScriptRuntimeConfig::from_source(
+        Arc::new(MemorySource::new(sql_snapshots(None, Some("SELECT 1;")))),
+        workspace(),
+        ids(),
+        ScriptLimits::default(),
+    )
+    .with_db(db);
+    let error = match ScriptRuntime::load(config) {
+        Ok(_) => panic!("missing snapshot sql must fail"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, ScriptError::Sql { .. }), "{error:?}");
+    assert_eq!(error.kind(), ScriptErrorKind::Sql);
+    let message = error.to_string();
+    assert!(message.contains("demo_echo"), "{message}");
+    assert!(message.contains("schema.sql"), "{message}");
+    assert!(memory.applied().is_empty(), "不得执行不完整批次");
+}
+
+#[test]
+fn fails_when_sql_declared_without_database() {
+    let config = ScriptRuntimeConfig::from_source(
+        Arc::new(MemorySource::new(sql_snapshots(
+            Some("SELECT 1;"),
+            Some("SELECT 1;"),
+        ))),
+        workspace(),
+        ids(),
+        ScriptLimits::default(),
+    );
+    let error = match ScriptRuntime::load(config) {
+        Ok(_) => panic!("missing database must fail"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, ScriptError::Sql { .. }), "{error:?}");
+    assert!(
+        error.to_string().contains("requires a configured database"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn reload_sql_failure_reports_sql_error_and_keeps_old_runtime() {
+    let source = Arc::new(MemorySource::new(sql_snapshots(
+        Some("CREATE TABLE IF NOT EXISTS echo_item (id bigint);"),
+        Some("CREATE TABLE IF NOT EXISTS caller_item (id bigint);"),
+    )));
+    let memory = Arc::new(MemoryDb::default());
+    let db: Arc<dyn ScriptDb> = memory.clone();
+    let config = ScriptRuntimeConfig::from_source(
+        source.clone(),
+        workspace(),
+        ids(),
+        ScriptLimits::default(),
+    )
+    .with_db(db);
+    let runtime = ScriptRuntime::load(config.clone()).expect("initial load");
+    let host = ScriptHost::new(config, runtime);
+    let initial = host
+        .current()
+        .invoke("demo_echo", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect("invoke initial runtime");
+    assert_eq!(initial.result["script"], "demo_echo");
+
+    memory.set_failure(Some("script `demo_echo` sql failed: syntax error"));
+    source.replace(sql_snapshots(
+        Some("CREATE TABLE broken ("),
+        Some("CREATE TABLE broken ("),
+    ));
+    let error = match host.reload().await {
+        Ok(_) => panic!("sql failure must fail reload"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, ScriptError::Sql { .. }), "{error:?}");
+    assert_eq!(error.kind(), ScriptErrorKind::Sql);
+    assert!(error.to_string().contains("syntax error"), "{error}");
+
+    let retained = host
+        .current()
+        .invoke("demo_echo", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect("old runtime must be retained");
+    assert_eq!(retained.result["script"], "demo_echo");
+}
+
+#[test]
+fn fails_when_declared_sql_file_is_missing_from_directory_package() {
+    let root = TempRoot::new();
+    let manifest = r#"
+kind = "script"
+id = "demo_sql"
+name = "带 SQL"
+version = "0.1.0"
+sql = "schema.sql"
+"#;
+    root.package("demo_sql", manifest, "fn run(ctx, args) { #{ ok: true } }");
+
+    let error = match ScriptRuntime::load(ScriptRuntimeConfig::new(
+        root.path(),
+        workspace(),
+        ids(),
+        ScriptLimits::default(),
+    )) {
+        Ok(_) => panic!("missing sql file must fail"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, ScriptError::Io { .. }), "{error:?}");
+    assert!(error.to_string().contains("schema.sql"), "{error}");
 }
 
 #[tokio::test]
@@ -512,6 +794,151 @@ async fn kv_roundtrip_uses_workspace_and_package_namespace() {
         .await
         .expect("second kv invoke");
     assert_eq!(second.result["previous"]["value"], 1);
+}
+
+#[tokio::test]
+async fn db_host_api_queries_and_executes_with_positional_params() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_db",
+        r#"
+kind = "script"
+id = "demo_db"
+name = "数据库脚本"
+version = "0.1.0"
+exposure = ["api"]
+permissions = { db = true }
+"#,
+        r#"
+fn run(ctx, args) {
+    let rows = db.query("select id from demo_item where id = $1", [args.id, "label", true, 1.5, #{ nested: 1 }]);
+    let affected = db.exec("update demo_item set name = $1 where id = $2", ["new", 7]);
+    let plain_rows = db.query("select 1");
+    let plain_affected = db.exec("delete from demo_item");
+    #{ rows: rows, affected: affected, plain_rows: plain_rows, plain_affected: plain_affected }
+}
+"#,
+    );
+    let memory = Arc::new(MemoryDb::default());
+    let runtime = ScriptRuntime::load(db_config(&root, Arc::clone(&memory))).expect("load scripts");
+
+    let result = runtime
+        .invoke("demo_db", None, json!({ "id": 5 }), InvocationChannel::Api)
+        .await
+        .expect("invoke db script");
+    assert_eq!(
+        result.result["rows"][0]["params"],
+        json!([5, "label", true, 1.5, { "nested": 1 }])
+    );
+    assert_eq!(result.result["affected"], json!(3));
+    assert_eq!(result.result["plain_rows"][0]["params"], json!([]));
+    assert_eq!(result.result["plain_affected"], json!(3));
+
+    let queries = memory.queries();
+    assert_eq!(queries[0].0, "select id from demo_item where id = $1");
+    assert_eq!(queries[1], ("select 1".to_owned(), Vec::new()));
+    let execs = memory.execs();
+    assert_eq!(execs[0].0, "update demo_item set name = $1 where id = $2");
+    assert_eq!(execs[0].1, vec![json!("new"), json!(7)]);
+    assert_eq!(execs[1], ("delete from demo_item".to_owned(), Vec::new()));
+}
+
+#[tokio::test]
+async fn db_host_api_requires_declared_permission() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_no_db",
+        r#"
+kind = "script"
+id = "demo_no_db"
+name = "无权限"
+version = "0.1.0"
+exposure = ["api"]
+"#,
+        r#"
+fn run(ctx, args) {
+    db.query("select 1");
+}
+"#,
+    );
+    let memory = Arc::new(MemoryDb::default());
+    let runtime = ScriptRuntime::load(db_config(&root, Arc::clone(&memory))).expect("load scripts");
+
+    let error = runtime
+        .invoke("demo_no_db", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect_err("undeclared db permission must fail");
+    assert!(matches!(error, ScriptError::Runtime { .. }), "{error:?}");
+    assert!(
+        error
+            .to_string()
+            .contains("did not declare the `db` permission"),
+        "{error}"
+    );
+    assert!(memory.queries().is_empty());
+}
+
+#[tokio::test]
+async fn db_host_api_reports_missing_database_and_invalid_params() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_db_missing",
+        r#"
+kind = "script"
+id = "demo_db_missing"
+name = "缺少数据库"
+version = "0.1.0"
+exposure = ["api"]
+permissions = { db = true }
+"#,
+        r#"
+fn run(ctx, args) {
+    db.query("select 1");
+}
+"#,
+    );
+    let runtime =
+        ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))).expect("load scripts");
+    let error = runtime
+        .invoke("demo_db_missing", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect_err("missing database must fail");
+    assert!(matches!(error, ScriptError::Runtime { .. }), "{error:?}");
+    assert!(
+        error.to_string().contains("database is not configured"),
+        "{error}"
+    );
+
+    let other = TempRoot::new();
+    other.package(
+        "demo_db_params",
+        r#"
+kind = "script"
+id = "demo_db_params"
+name = "参数错误"
+version = "0.1.0"
+exposure = ["api"]
+permissions = { db = true }
+"#,
+        r#"
+fn run(ctx, args) {
+    db.query("select 1", #{ a: 1 });
+}
+"#,
+    );
+    let memory = Arc::new(MemoryDb::default());
+    let runtime =
+        ScriptRuntime::load(db_config(&other, Arc::clone(&memory))).expect("load scripts");
+    let error = runtime
+        .invoke("demo_db_params", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect_err("non-array params must fail");
+    assert!(matches!(error, ScriptError::Runtime { .. }), "{error:?}");
+    assert!(
+        error.to_string().contains("db params must be an array"),
+        "{error}"
+    );
+    assert!(memory.queries().is_empty());
 }
 
 #[tokio::test]

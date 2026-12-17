@@ -9,6 +9,7 @@ use std::time::Instant;
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
+use lingsense_core::script_db::{ScriptDb, ScriptSqlBatch};
 use lingsense_core::script_source::ScriptPackageSource;
 use rhai::{AST, Engine, FnAccess};
 use serde_json::{Value, json};
@@ -34,6 +35,8 @@ pub struct ScriptRuntimeConfig {
     pub limits: ScriptLimits,
     /// KV 实现；为 `None` 时 `kv.*` 在运行期返回错误。
     pub kv: Option<Arc<dyn KvStore>>,
+    /// 数据库实现；为 `None` 时装载期 SQL 与 `db.*` 返回错误。
+    pub db: Option<Arc<dyn ScriptDb>>,
 }
 
 impl ScriptRuntimeConfig {
@@ -65,6 +68,7 @@ impl ScriptRuntimeConfig {
             ids,
             limits,
             kv: None,
+            db: None,
         }
     }
 
@@ -73,6 +77,27 @@ impl ScriptRuntimeConfig {
         self.kv = Some(kv);
         self
     }
+
+    /// 注入脚本数据库实现。
+    pub fn with_db(mut self, db: Arc<dyn ScriptDb>) -> Self {
+        self.db = Some(db);
+        self
+    }
+}
+
+/// 当前已装载脚本包的原始文件内容；发布到文件库时与运行版本保持一致。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScriptPackageContent {
+    /// 清单文件（`manifest.toml`）原文。
+    pub manifest: String,
+    /// 源码文件名（清单 `file` 字段，缺省 `main.rhai`）。
+    pub source_file: String,
+    /// 源码原文。
+    pub source: String,
+    /// 脚本 SQL 文件名（清单 `sql` 字段）；未声明时为 `None`。
+    pub sql_file: Option<String>,
+    /// 脚本 SQL 原文；未声明时为 `None`。
+    pub sql: Option<String>,
 }
 
 /// 已装载的脚本运行时；进程内共享。
@@ -81,6 +106,7 @@ pub struct ScriptRuntime {
     env: Arc<HostEnv>,
     order: Vec<String>,
     navigation: UiSnapshot,
+    packages: HashMap<String, ScriptPackageContent>,
 }
 
 impl ScriptRuntime {
@@ -130,22 +156,38 @@ impl ScriptRuntime {
             config.workspace_id,
             config.ids,
             config.kv.clone(),
+            config.db.clone(),
         ));
         let engine = Arc::new(host::build_engine(Arc::clone(&env)));
         let _ = env.engine.set(Arc::downgrade(&engine));
 
         let mut scripts: HashMap<String, Arc<ScriptUnit>> = HashMap::with_capacity(order.len());
+        let mut packages: HashMap<String, ScriptPackageContent> =
+            HashMap::with_capacity(order.len());
+        let mut sql_batches: Vec<ScriptSqlBatch> = Vec::new();
         for index in order {
             let manifest = &manifests[index];
-            let ast =
-                engine
-                    .compile(&snapshots[index].source)
-                    .map_err(|error| ScriptError::Compile {
-                        script: manifest.id.clone(),
-                        message: error.to_string(),
-                    })?;
+            let snapshot = &snapshots[index];
+            let ast = engine
+                .compile(&snapshot.source)
+                .map_err(|error| ScriptError::Compile {
+                    script: manifest.id.clone(),
+                    message: error.to_string(),
+                })?;
             let functions = public_functions(&ast);
             validate_entries(manifest, &functions)?;
+            if let Some(sql_file) = &manifest.sql {
+                let sql = snapshot.sql.as_ref().ok_or_else(|| ScriptError::Sql {
+                    message: format!(
+                        "script `{}` declares sql file `{sql_file}` but the package snapshot has no SQL content",
+                        manifest.id
+                    ),
+                })?;
+                sql_batches.push(ScriptSqlBatch {
+                    script_id: manifest.id.clone(),
+                    sql: sql.clone(),
+                });
+            }
             scripts.insert(
                 manifest.id.clone(),
                 Arc::new(ScriptUnit {
@@ -153,6 +195,30 @@ impl ScriptRuntime {
                     ast,
                 }),
             );
+            packages.insert(
+                manifest.id.clone(),
+                ScriptPackageContent {
+                    manifest: snapshot.manifest.clone(),
+                    source_file: manifest.file.clone(),
+                    source: snapshot.source.clone(),
+                    sql_file: manifest.sql.clone(),
+                    sql: snapshot.sql.clone(),
+                },
+            );
+        }
+
+        if let Some(first) = sql_batches.first() {
+            let db = config.db.as_ref().ok_or_else(|| ScriptError::Sql {
+                message: format!(
+                    "script `{}` sql requires a configured database",
+                    first.script_id
+                ),
+            })?;
+            db.apply_scripts(&sql_batches)
+                .map_err(|error| ScriptError::Sql {
+                    message: error.message,
+                })?;
+            tracing::info!(scripts = sql_batches.len(), "script sql executed");
         }
 
         {
@@ -191,7 +257,13 @@ impl ScriptRuntime {
             env,
             order: resolved_ids,
             navigation,
+            packages,
         })
+    }
+
+    /// 读取指定脚本当前已装载的包原文；脚本不存在时返回 `None`。
+    pub fn package(&self, id: &str) -> Option<&ScriptPackageContent> {
+        self.packages.get(id)
     }
 
     /// 已本地化的菜单与页面快照。
@@ -544,6 +616,7 @@ mod tests {
             description: String::new(),
             description_en: None,
             file: "main.rhai".to_owned(),
+            sql: None,
             load_order: order,
             requires: requires.iter().map(|item| (*item).to_owned()).collect(),
             entry: None,

@@ -236,6 +236,10 @@ async fn decrypts_request_and_encrypts_response() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers().get(ENCRYPTED_HEADER).unwrap(), ALGORITHM);
     assert_eq!(
+        response.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
+    assert_eq!(
         response.headers().get(header::CONTENT_TYPE).unwrap(),
         "text/plain; charset=utf-8"
     );

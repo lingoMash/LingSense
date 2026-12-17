@@ -90,12 +90,15 @@ use utoipa::OpenApi;
         crate::scripts::invoke,
         crate::scripts::schema,
         crate::scripts::reload,
+        crate::scripts::delete_script,
+        crate::script_files::get_files,
+        crate::script_files::save_files,
+        crate::script_scaffold::scaffold,
         crate::script_pages::list,
         crate::script_pages::options,
         crate::script_pages::create,
         crate::script_pages::update,
         crate::script_pages::offline,
-        crate::script_pages::online,
         crate::test_cases::stores,
         crate::test_cases::run_graph,
         crate::test_cases::run_vector,
@@ -187,6 +190,15 @@ use utoipa::OpenApi;
         crate::scripts::SchemaPreviewRequest,
         crate::scripts::SchemaPreviewResponse,
         crate::scripts::ScriptLogInfo,
+        crate::script_files::ScriptFilesResponse,
+        crate::script_files::ScriptFileContent,
+        crate::script_files::SaveScriptFilesPayload,
+        crate::script_files::SaveScriptFilesResponse,
+        crate::script_scaffold::ScaffoldScriptPayload,
+        crate::script_scaffold::ScaffoldScriptResponse,
+        crate::script_scaffold::ScaffoldPermissions,
+        crate::script_scaffold::ScaffoldTable,
+        crate::script_scaffold::ScaffoldColumn,
         crate::script_pages::ScriptPageDto,
         crate::script_pages::PublishScriptPagePayload,
         crate::script_pages::UpdateScriptPagePayload,
@@ -413,14 +425,16 @@ mod tests {
         let document = ApiDoc::openapi();
         for path in [
             "/api/v1/scripts",
+            "/api/v1/scripts/{id}",
             "/api/v1/scripts/{id}/invoke",
             "/api/v1/scripts/{id}/schema",
+            "/api/v1/scripts/{id}/files",
             "/api/v1/scripts/reload",
+            "/api/v1/scripts/scaffold",
             "/api/v1/script-pages",
             "/api/v1/script-pages/options",
             "/api/v1/script-pages/{id}",
             "/api/v1/script-pages/{id}/offline",
-            "/api/v1/script-pages/{id}/online",
         ] {
             assert!(
                 document.paths.paths.contains_key(path),
@@ -439,12 +453,24 @@ mod tests {
             "UpdateScriptPagePayload",
             "ScriptPageStatusPayload",
             "ScriptPageOptionsResponse",
+            "ScaffoldScriptPayload",
+            "ScaffoldScriptResponse",
+            "ScaffoldPermissions",
+            "ScaffoldTable",
+            "ScaffoldColumn",
+            "ScriptFilesResponse",
+            "ScriptFileContent",
+            "SaveScriptFilesPayload",
+            "SaveScriptFilesResponse",
         ] {
             assert!(
                 components.schemas.contains_key(schema),
                 "缺少脚本功能页面 DTO：{schema}"
             );
         }
+        let files = &document.paths.paths["/api/v1/scripts/{id}/files"];
+        assert!(files.get.is_some(), "脚本包文件读取接口应为 GET");
+        assert!(files.put.is_some(), "脚本包文件保存接口应为 PUT");
     }
 
     #[test]

@@ -20,8 +20,9 @@ use lingsense_mq::Nats;
 use lingsense_rhai::{ScriptLimits, ScriptRuntime, ScriptRuntimeConfig};
 use lingsense_store::{
     BlobClient, Cache, Database, FileLibraryScriptSource, MeilisearchClient, MemgraphClient,
-    PgScriptKv, QdrantClient, RedisOps, SysDepartmentRepository, SysParameterRepository,
-    SysToolInput, SysToolRepository, SysUserRepository, TOOL_SOURCE_BUILTIN, WorkspaceScope,
+    PgScriptDb, PgScriptKv, QdrantClient, RedisOps, SysDepartmentRepository,
+    SysParameterRepository, SysToolInput, SysToolRepository, SysUserRepository,
+    TOOL_SOURCE_BUILTIN, WorkspaceScope,
 };
 use lingsense_tool::ToolRegistry;
 use serde::Deserialize;
@@ -182,8 +183,15 @@ async fn main() -> Result<()> {
         ..ScriptLimits::default()
     };
     let script_workspace = WorkspaceScope::bootstrap().workspace_id();
-    let script_publish_folder = (config.scripts.source.trim() == "file_library")
-        .then(|| file_folder_segments(&config.scripts.file_folder));
+    let script_file_folder = file_folder_segments(&config.scripts.file_folder);
+    let script_publish_folder =
+        (config.scripts.source.trim() == "file_library").then(|| script_file_folder.clone());
+    let script_source_is_dir = config.scripts.source.trim() == "dir";
+    let script_local_dir = if config.scripts.dir.trim().is_empty() {
+        PathBuf::from("scripts")
+    } else {
+        PathBuf::from(&config.scripts.dir)
+    };
     let script_config = match config.scripts.source.trim() {
         "file_library" => ScriptRuntimeConfig::from_source(
             Arc::new(FileLibraryScriptSource::new(
@@ -205,6 +213,10 @@ async fn main() -> Result<()> {
         ),
     }
     .with_kv(Arc::new(PgScriptKv::new(
+        database.clone(),
+        tokio::runtime::Handle::current(),
+    )))
+    .with_db(Arc::new(PgScriptDb::new(
         database.clone(),
         tokio::runtime::Handle::current(),
     )));
@@ -255,6 +267,9 @@ async fn main() -> Result<()> {
         probe_timeout,
         max_upload_bytes: config.blob.max_upload_bytes,
         script_publish_folder,
+        script_file_folder,
+        script_local_dir,
+        script_source_is_dir,
         metrics: lingsense_api::metrics::install(),
     };
     let spike_state = spike::SpikeState {
@@ -664,15 +679,14 @@ fn validate_scripts(scripts: &ScriptsConfig) -> Result<()> {
             scripts.source
         );
     }
-    if source == "dir" {
-        if scripts.dir.trim().is_empty() {
-            bail!("scripts.dir is empty: set config/config.toml or SCRIPTS_DIR");
-        }
-    } else if !valid_file_folder(&scripts.file_folder) {
+    if !valid_file_folder(&scripts.file_folder) {
         bail!(
             "scripts.file_folder is invalid: {} (expected `/`-separated folder names such as system/script)",
             scripts.file_folder
         );
+    }
+    if source == "dir" && scripts.dir.trim().is_empty() {
+        bail!("scripts.dir is empty: set config/config.toml or SCRIPTS_DIR");
     }
     Ok(())
 }

@@ -321,7 +321,8 @@ impl Default for ModelConfig {
 pub struct ScriptsConfig {
     /// 脚本来源：`dir`（本地目录，调试用）或 `file_library`（文件库发布目录）。
     pub source: String,
-    /// 文件库来源的发布目录路径，按 `/` 分段；仅 `source = "file_library"` 生效。
+    /// 脚本发布目录路径（功能页面发布时自动维护 `{脚本ID}` 子目录），按 `/` 分段；
+    /// 文件库来源与发布归档共用，默认 `system/script`。
     pub file_folder: String,
     /// 脚本根目录；相对当前工作目录；仅 `source = "dir"` 生效。
     pub dir: String,

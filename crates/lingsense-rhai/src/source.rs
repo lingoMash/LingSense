@@ -37,32 +37,52 @@ impl ScriptPackageSource for FsScriptSource {
                     message: error.to_string(),
                 }
             })?;
-            let source = source_text(&directory, &manifest)?;
+            let (source, sql) = package_texts(&directory, &manifest)?;
             snapshots.push(ScriptPackageSnapshot {
                 label: directory.display().to_string(),
                 expected_id: None,
                 manifest,
                 source,
+                sql,
             });
         }
         Ok(snapshots)
     }
 }
 
-/// 读取包内源码文本；清单非法时保留空源码，由运行时核心统一报告清单错误。
-fn source_text(directory: &Path, manifest: &str) -> Result<String, ScriptPackageSourceError> {
+/// 读取包内源码与 SQL 文本；清单非法时保留空内容，由运行时核心统一报告清单错误。
+fn package_texts(
+    directory: &Path,
+    manifest: &str,
+) -> Result<(String, Option<String>), ScriptPackageSourceError> {
     let Ok(parsed) = toml::from_str::<ScriptManifest>(manifest) else {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     };
     if parsed.validate().is_err() {
-        return Ok(String::new());
+        return Ok((String::new(), None));
     }
     let source_path = directory.join(&parsed.file);
-    std::fs::read_to_string(&source_path).map_err(|error| ScriptPackageSourceError::Io {
-        script: parsed.id,
-        path: source_path.display().to_string(),
-        message: error.to_string(),
-    })
+    let source =
+        std::fs::read_to_string(&source_path).map_err(|error| ScriptPackageSourceError::Io {
+            script: parsed.id.clone(),
+            path: source_path.display().to_string(),
+            message: error.to_string(),
+        })?;
+    let sql = match &parsed.sql {
+        Some(file_name) => {
+            let sql_path = directory.join(file_name);
+            let content = std::fs::read_to_string(&sql_path).map_err(|error| {
+                ScriptPackageSourceError::Io {
+                    script: parsed.id.clone(),
+                    path: sql_path.display().to_string(),
+                    message: error.to_string(),
+                }
+            })?;
+            Some(content)
+        }
+        None => None,
+    };
+    Ok((source, sql))
 }
 
 /// 递归发现包含清单的脚本包目录；不进入已识别包的子目录。

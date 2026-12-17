@@ -49,6 +49,8 @@ pub enum ScriptErrorKind {
     Io,
     /// KV 基础设施不可用或失败。
     Kv,
+    /// 脚本 SQL 执行或数据库访问失败。
+    Sql,
     /// 运行时尚未装载。
     Unavailable,
 }
@@ -76,6 +78,7 @@ impl ScriptErrorKind {
             Self::Ui => "ui",
             Self::Io => "io",
             Self::Kv => "kv",
+            Self::Sql => "sql",
             Self::Unavailable => "unavailable",
         }
     }
@@ -232,6 +235,12 @@ pub enum ScriptError {
         /// 失败原因。
         message: String,
     },
+    /// 脚本 SQL 执行或数据库访问失败。
+    #[error("script SQL failed: {message}")]
+    Sql {
+        /// 失败原因（含出错脚本标识）。
+        message: String,
+    },
     /// 运行时未装载。
     #[error("script runtime is unavailable: {message}")]
     Unavailable {
@@ -263,6 +272,7 @@ impl ScriptError {
             Self::Ui { .. } => ScriptErrorKind::Ui,
             Self::Io { .. } => ScriptErrorKind::Io,
             Self::Kv { .. } => ScriptErrorKind::Kv,
+            Self::Sql { .. } => ScriptErrorKind::Sql,
             Self::Unavailable { .. } => ScriptErrorKind::Unavailable,
         }
     }
@@ -272,11 +282,16 @@ impl ScriptError {
         let mut detail = json!({ "kind": self.kind().as_str() });
         let object = detail.as_object_mut().expect("details is an object");
         match self {
-            Self::Manifest { .. }
-            | Self::DependencyMissing { .. }
+            Self::Manifest { message, .. } => {
+                object.insert("reason".into(), json!(message));
+            }
+            Self::Compile { script, message } => {
+                object.insert("script".into(), json!(script));
+                object.insert("reason".into(), json!(message));
+            }
+            Self::DependencyMissing { .. }
             | Self::DependencyCycle { .. }
             | Self::SystemDependency { .. }
-            | Self::Compile { .. }
             | Self::DuplicateId { .. }
             | Self::Io { .. }
             | Self::Ui { .. }
@@ -323,6 +338,9 @@ impl ScriptError {
             }
             Self::Kv { script, .. } => {
                 object.insert("script".into(), json!(script));
+            }
+            Self::Sql { message } => {
+                object.insert("reason".into(), json!(message));
             }
         }
         detail

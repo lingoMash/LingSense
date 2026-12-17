@@ -18,6 +18,7 @@ pub mod error;
 pub mod graph;
 pub mod kv;
 pub mod redis;
+pub mod script_db;
 mod script_source;
 pub mod search;
 pub mod vector;
@@ -53,6 +54,7 @@ pub use repository::{
     TOOL_SOURCE_MANUAL, TOOL_STATUS_ACTIVE, TOOL_STATUS_DISABLED, WriteResult,
 };
 pub use scope::{DEFAULT_WORKSPACE_ID, WorkspaceScope};
+pub use script_db::PgScriptDb;
 pub use script_source::{FileLibraryScriptSource, MAX_SCRIPT_FILE_BYTES};
 pub use search::{MeilisearchClient, SearchResults, SearchTask, SearchTaskDetail, SearchTaskError};
 pub use vector::{QdrantClient, VectorDistance, VectorHit, VectorPoint};

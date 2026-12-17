@@ -13,9 +13,9 @@ use lingsense_core::i18n::Locale;
 use lingsense_core::id::SnowflakeId;
 use lingsense_core::time::to_millis;
 use lingsense_store::{
-    SCRIPT_PAGE_STATUS_OFFLINE, SCRIPT_PAGE_STATUS_PUBLISHED, SysAuditEntry, SysMenuRepository,
-    SysScriptPageCreate, SysScriptPageDetail, SysScriptPagePermission, SysScriptPageRepository,
-    SysScriptPageUpdate, WorkspaceScope, WriteResult,
+    SCRIPT_PAGE_STATUS_OFFLINE, SysAuditEntry, SysMenuRepository, SysScriptPageCreate,
+    SysScriptPageDetail, SysScriptPagePermission, SysScriptPageRepository, SysScriptPageUpdate,
+    WorkspaceScope, WriteResult,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,7 +27,10 @@ use crate::error::{ApiError, ApiJson};
 use crate::locale::RequestLocale;
 use crate::query::{ApiQuery, ListQuery};
 use crate::request_id::RequestId;
-use crate::scripts::{run_schema_entry, schema_error, schema_page_permissions};
+use crate::script_publish::withdraw_script_package;
+use crate::scripts::{
+    reload_runtime, run_schema_entry, schema_error, schema_page_permissions, script_error,
+};
 
 /// 脚本功能页面路由。
 pub fn router() -> Router<AppState> {
@@ -36,7 +39,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/script-pages/options", get(options))
         .route("/api/v1/script-pages/{id}", put(update))
         .route("/api/v1/script-pages/{id}/offline", post(offline))
-        .route("/api/v1/script-pages/{id}/online", post(online))
 }
 
 /// 已发布功能页面 DTO。
@@ -282,12 +284,7 @@ pub async fn create(
     RequestLocale(locale): RequestLocale,
     ApiJson(payload): ApiJson<PublishScriptPagePayload>,
 ) -> Result<Json<ScriptPageDto>, ApiError> {
-    require_permission(
-        &request_id,
-        locale,
-        &principal,
-        ToolCode::SYS_PACKAGE_PUBLISH,
-    )?;
+    require_publish_permissions(&request_id, locale, &principal)?;
     validate_script_id(&request_id, locale, &payload.script_id)?;
     validate_layout(
         &request_id,
@@ -305,6 +302,15 @@ pub async fn create(
         .await
         .map_err(|error| schema_error(&request_id, locale, error))?;
     let permissions = page_permissions(&runtime, &payload.script_id, &run.schema);
+    publish_page_script_package(
+        &state,
+        &principal,
+        &request_id,
+        locale,
+        &runtime,
+        &payload.script_id,
+    )
+    .await?;
     let audit = audit(
         &principal,
         "script_page.publish",
@@ -374,12 +380,7 @@ pub async fn update(
     Path(id): Path<SnowflakeId>,
     ApiJson(payload): ApiJson<UpdateScriptPagePayload>,
 ) -> Result<Json<ScriptPageDto>, ApiError> {
-    require_permission(
-        &request_id,
-        locale,
-        &principal,
-        ToolCode::SYS_PACKAGE_PUBLISH,
-    )?;
+    require_publish_permissions(&request_id, locale, &principal)?;
     let repo = SysScriptPageRepository::new(
         &state.database,
         &WorkspaceScope::new(principal.workspace_id()),
@@ -405,6 +406,15 @@ pub async fn update(
         .await
         .map_err(|error| schema_error(&request_id, locale, error))?;
     let permissions = page_permissions(&runtime, &current.page.script_id, &run.schema);
+    publish_page_script_package(
+        &state,
+        &principal,
+        &request_id,
+        locale,
+        &runtime,
+        &current.page.script_id,
+    )
+    .await?;
     let audit = audit(
         &principal,
         "script_page.update",
@@ -455,7 +465,7 @@ pub async fn update(
     }
 }
 
-/// 下线功能页面：禁用菜单节点并标记 offline。
+/// 下线功能页面：撤销发布，清除页面绑定与菜单节点，并撤回文件库脚本包。
 #[utoipa::path(
     post,
     path = "/api/v1/script-pages/{id}/offline",
@@ -465,7 +475,7 @@ pub async fn update(
     responses(
         (status = 200, description = "已下线", body = ScriptPageDto),
         (status = 404, description = "页面不存在"),
-        (status = 409, description = "版本冲突")
+        (status = 409, description = "版本冲突、脚本被依赖或发布包不完整")
     )
 )]
 pub async fn offline(
@@ -476,93 +486,113 @@ pub async fn offline(
     Path(id): Path<SnowflakeId>,
     ApiJson(payload): ApiJson<ScriptPageStatusPayload>,
 ) -> Result<Json<ScriptPageDto>, ApiError> {
-    change_status(
-        &state,
-        &principal,
+    require_permission(
         &request_id,
         locale,
-        id,
-        payload.version,
-        SCRIPT_PAGE_STATUS_OFFLINE,
-    )
-    .await
-}
-
-/// 重新上线功能页面：启用菜单节点并恢复 published。
-#[utoipa::path(
-    post,
-    path = "/api/v1/script-pages/{id}/online",
-    tag = "script-pages",
-    params(("id" = String, Path, description = "功能页面 ID")),
-    request_body = ScriptPageStatusPayload,
-    responses(
-        (status = 200, description = "已上线", body = ScriptPageDto),
-        (status = 404, description = "页面不存在"),
-        (status = 409, description = "版本冲突")
-    )
-)]
-pub async fn online(
-    State(state): State<AppState>,
-    Authenticated(principal): Authenticated,
-    Extension(request_id): Extension<RequestId>,
-    RequestLocale(locale): RequestLocale,
-    Path(id): Path<SnowflakeId>,
-    ApiJson(payload): ApiJson<ScriptPageStatusPayload>,
-) -> Result<Json<ScriptPageDto>, ApiError> {
-    change_status(
-        &state,
         &principal,
-        &request_id,
-        locale,
-        id,
-        payload.version,
-        SCRIPT_PAGE_STATUS_PUBLISHED,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn change_status(
-    state: &AppState,
-    principal: &Principal,
-    request_id: &RequestId,
-    locale: Locale,
-    id: SnowflakeId,
-    version: i64,
-    status: &str,
-) -> Result<Json<ScriptPageDto>, ApiError> {
-    require_permission(request_id, locale, principal, ToolCode::SYS_PACKAGE_PUBLISH)?;
-    let action = if status == SCRIPT_PAGE_STATUS_OFFLINE {
-        "script_page.offline"
-    } else {
-        "script_page.online"
-    };
-    let audit = audit(
-        principal,
-        action,
-        format!("script_page:{id}"),
-        json!({ "version": version, "status": status }),
-    );
+        ToolCode::SYS_PACKAGE_PUBLISH,
+    )?;
     let repo = SysScriptPageRepository::new(
         &state.database,
         &WorkspaceScope::new(principal.workspace_id()),
     );
-    let result = repo
-        .set_status(id, version, status, &audit)
+    let detail = repo
+        .find(id)
         .await
-        .map_err(|error| map_store(request_id, locale, error))?;
-    match result {
-        WriteResult::Ok(page) => {
-            let detail = repo
-                .find(page.id)
-                .await
-                .map_err(|error| map_store(request_id, locale, error))?
-                .ok_or_else(|| not_found(request_id, locale))?;
-            Ok(Json(page_dto(detail)))
-        }
-        WriteResult::NotFound => Err(not_found(request_id, locale)),
-        WriteResult::Conflict => Err(conflict(request_id, locale)),
+        .map_err(|error| map_store(&request_id, locale, error))?
+        .ok_or_else(|| not_found(&request_id, locale))?;
+    if detail.page.version != payload.version {
+        return Err(conflict(&request_id, locale));
     }
+    let script_id = detail.page.script_id.clone();
+    if !state.script_source_is_dir {
+        let runtime = state.scripts.current();
+        if let Some(dependent) = runtime.summaries().into_iter().find(|summary| {
+            summary.id != script_id
+                && summary
+                    .requires
+                    .iter()
+                    .any(|required| required == &script_id)
+        }) {
+            return Err(
+                ApiError::new(&request_id, ErrorCode::Conflict, locale).with_details(json!({
+                    "reason": "script_required_by",
+                    "scriptId": script_id,
+                    "requiredBy": dependent.id,
+                })),
+            );
+        }
+    }
+    withdraw_script_package(&state, &principal, &request_id, locale, &script_id).await?;
+    let audit = audit(
+        &principal,
+        "script_page.offline",
+        format!("script_page:{id}"),
+        json!({ "version": payload.version, "scriptId": script_id }),
+    );
+    let result = repo
+        .unpublish(id, payload.version, &audit)
+        .await
+        .map_err(|error| map_store(&request_id, locale, error))?;
+    match result {
+        WriteResult::Ok(_) => {
+            if !state.script_source_is_dir
+                && let Err(error) = reload_runtime(&state, &principal, &request_id, locale).await
+            {
+                tracing::warn!(script = %script_id, "failed to reload scripts after offline");
+                return Err(error);
+            }
+            let mut dto = page_dto(detail);
+            dto.status = SCRIPT_PAGE_STATUS_OFFLINE.to_owned();
+            Ok(Json(dto))
+        }
+        WriteResult::NotFound => Err(not_found(&request_id, locale)),
+        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+    }
+}
+
+/// 功能页面发布前置权限：包发布与文件库目录/上传写权限同时校验。
+fn require_publish_permissions(
+    request_id: &RequestId,
+    locale: Locale,
+    principal: &Principal,
+) -> Result<(), ApiError> {
+    require_permission(request_id, locale, principal, ToolCode::SYS_PACKAGE_PUBLISH)?;
+    require_permission(
+        request_id,
+        locale,
+        principal,
+        ToolCode::SYS_FILE_FOLDER_CREATE,
+    )?;
+    require_permission(request_id, locale, principal, ToolCode::SYS_FILE_UPLOAD)
+}
+
+/// 把当前生效脚本包发布到文件库；有新文件记录时重载脚本运行时。
+async fn publish_page_script_package(
+    state: &AppState,
+    principal: &Principal,
+    request_id: &RequestId,
+    locale: Locale,
+    runtime: &lingsense_rhai::ScriptRuntime,
+    script_id: &str,
+) -> Result<(), ApiError> {
+    let package = runtime.package(script_id).ok_or_else(|| {
+        script_error(
+            request_id,
+            locale,
+            &lingsense_rhai::ScriptError::NotFound {
+                id: script_id.to_owned(),
+            },
+        )
+    })?;
+    let uploaded = crate::script_publish::publish_script_package(
+        state, principal, request_id, locale, script_id, package,
+    )
+    .await?;
+    if uploaded > 0 {
+        reload_runtime(state, principal, request_id, locale).await?;
+    }
+    Ok(())
 }
 
 fn page_permissions(
@@ -612,6 +642,7 @@ fn validate_script_id(request_id: &RequestId, locale: Locale, value: &str) -> Re
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_layout(
     request_id: &RequestId,
     locale: Locale,
@@ -689,4 +720,73 @@ fn not_found(request_id: &RequestId, locale: Locale) -> ApiError {
 
 fn conflict(request_id: &RequestId, locale: Locale) -> ApiError {
     ApiError::new(request_id, ErrorCode::Conflict, locale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lingsense_auth::{Subject, ToolCodeSet, UserVisibility};
+    use lingsense_core::id::IdGenerator;
+
+    fn principal(tools: &[ToolCode]) -> Principal {
+        let ids = IdGenerator::new(0).expect("valid node id");
+        Principal::new(
+            Subject::User {
+                id: ids.next_id(),
+                username: "tester".to_owned(),
+                nickname: "tester".to_owned(),
+                email: None,
+            },
+            ids.next_id(),
+            Vec::new(),
+            Vec::new(),
+            ToolCodeSet::from_tools(tools.iter().cloned()),
+            UserVisibility::default(),
+            false,
+            None,
+            1,
+            ids.next_id(),
+            "token-hash".to_owned(),
+            i64::MAX,
+        )
+    }
+
+    #[test]
+    fn publish_permissions_require_file_library_write_tools() {
+        let request_id = RequestId("req-perm".to_owned());
+        let cases = [
+            (
+                vec![ToolCode::SYS_PACKAGE_PUBLISH],
+                "sys_file_folder_create",
+            ),
+            (
+                vec![
+                    ToolCode::SYS_PACKAGE_PUBLISH,
+                    ToolCode::SYS_FILE_FOLDER_CREATE,
+                ],
+                "sys_file_upload",
+            ),
+        ];
+        for (tools, expected) in cases {
+            let error = require_publish_permissions(&request_id, Locale::ZhCn, &principal(&tools))
+                .expect_err("缺少文件库写权限时必须拒绝");
+            assert_eq!(error.0.error_code, ErrorCode::Forbidden);
+            let tool = error
+                .0
+                .details
+                .as_ref()
+                .and_then(|details| details["tool"].as_str());
+            assert_eq!(tool, Some(expected));
+        }
+
+        let allowed = principal(&[
+            ToolCode::SYS_PACKAGE_PUBLISH,
+            ToolCode::SYS_FILE_FOLDER_CREATE,
+            ToolCode::SYS_FILE_UPLOAD,
+        ]);
+        assert!(
+            require_publish_permissions(&request_id, Locale::ZhCn, &allowed).is_ok(),
+            "三项权限齐全时应放行"
+        );
+    }
 }

@@ -14,6 +14,8 @@ pub struct ScriptPackageSnapshot {
     pub manifest: String,
     /// 脚本源码文本。
     pub source: String,
+    /// 脚本 SQL 文本；清单未声明 `sql` 时为 `None`。
+    pub sql: Option<String>,
 }
 
 /// 脚本包来源失败。

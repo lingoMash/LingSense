@@ -8,5 +8,6 @@ pub mod i18n;
 pub mod id;
 pub mod kv;
 pub mod page;
+pub mod script_db;
 pub mod script_source;
 pub mod time;

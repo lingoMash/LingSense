@@ -18,7 +18,9 @@ use std::sync::Arc;
 use axum::Json;
 use axum::body::{Body, to_bytes};
 use axum::extract::{FromRef, Request, State};
-use axum::http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
+use axum::http::header::{
+    ACCEPT_LANGUAGE, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE,
+};
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -386,6 +388,10 @@ async fn encrypt_response(
                 HeaderName::from_static(ENCRYPTED_HEADER),
                 HeaderValue::from_static(ALGORITHM),
             );
+            // 加密响应绑定单次请求会话密钥，禁止任何层级缓存复用。
+            parts
+                .headers
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             Response::from_parts(parts, Body::from(cipher))
         }
         Err(error) => {

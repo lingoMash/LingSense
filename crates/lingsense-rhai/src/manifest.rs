@@ -60,6 +60,8 @@ impl Exposure {
 pub struct ScriptPermissions {
     /// 是否允许 `kv.*` Host API。
     pub kv: bool,
+    /// 是否允许 `db.*` Host API；开启即视为全库信任边界。
+    pub db: bool,
 }
 
 /// 入口级按钮权限声明；发布时按此在页面菜单下登记按钮权限节点。
@@ -99,6 +101,9 @@ pub struct ScriptManifest {
     /// 脚本文件，相对包目录，默认 `main.rhai`。
     #[serde(default = "default_file")]
     pub file: String,
+    /// 脚本 SQL 文件，纯文件名；声明时在装载与重载时整份幂等重放。
+    #[serde(default)]
+    pub sql: Option<String>,
     /// 加载排序值，越小越先加载；同一顺序按 ID 稳定排序。
     #[serde(default)]
     pub load_order: i32,
@@ -193,6 +198,15 @@ impl ScriptManifest {
         {
             return Err("file must be a plain relative file name".to_owned());
         }
+        if let Some(sql) = &self.sql
+            && (!Path::new(sql).is_relative()
+                || sql.trim().is_empty()
+                || sql != sql.trim()
+                || sql.contains("..")
+                || sql.contains(['/', '\\']))
+        {
+            return Err("sql must be a plain relative file name".to_owned());
+        }
 
         let mut requires = std::collections::HashSet::new();
         for dependency in &self.requires {
@@ -260,7 +274,7 @@ impl ScriptManifest {
 ///
 /// 规则与 `lingsense-auth` 的 `ToolCode` 保持一致：1..=64 个小写 ASCII 字符，
 /// 只允许字母、数字、`_`、`-`，且不得占用系统工具的 `sys_` 前缀。
-pub(crate) fn validate_script_id(value: &str, name: &str) -> Result<(), String> {
+pub fn validate_script_id(value: &str, name: &str) -> Result<(), String> {
     if value.is_empty() || value.len() > 64 {
         return Err(format!("{name} must be 1..=64 ASCII characters"));
     }
@@ -307,7 +321,7 @@ pub(crate) fn validate_identifier(value: &str, name: &str) -> Result<(), String>
 }
 
 /// 校验函数名：Rhai 标识符，只允许字母、数字与下划线，且不以数字开头。
-pub(crate) fn validate_function_name(value: &str) -> Result<(), String> {
+pub fn validate_function_name(value: &str) -> Result<(), String> {
     let mut chars = value.chars();
     let Some(first) = chars.next() else {
         return Err("entry name must not be empty".to_owned());
@@ -335,6 +349,7 @@ mod tests {
             description: String::new(),
             description_en: None,
             file: "main.rhai".to_owned(),
+            sql: None,
             load_order: 0,
             requires: Vec::new(),
             entry: None,
@@ -461,5 +476,44 @@ mod tests {
         let mut script = manifest("demo_echo");
         script.file = "../escape.rhai".to_owned();
         assert!(script.validate().is_err());
+    }
+
+    #[test]
+    fn permissions_db_defaults_false_and_parses() {
+        let base = "kind = \"script\"\nid = \"demo\"\nname = \"Demo\"\nversion = \"0.1.0\"\n";
+        let parsed = ScriptManifest::parse(Path::new("manifest.toml"), base).expect("parse");
+        assert!(!parsed.permissions.kv);
+        assert!(!parsed.permissions.db);
+
+        let with_db = ScriptManifest::parse(
+            Path::new("manifest.toml"),
+            &format!("{base}permissions = {{ db = true }}\n"),
+        )
+        .expect("parse with db");
+        assert!(with_db.permissions.db);
+        assert!(!with_db.permissions.kv);
+    }
+
+    #[test]
+    fn validate_sql_requires_plain_file_name_when_declared() {
+        let mut script = manifest("demo_echo");
+        assert!(script.validate().is_ok(), "缺省 sql 不校验");
+
+        for name in ["schema.sql", "entry.sql", "a-b_c.SQL"] {
+            script.sql = Some(name.to_owned());
+            assert!(script.validate().is_ok(), "用例：{name}");
+        }
+        for name in [
+            "",
+            " ",
+            " schema.sql",
+            "schema.sql ",
+            "../schema.sql",
+            "sql/schema.sql",
+            "sql\\schema.sql",
+        ] {
+            script.sql = Some(name.to_owned());
+            assert!(script.validate().is_err(), "用例：{name}");
+        }
     }
 }

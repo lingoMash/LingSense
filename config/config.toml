@@ -93,7 +93,7 @@ api_key = ""
 [scripts]
 # 脚本来源：dir（本地 scripts 目录，调试用）或 file_library（文件管理中的发布目录）。
 source = "dir"
-# 文件库来源的发布目录路径（按 / 分段）；仅 source = "file_library" 生效。
+# 脚本发布目录路径（按 / 分段）；功能页面发布时自动维护 {脚本ID} 子目录，文件库来源也使用该目录。
 file_folder = "system/script"
 # 系统脚本与业务脚本的根目录；启动时按 manifest 的加载顺序编译并装配；仅 source = "dir" 生效。
 dir = "scripts"

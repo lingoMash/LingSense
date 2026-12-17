@@ -63,6 +63,8 @@ export function createAlovaInstance(alovaConfig: Service.AlovaConfig) {
     statesHook: VueHook,
     requestAdapter: adapterFetch(),
     cacheFor: null,
+    // 每个加密请求使用独立 SM4 会话密钥；共享同一响应会让其它请求用错密钥解密（sm3 digest mismatch）。
+    shareRequest: false,
     baseURL: config.baseURL,
     timeout: config.timeout,
 

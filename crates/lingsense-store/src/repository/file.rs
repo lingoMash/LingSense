@@ -170,6 +170,90 @@ impl<'a> SysFileRepository<'a> {
         }
     }
 
+    /// 在指定父目录下按名称（不区分大小写）查找子目录；不存在返回 `None`。
+    async fn find_child_folder(
+        &self,
+        parent_id: Option<SnowflakeId>,
+        name: &str,
+    ) -> Result<Option<SysFileFolder>, StoreError> {
+        let row = sqlx::query_as::<_, SysFileFolderRow>(
+            "SELECT id, workspace_id, parent_id, name, created_by, created_at, updated_at
+             FROM sys_file_folders
+             WHERE workspace_id = $1
+               AND parent_id IS NOT DISTINCT FROM $2
+               AND lower(name) = lower($3)
+             LIMIT 1",
+        )
+        .bind(self.inner.scope().workspace_id().as_i64())
+        .bind(parent_id.map(|value| value.as_i64()))
+        .bind(name)
+        .fetch_optional(self.inner.pool())
+        .await?;
+        Ok(row.map(SysFileFolder::from))
+    }
+
+    /// 逐级解析或创建目录路径，返回最终目录；已有目录按同级名称不区分大小写复用。
+    ///
+    /// 每新建一层目录调用 `audit` 生成该层审计事件，并由 `create_folder` 与目录记录
+    /// 同事务写入；并发创建撞上唯一约束时回查并复用已落库目录。
+    pub async fn ensure_folder_path<F>(
+        &self,
+        path: &[String],
+        mut audit: F,
+    ) -> Result<SysFileFolder, StoreError>
+    where
+        F: FnMut(&str, Option<SnowflakeId>) -> SysAuditEntry,
+    {
+        let mut current: Option<SysFileFolder> = None;
+        for name in path {
+            let parent_id = current.as_ref().map(|folder| folder.id);
+            let folder = match self.find_child_folder(parent_id, name).await? {
+                Some(folder) => folder,
+                None => {
+                    let entry = audit(name, parent_id);
+                    match self.create_folder(name, parent_id, &entry).await {
+                        Ok(folder) => folder,
+                        Err(StoreError::Conflict(_)) => self
+                            .find_child_folder(parent_id, name)
+                            .await?
+                            .ok_or_else(|| {
+                                StoreError::Conflict(format!(
+                                    "folder `{name}` could not be created or reused"
+                                ))
+                            })?,
+                        Err(error) => return Err(error),
+                    }
+                }
+            };
+            current = Some(folder);
+        }
+        current.ok_or_else(|| StoreError::Invalid("folder path must not be empty".to_owned()))
+    }
+
+    /// 读取目录内指定文件名的最新记录（`created_at` 降序、`id` 降序）；不存在返回 `None`。
+    pub async fn latest_file_in_folder(
+        &self,
+        folder_id: SnowflakeId,
+        original_name: &str,
+    ) -> Result<Option<SysFile>, StoreError> {
+        let row = sqlx::query_as::<_, SysFileRow>(
+            "SELECT f.id, f.workspace_id, f.folder_id, f.hash, f.size_bytes, f.content_type,
+                    f.original_name, f.object_key, f.created_by, u.nickname AS uploader_name,
+                    f.created_at
+             FROM sys_files AS f
+             LEFT JOIN sys_users AS u ON u.id = f.created_by
+             WHERE f.workspace_id = $1 AND f.folder_id = $2 AND f.original_name = $3
+             ORDER BY f.created_at DESC, f.id DESC
+             LIMIT 1",
+        )
+        .bind(self.inner.scope().workspace_id().as_i64())
+        .bind(folder_id.as_i64())
+        .bind(original_name)
+        .fetch_optional(self.inner.pool())
+        .await?;
+        Ok(row.map(SysFile::from))
+    }
+
     /// 新建目录；同级目录名不区分大小写唯一。
     pub async fn create_folder(
         &self,
@@ -617,6 +701,91 @@ impl<'a> SysFileRepository<'a> {
         }
         tx.commit().await?;
         Ok(WriteResult::Ok(row.into()))
+    }
+
+    /// 按路径段查找目录；任一段缺失返回 `None`。
+    pub async fn find_folder_by_path(
+        &self,
+        segments: &[String],
+    ) -> Result<Option<SysFileFolder>, StoreError> {
+        if segments.is_empty() {
+            return Ok(None);
+        }
+        let workspace_id = self.inner.scope().workspace_id();
+        let mut parent_id: Option<i64> = None;
+        let mut found: Option<SysFileFolderRow> = None;
+        for segment in segments {
+            let row = sqlx::query_as::<_, SysFileFolderRow>(
+                "SELECT id, workspace_id, parent_id, name, created_by, created_at, updated_at
+                 FROM sys_file_folders
+                 WHERE workspace_id = $1
+                   AND parent_id IS NOT DISTINCT FROM $2
+                   AND lower(name) = lower($3)
+                 ORDER BY id
+                 LIMIT 1",
+            )
+            .bind(workspace_id.as_i64())
+            .bind(parent_id)
+            .bind(segment)
+            .fetch_optional(self.inner.pool())
+            .await?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            parent_id = Some(row.id);
+            found = Some(row);
+        }
+        Ok(found.map(Into::into))
+    }
+
+    /// 读取指定目录内每个文件名的最新记录（`created_at` 降序、`id` 降序取第一条）。
+    pub async fn latest_files_in_folder(
+        &self,
+        folder_id: SnowflakeId,
+    ) -> Result<Vec<SysScriptFile>, StoreError> {
+        let files = sqlx::query_as::<_, ScriptFileRow>(
+            "SELECT original_name, object_key, size_bytes
+             FROM (
+                 SELECT original_name, object_key, size_bytes,
+                        row_number() OVER (
+                            PARTITION BY original_name
+                            ORDER BY created_at DESC, id DESC
+                        ) AS rn
+                 FROM sys_files
+                 WHERE workspace_id = $1 AND folder_id = $2
+             ) AS latest
+             WHERE rn = 1
+             ORDER BY original_name",
+        )
+        .bind(self.inner.scope().workspace_id().as_i64())
+        .bind(folder_id.as_i64())
+        .fetch_all(self.inner.pool())
+        .await?;
+        Ok(files
+            .into_iter()
+            .map(|file| SysScriptFile {
+                original_name: file.original_name,
+                object_key: file.object_key,
+                size_bytes: file.size_bytes,
+            })
+            .collect())
+    }
+
+    /// 列出指定目录内全部文件记录 ID（含历史版本）。
+    pub async fn file_ids_in_folder(
+        &self,
+        folder_id: SnowflakeId,
+    ) -> Result<Vec<SnowflakeId>, StoreError> {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM sys_files
+             WHERE workspace_id = $1 AND folder_id = $2
+             ORDER BY id",
+        )
+        .bind(self.inner.scope().workspace_id().as_i64())
+        .bind(folder_id.as_i64())
+        .fetch_all(self.inner.pool())
+        .await?;
+        Ok(ids.into_iter().map(SnowflakeId::from).collect())
     }
 }
 

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import type { DataTableColumns } from 'naive-ui'
 import type {
+  ScaffoldScriptPayload,
   SchemaNode,
+  ScriptFileRole,
   ScriptInfo,
   ScriptLog,
   ScriptPageOption,
@@ -9,20 +11,23 @@ import type {
   ScriptPageRecord,
   ScriptPageUpdatePayload,
 } from '@/service/api/lingsense'
-import { h } from 'vue'
+import { defineAsyncComponent, h } from 'vue'
 import { NButton, NTag } from 'naive-ui'
 import ResultView from '@/components/schema/ResultView.vue'
 import SchemaRenderer from '@/components/schema/SchemaRenderer.vue'
 import {
+  deleteScript,
+  fetchScriptFiles,
   fetchScriptPageOptions,
   fetchScriptPages,
   fetchScripts,
   fetchScriptSchema,
+  generateScriptScaffold,
   invokeScript,
   offlineScriptPage,
-  onlineScriptPage,
   publishScriptPage,
   reloadScripts,
+  saveScriptFiles,
   updateScriptPage,
 } from '@/service'
 import { useRouteStore } from '@/store'
@@ -32,11 +37,15 @@ const { t } = useI18n()
 const router = useRouter()
 const routeStore = useRouteStore()
 
+/** 编辑器按需加载，避免 CodeMirror 进入管理台首包。 */
+const FileCodeEditor = defineAsyncComponent(() => import('./components/FileCodeEditor.vue'))
+
 const loadingScripts = ref(false)
 const scripts = ref<ScriptInfo[]>([])
 const selectedScriptId = ref('')
 const scriptKeyword = ref('')
 const activeTab = ref('preview')
+const onlineScriptIds = ref<string[]>([])
 const selectedScript = computed(() =>
   scripts.value.find(item => item.id === selectedScriptId.value) ?? null,
 )
@@ -51,6 +60,32 @@ const filteredScripts = computed(() => {
 const entryOptions = computed(() =>
   (selectedScript.value?.entries ?? []).map(entry => ({ label: entry, value: entry })),
 )
+
+/* ---------- 脚本文件 ---------- */
+interface ScriptFileDraft {
+  role: ScriptFileRole
+  name: string
+  content: string
+}
+
+const filesLoading = ref(false)
+const filesLoaded = ref(false)
+const filesEditable = ref(false)
+const filesSqlDeclared = ref(false)
+const scriptFileList = ref<ScriptFileDraft[]>([])
+const savedFileList = ref<ScriptFileDraft[]>([])
+const filesEditing = ref(false)
+const filesSaving = ref(false)
+const filesError = ref('')
+const activeFileRole = ref<ScriptFileRole>('manifest')
+const activeFile = computed(() =>
+  scriptFileList.value.find(file => file.role === activeFileRole.value) ?? scriptFileList.value[0] ?? null,
+)
+const filesDirty = computed(() => {
+  if (savedFileList.value.length !== scriptFileList.value.length)
+    return true
+  return scriptFileList.value.some((file, index) => file.content !== savedFileList.value[index]?.content)
+})
 
 /* ---------- 运行调试 ---------- */
 const runEntry = ref('')
@@ -166,14 +201,12 @@ const pageColumns = computed<DataTableColumns<ScriptPageRecord>>(() => [
         NButton,
         {
           text: true,
-          type: row.status === 'published' ? 'error' : 'primary',
+          type: 'error',
           size: 'small',
           onClick: () => void toggleStatus(row),
         },
         {
-          default: () => row.status === 'published'
-            ? t('system.studio.published.offline')
-            : t('system.studio.published.online'),
+          default: () => t('system.studio.published.offline'),
         },
       ),
       h(
@@ -194,20 +227,30 @@ watch(selectedScript, (script) => {
   runError.value = ''
   runDuration.value = null
   runOperations.value = null
+  filesEditing.value = false
+  filesError.value = ''
+  activeFileRole.value = 'manifest'
   if (!script) {
     pages.value = []
+    scriptFileList.value = []
+    savedFileList.value = []
+    filesLoaded.value = false
     return
   }
   const entries = script.entries ?? []
-  previewEntry.value = entries.includes('schema') ? 'schema' : entries[0] ?? 'schema'
+  const hasSchemaEntry = entries.includes('schema')
+  previewEntry.value = hasSchemaEntry ? 'schema' : entries[0] ?? 'schema'
   runEntry.value = script.entry || entries[0] || ''
   runArgsText.value = '{}'
-  void loadPreview()
+  // 没有 schema 入口的脚本不自动预生成页面，避免把业务入口当 schema 入口调用而报错。
+  if (hasSchemaEntry)
+    void loadPreview()
   void loadPages()
+  void loadScriptFiles(script.id)
 })
 
 onMounted(async () => {
-  await Promise.all([loadScripts(), loadPublishOptions()])
+  await Promise.all([loadScripts(), loadPublishOptions(), loadOnlineScripts()])
 })
 
 async function loadScripts() {
@@ -241,6 +284,119 @@ async function handleReload() {
   finally {
     loadingScripts.value = false
   }
+}
+
+/** 切换选中脚本；编辑态有未提交修改时先确认放弃。 */
+function selectScript(scriptId: string) {
+  if (scriptId === selectedScriptId.value)
+    return
+  if (filesEditing.value && filesDirty.value) {
+    window.$dialog?.warning({
+      title: t('system.studio.files.unsavedTitle'),
+      content: t('system.studio.files.unsavedConfirm'),
+      positiveText: t('system.studio.files.discard'),
+      negativeText: t('system.studio.files.stay'),
+      onPositiveClick: () => {
+        selectedScriptId.value = scriptId
+      },
+    })
+    return
+  }
+  selectedScriptId.value = scriptId
+}
+
+/** 载入脚本包三件套文件；切换脚本后过期的响应直接丢弃。 */
+async function loadScriptFiles(scriptId: string) {
+  filesLoading.value = true
+  filesError.value = ''
+  try {
+    const { isSuccess, data } = await fetchScriptFiles(scriptId)
+    if (selectedScript.value?.id !== scriptId)
+      return
+    if (!isSuccess || !data) {
+      scriptFileList.value = []
+      savedFileList.value = []
+      filesLoaded.value = false
+      return
+    }
+    const files: ScriptFileDraft[] = data.files.map(file => ({
+      role: file.role,
+      name: file.name,
+      content: file.content,
+    }))
+    scriptFileList.value = files
+    savedFileList.value = files.map(file => ({ ...file }))
+    filesEditable.value = data.editable
+    filesSqlDeclared.value = data.sqlDeclared
+    filesLoaded.value = true
+    if (!files.some(file => file.role === activeFileRole.value))
+      activeFileRole.value = files[0]?.role ?? 'manifest'
+  }
+  finally {
+    if (selectedScript.value?.id === scriptId)
+      filesLoading.value = false
+  }
+}
+
+function startFileEdit() {
+  if (!filesEditable.value || filesLoading.value)
+    return
+  filesError.value = ''
+  filesEditing.value = true
+}
+
+function cancelFileEdit() {
+  if (filesSaving.value)
+    return
+  scriptFileList.value = savedFileList.value.map(file => ({ ...file }))
+  filesError.value = ''
+  filesEditing.value = false
+}
+
+async function submitScriptFiles() {
+  const script = selectedScript.value
+  if (!script || filesSaving.value)
+    return
+  filesSaving.value = true
+  filesError.value = ''
+  try {
+    await saveScriptFiles(script.id, {
+      manifest: fileContentByRole('manifest'),
+      source: fileContentByRole('source'),
+      sql: fileContentByRole('sql'),
+    })
+    savedFileList.value = scriptFileList.value.map(file => ({ ...file }))
+    filesEditing.value = false
+    window.$message?.success(t('system.studio.files.saveSuccess'))
+    await loadScripts()
+  }
+  catch (error) {
+    filesError.value = (error as Error).message || t('system.studio.files.saveFailed')
+  }
+  finally {
+    filesSaving.value = false
+  }
+}
+
+function fileContentByRole(role: ScriptFileRole) {
+  return scriptFileList.value.find(file => file.role === role)?.content ?? ''
+}
+
+function isFileModified(file: ScriptFileDraft) {
+  const saved = savedFileList.value.find(item => item.role === file.role)
+  return !saved || saved.content !== file.content
+}
+
+function fileTabLabel(file: ScriptFileDraft) {
+  return filesEditing.value && isFileModified(file) ? `${file.name} *` : file.name
+}
+
+function editorLanguage(role: ScriptFileRole): 'toml' | 'rhai' | 'sql' {
+  if (role === 'sql')
+    return 'sql'
+  if (role === 'manifest')
+    return 'toml'
+  return 'rhai'
 }
 
 function parseRunArgs(): Record<string, any> | null {
@@ -350,6 +506,16 @@ async function loadPublishOptions() {
     options.value = data.directories
 }
 
+async function loadOnlineScripts() {
+  const { isSuccess, data } = await fetchScriptPages()
+  if (isSuccess && data)
+    onlineScriptIds.value = data.map(page => page.scriptId)
+}
+
+function isScriptOnline(scriptId: string) {
+  return onlineScriptIds.value.includes(scriptId)
+}
+
 function parentName(parentId?: string | null) {
   if (!parentId)
     return '-'
@@ -456,6 +622,7 @@ async function submitPublish() {
     )
     await routeStore.refreshNavigation()
     await loadPages()
+    await loadOnlineScripts()
   }
   finally {
     publishing.value = false
@@ -463,29 +630,38 @@ async function submitPublish() {
 }
 
 async function toggleStatus(page: ScriptPageRecord) {
-  if (page.status === 'published') {
-    window.$dialog?.warning({
-      title: t('system.studio.published.offline'),
-      content: t('system.studio.published.offlineConfirm', { name: page.name }),
-      positiveText: t('system.studio.published.offline'),
-      negativeText: t('system.studio.publishDialog.cancel'),
-      onPositiveClick: async () => {
-        const result = await offlineScriptPage(page.id, page.version)
-        if (!result.isSuccess)
-          return
-        window.$message?.success(t('system.studio.published.offlineSuccess'))
-        await routeStore.refreshNavigation()
-        await loadPages()
-      },
-    })
+  window.$dialog?.warning({
+    title: t('system.studio.published.offline'),
+    content: t('system.studio.published.offlineConfirm', { name: page.name }),
+    positiveText: t('system.studio.published.offline'),
+    negativeText: t('system.studio.publishDialog.cancel'),
+    onPositiveClick: async () => {
+      const result = await offlineScriptPage(page.id, page.version)
+      if (!result.isSuccess)
+        return
+      window.$message?.success(t('system.studio.published.offlineSuccess'))
+      await routeStore.refreshNavigation()
+      await Promise.all([loadPages(), loadScripts(), loadOnlineScripts()])
+    },
+  })
+}
+
+function confirmDeleteScript(script: ScriptInfo) {
+  if (isScriptOnline(script.id))
     return
-  }
-  const result = await onlineScriptPage(page.id, page.version)
-  if (!result.isSuccess)
-    return
-  window.$message?.success(t('system.studio.published.onlineSuccess'))
-  await routeStore.refreshNavigation()
-  await loadPages()
+  window.$dialog?.warning({
+    title: t('system.studio.deleteScript'),
+    content: t('system.studio.deleteScriptConfirm', { name: script.name }),
+    positiveText: t('system.studio.deleteScript'),
+    negativeText: t('system.studio.publishDialog.cancel'),
+    onPositiveClick: async () => {
+      const result = await deleteScript(script.id)
+      if (!result.isSuccess)
+        return
+      window.$message?.success(t('system.studio.deleteScriptSuccess', { name: script.name }))
+      void Promise.all([loadScripts(), loadOnlineScripts()])
+    },
+  })
 }
 
 async function viewPage(page: ScriptPageRecord) {
@@ -496,6 +672,130 @@ async function viewPage(page: ScriptPageRecord) {
 async function goGrant() {
   await routeStore.refreshNavigation()
   router.push('/system/role')
+}
+
+/* ---------- 脚手架生成 ---------- */
+interface ScaffoldColumnDraft {
+  name: string
+  type: string
+  nullable: boolean
+  default: string
+  primaryKey: boolean
+}
+
+interface ScaffoldTableDraft {
+  name: string
+  columns: ScaffoldColumnDraft[]
+}
+
+const scaffoldVisible = ref(false)
+const scaffoldGenerating = ref(false)
+const scaffoldExposure = reactive({ api: true, frontend: true })
+const scaffoldPermissions = reactive({ kv: false, db: false })
+const scaffoldTables = ref<ScaffoldTableDraft[]>([])
+const scaffoldForm = reactive({
+  id: '',
+  name: '',
+  nameEn: '',
+  version: '0.1.0',
+  description: '',
+  descriptionEn: '',
+  entries: 'run',
+})
+
+function emptyScaffoldColumn(): ScaffoldColumnDraft {
+  return { name: '', type: 'bigint', nullable: false, default: '', primaryKey: false }
+}
+
+function openScaffold() {
+  Object.assign(scaffoldForm, {
+    id: '',
+    name: '',
+    nameEn: '',
+    version: '0.1.0',
+    description: '',
+    descriptionEn: '',
+    entries: 'run',
+  })
+  scaffoldExposure.api = true
+  scaffoldExposure.frontend = true
+  scaffoldPermissions.kv = false
+  scaffoldPermissions.db = false
+  scaffoldTables.value = []
+  scaffoldVisible.value = true
+}
+
+function addScaffoldTable() {
+  scaffoldTables.value.push({ name: '', columns: [emptyScaffoldColumn()] })
+}
+
+function removeScaffoldTable(index: number) {
+  scaffoldTables.value.splice(index, 1)
+}
+
+function addScaffoldColumn(table: ScaffoldTableDraft) {
+  table.columns.push(emptyScaffoldColumn())
+}
+
+function removeScaffoldColumn(table: ScaffoldTableDraft, index: number) {
+  table.columns.splice(index, 1)
+}
+
+async function submitScaffold() {
+  if (scaffoldGenerating.value)
+    return
+  const id = scaffoldForm.id.trim()
+  const name = scaffoldForm.name.trim()
+  const incompleteTable = scaffoldTables.value.some(table =>
+    !table.name.trim()
+    || !table.columns.length
+    || table.columns.some(column => !column.name.trim() || !column.type.trim()),
+  )
+  if (!id || !name || incompleteTable) {
+    window.$message?.error(t('system.studio.scaffold.required'))
+    return
+  }
+  const exposure: Array<'api' | 'frontend'> = []
+  if (scaffoldExposure.api)
+    exposure.push('api')
+  if (scaffoldExposure.frontend)
+    exposure.push('frontend')
+  const payload: ScaffoldScriptPayload = {
+    id,
+    name,
+    nameEn: scaffoldForm.nameEn.trim() || null,
+    version: scaffoldForm.version.trim() || '0.1.0',
+    description: scaffoldForm.description.trim(),
+    descriptionEn: scaffoldForm.descriptionEn.trim() || null,
+    entries: scaffoldForm.entries.split(',').map(item => item.trim()).filter(Boolean),
+    exposure,
+    permissions: { kv: scaffoldPermissions.kv, db: scaffoldPermissions.db },
+    tables: scaffoldTables.value.map(table => ({
+      name: table.name.trim(),
+      columns: table.columns.map(column => ({
+        name: column.name.trim(),
+        type: column.type.trim(),
+        nullable: column.nullable,
+        default: column.default.trim() || null,
+        primaryKey: column.primaryKey,
+      })),
+    })),
+  }
+  scaffoldGenerating.value = true
+  try {
+    const created = await generateScriptScaffold(payload)
+    scaffoldVisible.value = false
+    window.$message?.success(t('system.studio.scaffold.generated', { id: created.scriptId }))
+    await loadScripts()
+    selectedScriptId.value = created.scriptId
+    activeTab.value = 'files'
+  }
+  catch {
+    // 错误提示由 generateScriptScaffold 统一弹出，保持抽屉打开以便修正配置。
+  }
+  finally {
+    scaffoldGenerating.value = false
+  }
 }
 
 function logTagType(level: ScriptLog['level']) {
@@ -543,8 +843,18 @@ function logTagType(level: ScriptLog['level']) {
       <n-card :bordered="false" class="script-card" content-style="padding: 0">
         <template #header>
           <div class="card-header-line">
-            <span>{{ t('system.studio.scriptList') }}</span>
-            <span class="head-count">{{ scripts.length }}</span>
+            <span class="card-header-title">
+              <span>{{ t('system.studio.scriptList') }}</span>
+              <span class="head-count">{{ scripts.length }}</span>
+            </span>
+            <NButton
+              v-permission="'sys_package_publish'"
+              size="small"
+              type="primary"
+              @click="openScaffold"
+            >
+              {{ t('system.studio.scaffold.open') }}
+            </NButton>
           </div>
         </template>
         <div class="script-search">
@@ -561,20 +871,39 @@ function logTagType(level: ScriptLog['level']) {
         </div>
         <n-spin :show="loadingScripts">
           <div class="script-list">
-            <button
+            <div
               v-for="script in filteredScripts"
               :key="script.id"
-              type="button"
               class="script-item"
               :class="{ active: script.id === selectedScriptId }"
-              @click="selectedScriptId = script.id"
+              role="button"
+              tabindex="0"
+              @click="selectScript(script.id)"
+              @keydown.enter.prevent="selectScript(script.id)"
             >
               <span class="script-avatar">{{ script.id.slice(0, 2).toUpperCase() }}</span>
               <span class="script-meta">
                 <span class="script-name">{{ script.name }}</span>
                 <span class="script-code">{{ script.id }} · v{{ script.version }}</span>
               </span>
-            </button>
+              <n-tooltip :disabled="!isScriptOnline(script.id)">
+                <template #trigger>
+                  <NButton
+                    v-permission="'sys_package_publish'"
+                    class="script-delete"
+                    text
+                    type="error"
+                    size="small"
+                    :aria-label="t('system.studio.deleteScript')"
+                    :disabled="isScriptOnline(script.id)"
+                    @click.stop="confirmDeleteScript(script)"
+                  >
+                    <icon-park-outline-delete />
+                  </NButton>
+                </template>
+                {{ t('system.studio.deleteScriptDisabledOnline') }}
+              </n-tooltip>
+            </div>
             <n-empty
               v-if="!filteredScripts.length"
               size="small"
@@ -620,6 +949,83 @@ function logTagType(level: ScriptLog['level']) {
 
         <n-card :bordered="false" class="workspace-card" content-style="padding: 0">
           <n-tabs v-if="selectedScript" v-model:value="activeTab" type="line" animated>
+            <n-tab-pane name="files" :tab="t('system.studio.tabs.files')" display-directive="if">
+              <div class="files-toolbar">
+                <n-space :size="8">
+                  <NButton
+                    v-if="!filesEditing && filesEditable"
+                    v-permission="'sys_package_publish'"
+                    size="small"
+                    type="primary"
+                    :disabled="filesLoading || !filesLoaded"
+                    @click="startFileEdit"
+                  >
+                    {{ t('system.studio.files.edit') }}
+                  </NButton>
+                  <template v-if="filesEditing">
+                    <NButton size="small" :disabled="filesSaving" @click="cancelFileEdit">
+                      {{ t('system.studio.files.cancel') }}
+                    </NButton>
+                    <NButton
+                      size="small"
+                      type="primary"
+                      :loading="filesSaving"
+                      :disabled="!filesDirty"
+                      @click="submitScriptFiles"
+                    >
+                      {{ t('system.studio.files.submit') }}
+                    </NButton>
+                  </template>
+                </n-space>
+              </div>
+              <n-alert v-if="filesLoaded && !filesEditable" type="info" :bordered="false" class="run-alert">
+                {{ t('system.studio.files.readonlyHint') }}
+              </n-alert>
+              <n-alert v-if="filesError" type="error" :bordered="false" class="run-alert">
+                {{ filesError }}
+              </n-alert>
+              <n-spin :show="filesLoading">
+                <n-tabs
+                  v-if="activeFile"
+                  v-model:value="activeFileRole"
+                  type="segment"
+                  size="small"
+                  class="files-tabs"
+                >
+                  <n-tab-pane
+                    v-for="file in scriptFileList"
+                    :key="file.role"
+                    :name="file.role"
+                    :tab="fileTabLabel(file)"
+                    display-directive="if"
+                  >
+                    <n-alert
+                      v-if="file.role === 'sql' && !filesSqlDeclared"
+                      type="warning"
+                      :bordered="false"
+                      class="run-alert"
+                    >
+                      {{ t('system.studio.files.sqlUndeclaredHint') }}
+                    </n-alert>
+                    <div class="file-editor-shell">
+                      <FileCodeEditor
+                        :key="`${selectedScript?.id ?? ''}-${file.role}`"
+                        v-model="file.content"
+                        :language="editorLanguage(file.role)"
+                        :readonly="!filesEditing"
+                        :aria-label="file.name"
+                      />
+                    </div>
+                  </n-tab-pane>
+                </n-tabs>
+                <n-empty
+                  v-else-if="!filesLoading"
+                  class="files-empty"
+                  :description="t('system.studio.files.empty')"
+                />
+              </n-spin>
+            </n-tab-pane>
+
             <n-tab-pane name="run" :tab="t('system.studio.tabs.run')">
               <div class="run-grid">
                 <div class="run-panel">
@@ -809,6 +1215,124 @@ function logTagType(level: ScriptLog['level']) {
         </template>
       </n-drawer-content>
     </n-drawer>
+
+    <n-drawer v-model:show="scaffoldVisible" :width="720" placement="right">
+      <n-drawer-content :title="t('system.studio.scaffold.title')" closable>
+        <n-form label-placement="top" :show-feedback="false">
+          <n-grid :cols="2" :x-gap="16">
+            <n-form-item-gi :label="t('system.studio.scaffold.id')">
+              <n-input v-model:value="scaffoldForm.id" placeholder="demo_asset" class="mono-input" />
+            </n-form-item-gi>
+            <n-form-item-gi :label="t('system.studio.scaffold.version')">
+              <n-input v-model:value="scaffoldForm.version" placeholder="0.1.0" class="mono-input" />
+            </n-form-item-gi>
+            <n-form-item-gi :label="t('system.studio.scaffold.name')">
+              <n-input v-model:value="scaffoldForm.name" />
+            </n-form-item-gi>
+            <n-form-item-gi :label="t('system.studio.scaffold.nameEn')">
+              <n-input v-model:value="scaffoldForm.nameEn" />
+            </n-form-item-gi>
+            <n-form-item-gi :label="t('system.studio.scaffold.description')">
+              <n-input v-model:value="scaffoldForm.description" />
+            </n-form-item-gi>
+            <n-form-item-gi :label="t('system.studio.scaffold.descriptionEn')">
+              <n-input v-model:value="scaffoldForm.descriptionEn" />
+            </n-form-item-gi>
+            <n-form-item-gi :label="t('system.studio.scaffold.entries')">
+              <n-input v-model:value="scaffoldForm.entries" placeholder="run, list" class="mono-input" />
+            </n-form-item-gi>
+            <n-form-item-gi :label="t('system.studio.scaffold.exposure')">
+              <n-space>
+                <n-checkbox v-model:checked="scaffoldExposure.api">
+                  api
+                </n-checkbox>
+                <n-checkbox v-model:checked="scaffoldExposure.frontend">
+                  frontend
+                </n-checkbox>
+              </n-space>
+            </n-form-item-gi>
+            <n-form-item-gi :label="t('system.studio.scaffold.permissions')" :span="2">
+              <n-space>
+                <n-checkbox v-model:checked="scaffoldPermissions.kv">
+                  kv
+                </n-checkbox>
+                <n-checkbox v-model:checked="scaffoldPermissions.db">
+                  db
+                </n-checkbox>
+              </n-space>
+            </n-form-item-gi>
+          </n-grid>
+        </n-form>
+
+        <div class="scaffold-tables-head">
+          <span class="section-title">{{ t('system.studio.scaffold.tables') }}</span>
+          <NButton size="small" @click="addScaffoldTable">
+            {{ t('system.studio.scaffold.addTable') }}
+          </NButton>
+        </div>
+        <n-empty
+          v-if="!scaffoldTables.length"
+          size="small"
+          :description="t('system.studio.scaffold.noTables')"
+        />
+        <div v-for="(table, tableIndex) in scaffoldTables" :key="tableIndex" class="scaffold-table">
+          <div class="scaffold-table-head">
+            <n-input
+              v-model:value="table.name"
+              size="small"
+              :placeholder="t('system.studio.scaffold.tableName')"
+              class="mono-input"
+            />
+            <NButton size="small" quaternary type="error" @click="removeScaffoldTable(tableIndex)">
+              {{ t('system.studio.scaffold.removeTable') }}
+            </NButton>
+          </div>
+          <div v-for="(column, columnIndex) in table.columns" :key="columnIndex" class="scaffold-column">
+            <n-input
+              v-model:value="column.name"
+              size="small"
+              :placeholder="t('system.studio.scaffold.columnName')"
+              class="mono-input scaffold-field"
+            />
+            <n-input
+              v-model:value="column.type"
+              size="small"
+              :placeholder="t('system.studio.scaffold.columnType')"
+              class="mono-input scaffold-field"
+            />
+            <n-checkbox v-model:checked="column.primaryKey" size="small">
+              {{ t('system.studio.scaffold.primaryKey') }}
+            </n-checkbox>
+            <n-checkbox v-model:checked="column.nullable" size="small">
+              {{ t('system.studio.scaffold.nullable') }}
+            </n-checkbox>
+            <n-input
+              v-model:value="column.default"
+              size="small"
+              :placeholder="t('system.studio.scaffold.defaultValue')"
+              class="mono-input scaffold-field"
+            />
+            <NButton size="small" quaternary type="error" @click="removeScaffoldColumn(table, columnIndex)">
+              {{ t('system.studio.scaffold.removeColumn') }}
+            </NButton>
+          </div>
+          <NButton size="small" dashed @click="addScaffoldColumn(table)">
+            {{ t('system.studio.scaffold.addColumn') }}
+          </NButton>
+        </div>
+
+        <template #footer>
+          <n-space justify="end">
+            <NButton @click="scaffoldVisible = false">
+              {{ t('system.studio.scaffold.cancel') }}
+            </NButton>
+            <NButton type="primary" :loading="scaffoldGenerating" @click="submitScaffold">
+              {{ t('system.studio.scaffold.generate') }}
+            </NButton>
+          </n-space>
+        </template>
+      </n-drawer-content>
+    </n-drawer>
   </div>
 </template>
 
@@ -831,6 +1355,12 @@ function logTagType(level: ScriptLog['level']) {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+}
+
+.card-header-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .head-count {
@@ -897,8 +1427,13 @@ function logTagType(level: ScriptLog['level']) {
 
 .script-meta {
   display: flex;
+  flex: 1;
   flex-direction: column;
   min-width: 0;
+}
+
+.script-delete {
+  flex: none;
 }
 
 .script-name {
@@ -999,6 +1534,29 @@ function logTagType(level: ScriptLog['level']) {
   display: grid;
   grid-template-columns: 320px minmax(0, 1fr);
   gap: 16px;
+}
+
+.files-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+  margin-bottom: 12px;
+}
+
+.files-tabs :deep(.n-tabs-nav) {
+  margin-bottom: 12px;
+}
+
+.file-editor-shell {
+  height: 460px;
+}
+
+.files-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
 }
 
 .run-panel {
@@ -1148,6 +1706,44 @@ function logTagType(level: ScriptLog['level']) {
 .mono-input :deep(input) {
   font-family: var(--font-family-mono);
   font-size: 12px;
+}
+
+.scaffold-tables-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 8px 0 10px;
+}
+
+.scaffold-table {
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--divider-color);
+  border-radius: 10px;
+}
+
+.scaffold-table-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.scaffold-column {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px;
+  margin-bottom: 8px;
+  background: var(--body-color);
+  border-radius: 8px;
+}
+
+.scaffold-field {
+  flex: 1 1 110px;
+  min-width: 110px;
 }
 
 @media (max-width: 1100px) {

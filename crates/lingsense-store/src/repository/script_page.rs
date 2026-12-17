@@ -410,19 +410,13 @@ impl<'a> SysScriptPageRepository<'a> {
         }))
     }
 
-    /// 切换发布状态：下线禁用菜单节点，上线恢复启用；同一事务内写审计。
-    pub async fn set_status(
+    /// 撤销发布：删除页面绑定、页面菜单与按钮权限节点；同一事务内写审计并失效导航缓存。
+    pub async fn unpublish(
         &self,
         id: SnowflakeId,
         version: i64,
-        status: &str,
         audit: &SysAuditEntry,
     ) -> Result<WriteResult<SysScriptPage>, StoreError> {
-        if status != SCRIPT_PAGE_STATUS_PUBLISHED && status != SCRIPT_PAGE_STATUS_OFFLINE {
-            return Err(StoreError::Invalid(
-                "script page status must be published or offline".to_owned(),
-            ));
-        }
         let workspace_id = self.inner.scope().workspace_id();
         let mut tx = self.inner.pool().begin().await?;
         let current = sqlx::query_as::<_, ScriptPageRow>(
@@ -442,45 +436,27 @@ impl<'a> SysScriptPageRepository<'a> {
         if current.version != version {
             return Ok(WriteResult::Conflict);
         }
-        let menu_status = if status == SCRIPT_PAGE_STATUS_PUBLISHED {
-            "active"
-        } else {
-            "disabled"
-        };
+        sqlx::query("DELETE FROM sys_script_pages WHERE workspace_id = $1 AND id = $2")
+            .bind(workspace_id.as_i64())
+            .bind(id.as_i64())
+            .execute(&mut *tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
         sqlx::query(
-            "UPDATE sys_menus
-             SET status = $1, version = version + 1, updated_at = now()
-             WHERE workspace_id = $2 AND id = $3",
+            "DELETE FROM sys_menus
+             WHERE workspace_id = $1 AND parent_id = $2 AND type = 'button'",
         )
-        .bind(menu_status)
         .bind(workspace_id.as_i64())
         .bind(current.menu_id)
         .execute(&mut *tx)
         .await
         .map_err(StoreError::from_sqlx)?;
-        sqlx::query(
-            "UPDATE sys_menus
-             SET status = $1, version = version + 1, updated_at = now()
-             WHERE workspace_id = $2 AND parent_id = $3 AND type = 'button'",
-        )
-        .bind(menu_status)
-        .bind(workspace_id.as_i64())
-        .bind(current.menu_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
-        sqlx::query(
-            "UPDATE sys_script_pages
-             SET status = $1, version = version + 1, updated_at = now()
-             WHERE workspace_id = $2 AND id = $3 AND version = $4",
-        )
-        .bind(status)
-        .bind(workspace_id.as_i64())
-        .bind(id.as_i64())
-        .bind(version)
-        .execute(&mut *tx)
-        .await
-        .map_err(StoreError::from_sqlx)?;
+        sqlx::query("DELETE FROM sys_menus WHERE workspace_id = $1 AND id = $2")
+            .bind(workspace_id.as_i64())
+            .bind(current.menu_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(StoreError::from_sqlx)?;
         let audit_id = self.inner.ids().next_id();
         insert_audit(&mut tx, workspace_id, audit_id, audit).await?;
         tx.commit().await?;
@@ -494,11 +470,26 @@ impl<'a> SysScriptPageRepository<'a> {
             schema: current.schema,
             description: current.description,
             description_en: current.description_en,
-            status: status.to_owned(),
+            status: SCRIPT_PAGE_STATUS_OFFLINE.to_owned(),
             version: current.version + 1,
             created_at: current.created_at,
             updated_at: Utc::now(),
         }))
+    }
+
+    /// 指定脚本是否存在发布页面绑定（任意状态）。
+    pub async fn exists_for_script(&self, script_id: &str) -> Result<bool, StoreError> {
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sys_script_pages
+                 WHERE workspace_id = $1 AND script_id = $2
+             )",
+        )
+        .bind(self.inner.scope().workspace_id().as_i64())
+        .bind(script_id)
+        .fetch_one(self.inner.pool())
+        .await?;
+        Ok(exists)
     }
 
     /// 导航合并使用的已发布绑定：仅返回状态已发布且菜单启用中的记录。

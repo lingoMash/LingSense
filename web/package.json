@@ -38,8 +38,14 @@
     "sizecheck": "npx vite-bundle-visualizer"
   },
   "dependencies": {
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
     "@vueuse/core": "^13.6.0",
     "alova": "^3.3.4",
+    "codemirror": "^6.0.2",
     "colord": "^2.9.3",
     "echarts": "^5.6.0",
     "md-editor-v3": "^5.6.1",

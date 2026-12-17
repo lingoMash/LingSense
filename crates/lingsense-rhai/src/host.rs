@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
+use lingsense_core::script_db::ScriptDb;
 use rhai::{Dynamic, Engine, EvalAltResult, Position, Scope};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -126,6 +127,8 @@ pub(crate) struct HostEnv {
     pub ids: IdGenerator,
     /// KV 实现；未配置时 `kv.*` 返回错误。
     pub kv: Option<Arc<dyn KvStore>>,
+    /// 数据库实现；未配置时 `db.*` 返回错误。
+    pub db: Option<Arc<dyn ScriptDb>>,
     /// 已编译脚本。
     pub scripts: RwLock<HashMap<String, Arc<ScriptUnit>>>,
     /// 装载期 UI 注册表。
@@ -141,12 +144,14 @@ impl HostEnv {
         workspace_id: SnowflakeId,
         ids: IdGenerator,
         kv: Option<Arc<dyn KvStore>>,
+        db: Option<Arc<dyn ScriptDb>>,
     ) -> Self {
         Self {
             limits,
             workspace_id,
             ids,
             kv,
+            db,
             scripts: RwLock::new(HashMap::new()),
             ui: Mutex::new(UiBuilder::default()),
             engine: OnceLock::new(),
@@ -265,6 +270,9 @@ struct PlatformApi;
 /// Host API 对象：作用域变量 `kv`。
 #[derive(Clone, Copy)]
 struct KvApi;
+/// Host API 对象：作用域变量 `db`。
+#[derive(Clone, Copy)]
+struct DbApi;
 /// Host API 对象：作用域变量 `script`。
 #[derive(Clone, Copy)]
 struct ScriptApi;
@@ -280,6 +288,7 @@ pub(crate) fn install_scope(scope: &mut Scope) {
     scope.push("id", IdApi);
     scope.push("platform", PlatformApi);
     scope.push("kv", KvApi);
+    scope.push("db", DbApi);
     scope.push("script", ScriptApi);
     scope.push("ui", UiApi);
 }
@@ -400,6 +409,7 @@ fn register_host_api(engine: &mut Engine, env: Arc<HostEnv>) {
     );
 
     register_kv_api(engine, Arc::clone(&env));
+    register_db_api(engine, Arc::clone(&env));
     register_script_api(engine, env);
 }
 
@@ -499,6 +509,90 @@ fn list_keys(env: &HostEnv, prefix: Option<&str>) -> Result<Dynamic, Box<EvalAlt
         .list(env.workspace_id, &unit.manifest.id, prefix)
         .map_err(|error| kv_error(&unit, error.to_string()))?;
     json_to_dynamic(json!(keys))
+}
+
+fn register_db_api(engine: &mut Engine, env: Arc<HostEnv>) {
+    let query_env = Arc::clone(&env);
+    engine.register_fn(
+        "query",
+        move |_api: &mut DbApi, sql: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            run_query(&query_env, sql, &[])
+        },
+    );
+
+    let query_params_env = Arc::clone(&env);
+    engine.register_fn(
+        "query",
+        move |_api: &mut DbApi,
+              sql: &str,
+              params: Dynamic|
+              -> Result<Dynamic, Box<EvalAltResult>> {
+            let params = parse_db_params(params)?;
+            run_query(&query_params_env, sql, &params)
+        },
+    );
+
+    let exec_env = Arc::clone(&env);
+    engine.register_fn(
+        "exec",
+        move |_api: &mut DbApi, sql: &str| -> Result<i64, Box<EvalAltResult>> {
+            run_exec(&exec_env, sql, &[])
+        },
+    );
+
+    let exec_params_env = Arc::clone(&env);
+    engine.register_fn(
+        "exec",
+        move |_api: &mut DbApi, sql: &str, params: Dynamic| -> Result<i64, Box<EvalAltResult>> {
+            let params = parse_db_params(params)?;
+            run_exec(&exec_params_env, sql, &params)
+        },
+    );
+}
+
+fn run_query(env: &HostEnv, sql: &str, params: &[Value]) -> Result<Dynamic, Box<EvalAltResult>> {
+    let unit = require_unit()?;
+    ensure_db_permission(&unit)?;
+    let db = env
+        .db
+        .as_ref()
+        .ok_or_else(|| runtime_error("database is not configured"))?;
+    let result = db
+        .query(sql, params)
+        .map_err(|error| runtime_error(format!("db.query failed: {}", error.message)))?;
+    json_to_dynamic(result)
+}
+
+fn run_exec(env: &HostEnv, sql: &str, params: &[Value]) -> Result<i64, Box<EvalAltResult>> {
+    let unit = require_unit()?;
+    ensure_db_permission(&unit)?;
+    let db = env
+        .db
+        .as_ref()
+        .ok_or_else(|| runtime_error("database is not configured"))?;
+    let affected = db
+        .exec(sql, params)
+        .map_err(|error| runtime_error(format!("db.exec failed: {}", error.message)))?;
+    i64::try_from(affected).map_err(|_| runtime_error("db.exec affected row count exceeds i64"))
+}
+
+fn parse_db_params(params: Dynamic) -> Result<Vec<Value>, Box<EvalAltResult>> {
+    let value = serde_json::to_value(&params)
+        .map_err(|error| runtime_error(format!("db params are invalid: {error}")))?;
+    match value {
+        Value::Array(items) => Ok(items),
+        _ => Err(runtime_error("db params must be an array")),
+    }
+}
+
+fn ensure_db_permission(unit: &ScriptUnit) -> Result<(), Box<EvalAltResult>> {
+    if !unit.manifest.permissions.db {
+        return Err(runtime_error(format!(
+            "script `{}` did not declare the `db` permission",
+            unit.manifest.id
+        )));
+    }
+    Ok(())
 }
 
 fn register_script_api(engine: &mut Engine, env: Arc<HostEnv>) {

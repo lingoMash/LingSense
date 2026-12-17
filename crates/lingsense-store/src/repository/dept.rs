@@ -249,14 +249,15 @@ impl<'a> SysDepartmentRepository<'a> {
             ));
         }
 
-        if !data_scope.all && input.parent_id.is_none() {
-            if let Some(parent_id) = current.parent_id {
-                let parent_id = SnowflakeId::from(parent_id);
-                // 上级不可见时列表已把当前部门上提为根，表单回传的
-                // `parentId = null` 表示保持原状，而不是移动到根。
-                if !data_scope.dept_ids.contains(&parent_id) {
-                    input.parent_id = Some(parent_id);
-                }
+        if !data_scope.all
+            && input.parent_id.is_none()
+            && let Some(parent_id) = current.parent_id
+        {
+            let parent_id = SnowflakeId::from(parent_id);
+            // 上级不可见时列表已把当前部门上提为根，表单回传的
+            // `parentId = null` 表示保持原状，而不是移动到根。
+            if !data_scope.dept_ids.contains(&parent_id) {
+                input.parent_id = Some(parent_id);
             }
         }
 

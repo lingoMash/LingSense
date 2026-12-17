@@ -81,37 +81,65 @@ impl FileLibraryScriptSource {
                     message,
                 }
             })?;
-            let source = match script_file_name(&manifest) {
-                Some(file_name) => {
-                    let source_path = format!("{package_path}/{file_name}");
+            let (source, sql) = match manifest_hint(&manifest) {
+                Some(hint) => {
+                    let source_path = format!("{package_path}/{}", hint.file);
                     let source_record = folder
                         .files
                         .iter()
-                        .find(|file| file.original_name == file_name)
+                        .find(|file| file.original_name == hint.file)
                         .ok_or_else(|| ScriptPackageSourceError::Io {
                             script: folder.name.clone(),
                             path: source_path.clone(),
                             message: format!(
-                                "missing source file `{file_name}` in script folder `{}`",
-                                folder.name
+                                "missing source file `{}` in script folder `{}`",
+                                hint.file, folder.name
                             ),
                         })?;
-                    self.read_text(source_record).await.map_err(|message| {
+                    let source = self.read_text(source_record).await.map_err(|message| {
                         ScriptPackageSourceError::Io {
                             script: folder.name.clone(),
                             path: source_path.clone(),
                             message,
                         }
-                    })?
+                    })?;
+                    let sql = match hint.sql {
+                        Some(sql_name) => {
+                            let sql_path = format!("{package_path}/{sql_name}");
+                            let sql_record = folder
+                                .files
+                                .iter()
+                                .find(|file| file.original_name == sql_name)
+                                .ok_or_else(|| ScriptPackageSourceError::Io {
+                                    script: folder.name.clone(),
+                                    path: sql_path.clone(),
+                                    message: format!(
+                                        "missing sql file `{sql_name}` in script folder `{}`",
+                                        folder.name
+                                    ),
+                                })?;
+                            let text = self.read_text(sql_record).await.map_err(|message| {
+                                ScriptPackageSourceError::Io {
+                                    script: folder.name.clone(),
+                                    path: sql_path.clone(),
+                                    message,
+                                }
+                            })?;
+                            Some(text)
+                        }
+                        None => None,
+                    };
+                    (source, sql)
                 }
-                // 清单本身非法时保留空源码，由运行时核心统一报告清单校验错误。
-                None => String::new(),
+                // 清单本身非法时保留空内容，由运行时核心统一报告清单校验错误。
+                None => (String::new(), None),
             };
             snapshots.push(ScriptPackageSnapshot {
                 label: package_path,
                 expected_id: Some(folder.name),
                 manifest,
                 source,
+                sql,
             });
         }
         Ok(snapshots)
@@ -139,12 +167,22 @@ impl ScriptPackageSource for FileLibraryScriptSource {
     }
 }
 
-/// 从清单文本读取源码文件名；无法解析或文件名非法时返回 `None` 交由运行时报告。
-fn script_file_name(manifest: &str) -> Option<String> {
+/// 从清单文本读取源码与 SQL 文件名；无法解析或文件名非法时返回 `None` 交由运行时报告。
+fn manifest_hint(manifest: &str) -> Option<ManifestFileHint> {
     let hint = toml::from_str::<ManifestFileHint>(manifest).ok()?;
-    let name = hint.file;
-    let valid = !name.is_empty() && !name.contains(['/', '\\']) && !name.contains("..");
-    valid.then_some(name)
+    if !valid_file_name(&hint.file) {
+        return None;
+    }
+    if let Some(sql) = &hint.sql
+        && !valid_file_name(sql)
+    {
+        return None;
+    }
+    Some(hint)
+}
+
+fn valid_file_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\']) && !name.contains("..")
 }
 
 fn source_unavailable(error: StoreError) -> ScriptPackageSourceError {
@@ -153,11 +191,13 @@ fn source_unavailable(error: StoreError) -> ScriptPackageSourceError {
     }
 }
 
-/// 清单中决定源码文件名的最小字段；完整结构校验由脚本运行时完成。
+/// 清单中决定源码与 SQL 文件名的最小字段；完整结构校验由脚本运行时完成。
 #[derive(Deserialize)]
 struct ManifestFileHint {
     #[serde(default = "default_script_file")]
     file: String,
+    #[serde(default)]
+    sql: Option<String>,
 }
 
 fn default_script_file() -> String {

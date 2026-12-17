@@ -1,10 +1,12 @@
-//! 集成测试共用支持：内存 KV，避免测试依赖 PostgreSQL。
+//! 集成测试共用支持：内存 KV 与内存数据库，避免测试依赖 PostgreSQL。
+#![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use lingsense_core::id::SnowflakeId;
 use lingsense_core::kv::{KvError, KvStore};
+use lingsense_core::script_db::{ScriptDb, ScriptDbError, ScriptSqlBatch};
 use serde_json::Value;
 
 /// 内存 KV。
@@ -75,5 +77,67 @@ impl KvStore for MemoryKv {
             .collect();
         keys.sort();
         Ok(keys)
+    }
+}
+
+/// 内存脚本数据库：记录装载期 SQL 批次与运行期查询/写入调用。
+#[derive(Default)]
+pub struct MemoryDb {
+    applied: Mutex<Vec<Vec<ScriptSqlBatch>>>,
+    queries: Mutex<Vec<(String, Vec<Value>)>>,
+    execs: Mutex<Vec<(String, Vec<Value>)>>,
+    failure: Mutex<Option<String>>,
+}
+
+impl MemoryDb {
+    /// 记录到的全部装载期 SQL 批次调用。
+    pub fn applied(&self) -> Vec<Vec<ScriptSqlBatch>> {
+        self.applied.lock().expect("memory db lock").clone()
+    }
+
+    /// 记录到的查询调用（SQL 与参数）。
+    pub fn queries(&self) -> Vec<(String, Vec<Value>)> {
+        self.queries.lock().expect("memory db lock").clone()
+    }
+
+    /// 记录到的写入调用（SQL 与参数）。
+    pub fn execs(&self) -> Vec<(String, Vec<Value>)> {
+        self.execs.lock().expect("memory db lock").clone()
+    }
+
+    /// 设置或清除下一次装载期执行返回的失败说明。
+    pub fn set_failure(&self, message: Option<&str>) {
+        *self.failure.lock().expect("memory db lock") = message.map(str::to_owned);
+    }
+}
+
+impl ScriptDb for MemoryDb {
+    fn apply_scripts(&self, batches: &[ScriptSqlBatch]) -> Result<(), ScriptDbError> {
+        if let Some(message) = self.failure.lock().expect("memory db lock").clone() {
+            return Err(ScriptDbError::new(message));
+        }
+        self.applied
+            .lock()
+            .expect("memory db lock")
+            .push(batches.to_vec());
+        Ok(())
+    }
+
+    fn query(&self, sql: &str, params: &[Value]) -> Result<Value, ScriptDbError> {
+        self.queries
+            .lock()
+            .expect("memory db lock")
+            .push((sql.to_owned(), params.to_vec()));
+        Ok(serde_json::json!([
+            { "sql": sql, "params": params }
+        ]))
+    }
+
+    fn exec(&self, sql: &str, params: &[Value]) -> Result<u64, ScriptDbError> {
+        self.execs
+            .lock()
+            .expect("memory db lock")
+            .push((sql.to_owned(), params.to_vec()));
+        Ok(3)
     }
 }

@@ -1,5 +1,7 @@
 import { $t, local } from '@/utils'
 import { request } from '../http'
+import { handleUnauthorized } from '../http/auth-redirect'
+import { showError, toRequestError } from '../http/handle'
 
 /** `/healthz` 响应：进程存活与版本。 */
 export interface HealthStatus {
@@ -297,6 +299,105 @@ export interface ScriptPageUpdatePayload extends Omit<ScriptPagePublishPayload, 
   version: number
 }
 
+/** 脚手架列定义。 */
+export interface ScaffoldColumn {
+  /** 列名（小写 SQL 标识符）。 */
+  name: string
+  /** 列类型表达式，如 `bigint`、`varchar(64)`、`timestamptz`。 */
+  type: string
+  /** 是否允许为空；主键列不允许为空。 */
+  nullable?: boolean
+  /** 默认值表达式，如 `now()`、`'active'`。 */
+  default?: string | null
+  /** 是否主键。 */
+  primaryKey?: boolean
+}
+
+/** 脚手架表定义。 */
+export interface ScaffoldTable {
+  /** 表名（小写 SQL 标识符）。 */
+  name: string
+  /** 列定义。 */
+  columns: ScaffoldColumn[]
+}
+
+/** 脚手架生成配置。 */
+export interface ScaffoldScriptPayload {
+  /** 脚本 ID。 */
+  id: string
+  /** 中文名称。 */
+  name: string
+  /** 英文名称。 */
+  nameEn?: string | null
+  /** 版本号。 */
+  version?: string
+  /** 中文说明。 */
+  description?: string
+  /** 英文说明。 */
+  descriptionEn?: string | null
+  /** 入口函数列表；生成时始终并入 `run` 与 `schema`。 */
+  entries?: string[]
+  /** 暴露通道。 */
+  exposure?: Array<'api' | 'frontend'>
+  /** Host API 权限。 */
+  permissions?: { kv?: boolean, db?: boolean }
+  /** 表定义；非空时生成 `schema.sql`。 */
+  tables?: ScaffoldTable[]
+}
+
+/** 脚手架生成结果。 */
+export interface ScaffoldScriptResponse {
+  /** 已写入的脚本 ID。 */
+  scriptId: string
+  /** 写入脚本包目录的文件名列表。 */
+  files: string[]
+}
+
+/** 脚本包文件角色：清单 / 源码 / 脚本 SQL。 */
+export type ScriptFileRole = 'manifest' | 'source' | 'sql'
+
+/** 单个脚本包文件。 */
+export interface ScriptFileContent {
+  /** 文件角色。 */
+  role: ScriptFileRole
+  /** 包内文件名。 */
+  name: string
+  /** 文件原文。 */
+  content: string
+}
+
+/** 脚本包文件读取响应。 */
+export interface ScriptFilesResponse {
+  /** 脚本 ID。 */
+  scriptId: string
+  /** 脚本来源：dir / file_library。 */
+  source: 'dir' | 'file_library'
+  /** 是否支持在线编辑（仅本地目录来源）。 */
+  editable: boolean
+  /** 清单是否声明了 sql 文件。 */
+  sqlDeclared: boolean
+  /** 固定三个文件：清单、源码与脚本 SQL。 */
+  files: ScriptFileContent[]
+}
+
+/** 保存脚本包文件载荷。 */
+export interface SaveScriptFilesPayload {
+  /** 清单文件 manifest.toml 原文。 */
+  manifest: string
+  /** 源码文件原文。 */
+  source: string
+  /** 脚本 SQL 原文；清单未声明 sql 时忽略。 */
+  sql?: string | null
+}
+
+/** 保存脚本包文件响应。 */
+export interface SaveScriptFilesResponse {
+  /** 脚本 ID。 */
+  scriptId: string
+  /** 本次写入的文件名列表。 */
+  files: string[]
+}
+
 /** 进程存活检查。 */
 export function fetchHealth() {
   return request.Get<Service.ResponseResult<HealthStatus>>('/healthz')
@@ -352,6 +453,78 @@ export function reloadScripts() {
   return request.Post<Service.ResponseResult<ScriptListResponse>>('/api/v1/scripts/reload', {})
 }
 
+/** 删除未上线的功能脚本包并重载运行时。 */
+export function deleteScript(id: string) {
+  return request.Delete<Service.ResponseResult<{ ok: boolean, scriptId: string }>>(`/api/v1/scripts/${encodeURIComponent(id)}`)
+}
+
+/** 生成脚本包脚手架并写入脚本目录（后端写入后自动重载）。 */
+export async function generateScriptScaffold(payload: ScaffoldScriptPayload): Promise<ScaffoldScriptResponse> {
+  const base = import.meta.env.VITE_API_BASE_URL ?? ''
+  const token = local.get('accessToken')
+  const response = await fetch(`${base}/api/v1/scripts/scaffold`, {
+    method: 'POST',
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'Content-Type': 'application/json',
+      'Accept-Language': local.get('lang') === 'enUS' ? 'en-US' : 'zh-CN',
+    },
+    body: JSON.stringify(payload),
+  })
+  const body = await response.json().catch(() => null)
+  if (!response.ok) {
+    const error = toRequestError(response.status, body)
+    const field = typeof body?.details?.field === 'string' ? body.details.field : ''
+    const reason = typeof body?.details?.reason === 'string' ? body.details.reason : ''
+    const detail = [field, reason].filter(Boolean).join(': ')
+    const message = detail ? `${error.message}（${detail}）` : error.message
+    if (!(response.status === 401 && handleUnauthorized(body?.error_code)))
+      showError({ ...error, message })
+    throw new Error(message)
+  }
+  const data = body?.data as ScaffoldScriptResponse | undefined
+  if (!data || typeof data.scriptId !== 'string')
+    throw new Error('invalid scaffold response')
+  return data
+}
+
+/** 读取脚本包三件套文件。 */
+export function fetchScriptFiles(id: string) {
+  return request.Get<Service.ResponseResult<ScriptFilesResponse>>(
+    `/api/v1/scripts/${encodeURIComponent(id)}/files`,
+  )
+}
+
+/** 保存脚本包三件套文件（后端校验写盘并自动重载）；失败抛出带字段与原因的 Error。 */
+export async function saveScriptFiles(id: string, payload: SaveScriptFilesPayload): Promise<SaveScriptFilesResponse> {
+  const base = import.meta.env.VITE_API_BASE_URL ?? ''
+  const token = local.get('accessToken')
+  const response = await fetch(`${base}/api/v1/scripts/${encodeURIComponent(id)}/files`, {
+    method: 'PUT',
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'Content-Type': 'application/json',
+      'Accept-Language': local.get('lang') === 'enUS' ? 'en-US' : 'zh-CN',
+    },
+    body: JSON.stringify(payload),
+  })
+  const body = await response.json().catch(() => null)
+  if (!response.ok) {
+    const error = toRequestError(response.status, body)
+    const field = typeof body?.details?.field === 'string' ? body.details.field : ''
+    const reason = typeof body?.details?.reason === 'string' ? body.details.reason : ''
+    const detail = [field, reason].filter(Boolean).join(': ')
+    const message = detail ? `${error.message}（${detail}）` : error.message
+    if (!(response.status === 401 && handleUnauthorized(body?.error_code)))
+      showError({ ...error, message })
+    throw new Error(message)
+  }
+  const data = body?.data as SaveScriptFilesResponse | undefined
+  if (!data || typeof data.scriptId !== 'string' || !Array.isArray(data.files))
+    throw new Error('invalid script files response')
+  return data
+}
+
 /** 功能页面列表；可按脚本 ID 过滤。 */
 export function fetchScriptPages(scriptId?: string) {
   return request.Get<Service.ResponseResult<ScriptPageRecord[]>>('/api/v1/script-pages', {
@@ -374,14 +547,9 @@ export function updateScriptPage(id: string, payload: ScriptPageUpdatePayload) {
   return request.Put<Service.ResponseResult<ScriptPageRecord>>(`/api/v1/script-pages/${id}`, payload)
 }
 
-/** 下线功能页面。 */
+/** 下线功能页面：撤销发布并清除菜单与文件库脚本包。 */
 export function offlineScriptPage(id: string, version: number) {
   return request.Post<Service.ResponseResult<ScriptPageRecord>>(`/api/v1/script-pages/${id}/offline`, { version })
-}
-
-/** 重新上线功能页面。 */
-export function onlineScriptPage(id: string, version: number) {
-  return request.Post<Service.ResponseResult<ScriptPageRecord>>(`/api/v1/script-pages/${id}/online`, { version })
 }
 
 /** 依赖就绪检查；核心依赖不可用时后端返回 503，响应体仍是 Readiness。 */
