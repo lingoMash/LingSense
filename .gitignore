@@ -1,6 +1,7 @@
 /target
 /data
 /.run
+web/.vite
 .env
 .env.*
 !.env.example
