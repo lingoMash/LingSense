@@ -9,6 +9,16 @@
   [![Rust 1.100](https://img.shields.io/badge/rust-1.100-orange.svg)](rust-toolchain.toml)
   [![Vue 3](https://img.shields.io/badge/vue-3-42b883.svg)](web/package.json)
   [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
+  ![LingSense 演示 — 脚本工作台、脚本生成业务页面、RBAC 与基础设施监控](assets/screenshots/demo.gif)
+
+  <p>
+    <img src="assets/screenshots/script-studio.png" width="32%" alt="脚本工作台 — 在浏览器中编辑 Rhai 脚本、清单与脚本 SQL" />
+    &nbsp;
+    <img src="assets/screenshots/rbac-permissions.png" width="32%" alt="角色编辑 — 数据范围与菜单/按钮权限树" />
+    &nbsp;
+    <img src="assets/screenshots/infrastructure.png" width="32%" alt="基础设施监控 — 主机指标与依赖健康" />
+  </p>
 </div>
 
 ## LingSense 是什么

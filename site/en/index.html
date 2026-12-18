@@ -1,0 +1,1171 @@
+<!DOCTYPE html>
+<html lang="en" data-locale="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>LingSense | Permission-first Rust extension platform · LingoMesh</title>
+  <meta name="description"
+    content="LingoMesh's open-source Rust extension foundation: ship internal tools as declarative Rhai script packages with fine-grained RBAC, data scopes and Script Studio.">
+  <meta name="keywords"
+    content="LingSense,LingoMesh,Rust,Axum,Rhai,script extension,script package,RBAC,data scope,internal tools,admin console,self-hosted,SM2,SM4,SM3,audit log,Script Studio">
+  <meta name="author" content="LingoMesh">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
+  <meta name="theme-color" content="#0a2342">
+  <meta name="color-scheme" content="light">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+
+  <link rel="canonical" href="https://www.lingomesh.top/en/">
+  <link rel="alternate" hreflang="zh-CN" href="https://www.lingomesh.top/">
+  <link rel="alternate" hreflang="en" href="https://www.lingomesh.top/en/">
+  <link rel="alternate" hreflang="x-default" href="https://www.lingomesh.top/">
+
+  <link rel="icon" href="../assets/img/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="../assets/img/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="../assets/img/favicon-64.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="../assets/img/favicon-180.png">
+  <link rel="manifest" href="../site.webmanifest">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="LingSense · LingoMesh">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta property="og:title" content="LingSense | Permission-first Rust extension platform">
+  <meta property="og:description"
+    content="Extend your business within the permission boundary. Ship internal tools and business pages as declarative Rhai script packages with fine-grained RBAC, data scopes and audit.">
+  <meta property="og:url" content="https://www.lingomesh.top/en/">
+  <meta property="og:image" content="https://www.lingomesh.top/assets/img/og-cover-en.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="LingoMesh LingSense — Extend your business, within the permission boundary">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="LingSense | Permission-first Rust extension platform">
+  <meta name="twitter:description"
+    content="Ship internal tools and business pages as declarative Rhai script packages with fine-grained RBAC, data scopes and audit.">
+  <meta name="twitter:image" content="https://www.lingomesh.top/assets/img/og-cover-en.png">
+  <meta name="twitter:image:alt" content="LingoMesh LingSense — Extend your business, within the permission boundary">
+
+  <link rel="preload" as="image" href="../assets/img/screenshots/script-studio.png" fetchpriority="high">
+  <link rel="stylesheet" href="../assets/css/style.css">
+  <script src="../assets/js/locale.js"></script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://www.lingomesh.top/#organization",
+        "name": "LingoMesh",
+        "url": "https://www.lingomesh.top/",
+        "logo": {
+          "@type": "ImageObject",
+          "url": "https://www.lingomesh.top/assets/img/logo.png",
+          "width": 390,
+          "height": 290
+        }
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://www.lingomesh.top/en/#website",
+        "url": "https://www.lingomesh.top/en/",
+        "name": "LingSense",
+        "alternateName": "LingoMesh LingSense",
+        "description": "LingoMesh's open-source, Rust-native extension foundation. Ship internal tools and business pages as declarative Rhai script packages with one shared layer of RBAC, data scopes and audit.",
+        "inLanguage": "en",
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" }
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://www.lingomesh.top/en/#software",
+        "name": "LingSense",
+        "alternateName": "LingoMesh LingSense",
+        "description": "A permission-first scripting extension platform built from a Rust/Axum backend and a Vue 3 admin console: manifest-driven Rhai script packages, Script Studio, schema-driven business pages, fine-grained RBAC with five data scopes, script database access, a file library, a governed tool registry, optional SM transport encryption and observability.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux, macOS, Windows (Docker)",
+        "softwareVersion": "0.1.0",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "url": "https://www.lingomesh.top/en/",
+        "image": "https://www.lingomesh.top/assets/img/og-cover-en.png",
+        "featureList": [
+          "Opaque token sessions and fine-grained RBAC with permission codes shared by pages, buttons, scripts and tools",
+          "Five data scopes: all, custom, department, department and children, and self only",
+          "Manifest-driven Rhai script packages: manifest.toml, main.rhai and optional schema.sql",
+          "Script Studio: scaffold generation, in-browser editing of all three files, validation with rollback, canary preview, publish and offline",
+          "Schema-driven business pages and entry-level button permission codes",
+          "Script SQL transaction replay and row-level data-scope clipping in db.query / db.exec",
+          "MinIO/S3 file library with content sharing, authenticated downloads and protected publish folders",
+          "23 built-in governed tools sharing authorization, data-scope clipping and audit",
+          "Optional SM2 + SM4 + SM3 transport encryption, Argon2id password hashing and login rate limiting",
+          "healthz, readyz, Prometheus metrics, OpenAPI and structured JSON logs"
+        ],
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://www.lingomesh.top/en/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What is LingSense?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "LingSense is LingoMesh's open-source, Rust-native extension foundation, built from a Rust/Axum backend and a Vue 3 admin console. It ships internal tools and business pages as declarative Rhai script packages and provides fine-grained RBAC, five data scopes, a file library, a governed tool registry and observability in one platform."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How is it different from low-code or visual canvas builders?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "LingSense's unit of extension is not a drag-and-drop canvas but a versionable, reviewable script package (manifest.toml, main.rhai and an optional schema.sql). It prioritizes governance after an extension goes live: unified permission codes, data-scope clipping, controlled publishing and audited invocations."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need to modify the platform source to extend it?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Developers generate a scaffold in Script Studio, edit the three files online and submit them for validation; publishing mounts menus and pages, and taking a script offline withdraws them. The platform source only provides runtime and governance; business logic stays inside script packages."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do permissions and data scopes cover scripts and tools?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Pages, buttons, script entries and built-in tools share one permission code space: a script ID is its tool code, and entry button permissions declared in entry_permissions are registered with the script ID as prefix. Data scopes support all, custom, dept, dept_and_children and self, unioned across roles, and scripts can clip rows for the caller with db.query_scoped and db.exec_scoped."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does it support self-hosting and Chinese commercial cryptography?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. Run PostgreSQL, Redis, NATS and MinIO with Docker Compose for self-hosting. The platform includes optional SM2 + SM4 + SM3 transport encryption (enforced by default on script invoke and schema endpoints), Argon2id password hashing, login failure rate limiting and a URL whitelist."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What AI capabilities are included?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The current release provides a governed tool registry (23 built-in tools whose invocations reuse permission checks, data scopes and audit) and an OpenAI-compatible ChatModel streaming adapter (preview). Agent runtime, MCP and scheduled jobs are still planned and not shipped with v0.1.0."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What license and version does LingSense use?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "LingSense is open source under the Apache License 2.0. The current version is v0.1.0 and under active development. Third-party notices are listed in the repository's NOTICE file."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <script>
+    document.documentElement.classList.add('js')
+  </script>
+</head>
+
+<body id="top">
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="LingoMesh · LingSense home">
+        <img class="brand-logo" src="../assets/img/logo.png" alt="LingoMesh logo" width="78" height="58">
+        <span class="brand-sep" aria-hidden="true"></span>
+        <span class="brand-product">LingSense</span>
+      </a>
+
+      <div class="header-tools">
+        <nav class="site-nav" id="siteNav" aria-label="Main navigation">
+          <a href="#features">Capabilities</a>
+          <a href="#how">How It Works</a>
+          <a href="#preview">Tour</a>
+          <a href="#security">Security</a>
+          <a href="#architecture">Architecture</a>
+          <a href="#faq">FAQ</a>
+          <a class="btn btn-primary btn-sm nav-cta" href="#quickstart">Quick Start</a>
+        </nav>
+
+        <a class="lang-switch" href="/" hreflang="zh-CN" lang="zh-CN" data-lang-switch data-lang="zh" aria-label="切换到中文">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3.5 12h17M12 3c2.5 2.4 3.8 5.5 3.8 9s-1.3 6.6-3.8 9c-2.5-2.4-3.8-5.5-3.8-9S9.5 5.4 12 3z" />
+          </svg>
+          中文
+        </a>
+
+        <button class="nav-toggle" type="button" aria-controls="siteNav" aria-expanded="false" aria-label="Open navigation menu"
+          data-label-open="Open navigation menu" data-label-close="Close navigation menu">
+          <svg class="icon icon-menu" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+          <svg class="icon icon-close" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============ HERO ============ -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-bg" aria-hidden="true">
+        <svg class="hero-mesh" viewBox="0 0 1440 720" preserveAspectRatio="xMidYMid slice" focusable="false">
+          <defs>
+            <linearGradient id="mesh-line" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#1f6fe0" stop-opacity=".45" />
+              <stop offset="1" stop-color="#38c6f4" stop-opacity=".08" />
+            </linearGradient>
+          </defs>
+          <g fill="none" stroke="url(#mesh-line)" stroke-width="1.2">
+            <path d="M-40 150 L260 62 L520 182 L860 72 L1180 192 L1500 92" />
+            <path d="M-40 430 L300 348 L640 472 L980 362 L1260 472 L1500 402" />
+            <path d="M260 62 L300 348" />
+            <path d="M520 182 L640 472" />
+            <path d="M860 72 L980 362" />
+            <path d="M1180 192 L1260 472" />
+            <path d="M-40 610 L340 540 L700 636 L1080 548 L1500 620" />
+            <path d="M300 348 L340 540" />
+            <path d="M980 362 L1080 548" />
+          </g>
+          <g fill="#38c6f4">
+            <circle cx="260" cy="62" r="3.5" />
+            <circle cx="520" cy="182" r="3" />
+            <circle cx="860" cy="72" r="3.5" />
+            <circle cx="1180" cy="192" r="3" />
+            <circle cx="300" cy="348" r="3" />
+            <circle cx="640" cy="472" r="3.5" />
+            <circle cx="980" cy="362" r="3" />
+            <circle cx="1260" cy="472" r="3.5" />
+            <circle cx="340" cy="540" r="2.5" />
+            <circle cx="1080" cy="548" r="3" />
+          </g>
+        </svg>
+      </div>
+
+      <div class="container hero-inner">
+        <div class="hero-copy">
+          <p class="pill"><span class="pill-dot" aria-hidden="true"></span>Open-source by LingoMesh · Apache-2.0 · v0.1.0</p>
+          <h1 id="hero-title">Extend your business, <span class="grad-text">inside the permission boundary</span></h1>
+          <p class="hero-lead">
+            LingSense is LingoMesh's open-source, Rust-native extension foundation. Ship internal tools and business pages as declarative script packages, with one shared layer of RBAC, data scopes and audit across pages, scripts and tool calls.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#features">
+              Explore Capabilities
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M5 12h14M13 6l6 6-6 6" />
+              </svg>
+            </a>
+            <a class="btn btn-ghost" href="#quickstart">Quick Start</a>
+          </div>
+
+          <dl class="hero-stats">
+            <div class="stat">
+              <dt class="stat-label">Governed tools</dt>
+              <dd class="stat-value">23</dd>
+            </div>
+            <div class="stat">
+              <dt class="stat-label">Data scopes</dt>
+              <dd class="stat-value">5</dd>
+            </div>
+            <div class="stat">
+              <dt class="stat-label">Permission model</dt>
+              <dd class="stat-value">1</dd>
+            </div>
+            <div class="stat">
+              <dt class="stat-label">Open-source license</dt>
+              <dd class="stat-value">Apache<span>-2.0</span></dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="hero-visual">
+          <figure class="browser">
+            <div class="browser-bar" aria-hidden="true">
+              <span class="dot dot-r"></span>
+              <span class="dot dot-y"></span>
+              <span class="dot dot-g"></span>
+              <span class="browser-url">127.0.0.1:9980/system/script-studio</span>
+            </div>
+            <img src="../assets/img/screenshots/script-studio.png" width="1600" height="1000" fetchpriority="high"
+              alt="LingSense Script Studio interface: edit Rhai scripts, manifests and script SQL in the browser">
+          </figure>
+
+          <div class="float-chip chip-manifest" aria-hidden="true">
+            <span class="chip-led"></span>
+            <span>manifest.toml + main.rhai + schema.sql</span>
+          </div>
+
+          <div class="float-chip chip-publish" aria-hidden="true">
+            <span class="chip-publish-title"><span class="chip-ok">✓</span>asset_manage published</span>
+            <span class="chip-codes"><code>asset_manage_create</code><code>asset_manage_approve</code></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="container stack-bar">
+        <span class="stack-label">Stack</span>
+        <ul class="stack-list">
+          <li>Rust 1.100</li>
+          <li>Axum</li>
+          <li>Rhai</li>
+          <li>PostgreSQL</li>
+          <li>Redis</li>
+          <li>NATS</li>
+          <li>MinIO / S3</li>
+          <li>Vue 3</li>
+          <li>Naive UI</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============ PRINCIPLES ============ -->
+    <section class="section principles" aria-labelledby="principles-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">WHY LINGSENSE</p>
+          <h2 id="principles-title">Built for extensions you can actually govern</h2>
+          <p class="section-lead">Visual canvases are great for demos. LingSense focuses on what happens after an extension goes live: are permissions consistent, are changes controlled, and is every call on record?</p>
+        </div>
+
+        <div class="principle-grid">
+          <article class="principle-card" data-reveal>
+            <span class="principle-no" aria-hidden="true">01</span>
+            <h3>Declarative script packages</h3>
+            <p>A script package is a <code>manifest.toml</code>, a <code>main.rhai</code> and an optional <code>schema.sql</code>. The manifest is the single author contract: capabilities, entries, dependencies and permissions are all declared up front, and the runtime cannot widen them.</p>
+          </article>
+          <article class="principle-card" data-reveal style="--d:80ms">
+            <span class="principle-no" aria-hidden="true">02</span>
+            <h3>Permissions built in</h3>
+            <p>Pages, buttons, script entries and built-in tools share the same permission codes and data scopes. Role, grant and menu changes hot-refresh the authorization snapshot on the next request — no re-login required.</p>
+          </article>
+          <article class="principle-card" data-reveal style="--d:160ms">
+            <span class="principle-no" aria-hidden="true">03</span>
+            <h3>Governed releases</h3>
+            <p>Scaffold, edit in the browser, validate with rollback, preview, publish to menus and take offline — a complete loop. Publish folders are guarded by <code>sys_package_publish</code>, and publish, reload and invoke actions are audited.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ FEATURES ============ -->
+    <section class="section features" id="features" aria-labelledby="features-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">CORE CAPABILITIES</p>
+          <h2 id="features-title">Nine modules covering every step from authoring to runtime</h2>
+          <p class="section-lead">Every capability maps to a module and API already implemented in the repository, ready to deploy independently and enable as needed.</p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card" data-reveal style="--d:0ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 3l7 3v5c0 4.4-2.9 8.2-7 9.5C7.9 19.2 5 15.4 5 11V6l7-3z" />
+                  <path d="M9 12l2 2 4-4" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">01</span>
+            </div>
+            <h3>Authentication &amp; fine-grained RBAC</h3>
+            <p>Opaque token sessions stored in Redis; permission codes shared by pages, buttons, scripts and tools; five data scopes unioned across roles; online-session revocation, operation logs and login logs.</p>
+            <ul class="tag-list" aria-label="Key features">
+              <li>5 data scopes</li>
+              <li>Hot authz refresh</li>
+              <li>Login rate limit</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:60ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M8 9l-3 3 3 3M16 9l3 3-3 3M13.5 5l-3 14" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">02</span>
+            </div>
+            <h3>Rhai script packages</h3>
+            <p>Manifest-driven: <code>manifest.toml</code>, <code>main.rhai</code> and optional <code>schema.sql</code>. Declare load order, <code>requires</code> dependencies, <code>entries</code> and exposure channels; synchronous Host API, cross-script calls and per-call limits included.</p>
+            <ul class="tag-list" aria-label="Key features">
+              <li>load_order</li>
+              <li>requires</li>
+              <li>Host API</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:120ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M7 9l3 3-3 3M13 15h4" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">03</span>
+            </div>
+            <h3>Script Studio</h3>
+            <p>Scaffold generation, in-browser editing of the three files, validation with rollback, reload, run &amp; debug, and canary preview. Publishing mounts menus and routes; offline withdraws them; artifacts can be stored in the file library for multi-instance sharing.</p>
+            <ul class="tag-list" aria-label="Key features">
+              <li>Rollback on error</li>
+              <li>Canary preview</li>
+              <li>Publish &amp; offline</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:0ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M3 9h18M9 9v11" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">04</span>
+            </div>
+            <h3>Schema-driven business pages</h3>
+            <p>A business script's <code>schema</code> entry returns page JSON rendered by the frontend component tree. System scripts register menus and routes; entry-level permissions are registered as button permission codes with the same checks on both sides.</p>
+            <ul class="tag-list" aria-label="Key features">
+              <li>page / widget</li>
+              <li>entry_permissions</li>
+              <li>Bilingual UI</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:60ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <ellipse cx="12" cy="5.5" rx="7.5" ry="3" />
+                  <path d="M4.5 5.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6" />
+                  <path d="M4.5 11.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">05</span>
+            </div>
+            <h3>Script database access</h3>
+            <p>When a manifest declares <code>sql</code>, the file is replayed idempotently as a whole inside one transaction on every load and reload. <code>db.query</code> / <code>db.exec</code> use positional parameters; <code>*_scoped</code> variants clip rows by the caller's data scope.</p>
+            <ul class="tag-list" aria-label="Key features">
+              <li>schema.sql</li>
+              <li>Transactional replay</li>
+              <li>Row-level scope</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:120ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+                  <path d="M12 11v5M9.5 13.5h5" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">06</span>
+            </div>
+            <h3>File library &amp; object storage</h3>
+            <p>Folder tree on MinIO/S3. Identical content can share one object across folders and is cleaned up only when the last reference is removed; downloads require auth; writes to publish folders add a <code>sys_package_publish</code> check.</p>
+            <ul class="tag-list" aria-label="Key features">
+              <li>Content sharing</li>
+              <li>Authenticated downloads</li>
+              <li>Multi-instance</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:0ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" />
+                  <path d="M12 8v8M8.5 10l7 4M15.5 10l-7 4" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">07</span>
+            </div>
+            <h3>Governed tool registry</h3>
+            <p>23 built-in tools cover queries and mutations for users, departments, menus and dictionaries. <code>/api/v1/tools</code> lists only tools the caller has permission codes for; invocation reuses the same authorization, data-scope clipping and audit.</p>
+            <ul class="tag-list" aria-label="Key features">
+              <li>23 built-in tools</li>
+              <li>Invoke API</li>
+              <li>Unified audit</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:60ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="4" y="10" width="16" height="10" rx="2" />
+                  <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">08</span>
+            </div>
+            <h3>Security &amp; SM crypto</h3>
+            <p>Argon2id password hashing, login failure rate limiting and a login-free URL whitelist. Optional SM2 + SM4 + SM3 transport encryption; script <code>invoke</code> / <code>schema</code> endpoints enforce encryption by default.</p>
+            <ul class="tag-list" aria-label="Key features">
+              <li>Argon2id</li>
+              <li>SM2 + SM4 + SM3</li>
+              <li>URL whitelist</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:120ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M3 12h4l2.5-6 4 12L16 12h5" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">09</span>
+            </div>
+            <h3>Observability</h3>
+            <p><code>/healthz</code>, <code>/readyz</code>, <code>/metrics</code> (Prometheus), <code>/api-docs/openapi.json</code> and structured JSON logs. The built-in infrastructure page shows host metrics and dependency health.</p>
+            <ul class="tag-list" aria-label="Key features">
+              <li>Prometheus</li>
+              <li>OpenAPI</li>
+              <li>Dependency probes</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ HOW IT WORKS ============ -->
+    <section class="section how" id="how" aria-labelledby="how-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">HOW IT WORKS</p>
+          <h2 id="how-title">From scaffold to production: the lifecycle of a script package</h2>
+          <p class="section-lead">No platform source changes required. Extensions ship as script packages and follow one governed path from authoring to runtime.</p>
+        </div>
+
+        <div class="how-grid">
+          <ol class="steps">
+            <li>
+              <span class="step-no" aria-hidden="true">01</span>
+              <div>
+                <h3>Generate a scaffold</h3>
+                <p>In Script Studio, fill in the script ID, entries, exposure channels, Host API permissions and table definitions to generate <code>manifest.toml</code>, <code>main.rhai</code> and <code>schema.sql</code> in one click.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-no" aria-hidden="true">02</span>
+              <div>
+                <h3>Edit &amp; validate online</h3>
+                <p>Edit all three files directly in the browser. On submit, the manifest and compilation are validated and failed changes roll back on disk. When <code>sql</code> is declared, it is replayed idempotently inside one transaction at load time.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-no" aria-hidden="true">03</span>
+              <div>
+                <h3>Preview &amp; publish</h3>
+                <p>Run entries for debugging and preview page schema as a canary. Publishing mounts menus and routes and registers button permission codes; artifacts can be written to the file library for multi-instance sharing.</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-no" aria-hidden="true">04</span>
+              <div>
+                <h3>Grant, invoke &amp; audit</h3>
+                <p>Grant script tool codes and entry permission codes to roles. Invocations through the Invoke API or script pages check permissions, clip data scopes and write audit logs.</p>
+              </div>
+            </li>
+          </ol>
+
+          <div class="code-card" data-reveal>
+            <div class="code-head">
+              <div class="code-tabs" role="tablist" aria-label="Script package example files">
+                <button class="code-tab is-active" role="tab" id="tab-manifest" aria-selected="true"
+                  aria-controls="panel-manifest" type="button">manifest.toml</button>
+                <button class="code-tab" role="tab" id="tab-main" aria-selected="false" aria-controls="panel-main"
+                  tabindex="-1" type="button">main.rhai</button>
+                <button class="code-tab" role="tab" id="tab-sql" aria-selected="false" aria-controls="panel-sql"
+                  tabindex="-1" type="button">schema.sql</button>
+              </div>
+              <button class="copy-btn" type="button" aria-label="Copy current code sample" data-copied-label="Copied">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+                <span>Copy</span>
+              </button>
+            </div>
+
+            <div class="code-body">
+              <pre class="code-panel" id="panel-manifest" role="tabpanel" aria-labelledby="tab-manifest" tabindex="0"><code><span class="tok-c"># The manifest is the single author contract of a script package</span>
+<span class="tok-k">kind</span> = <span class="tok-s">"script"</span>
+<span class="tok-k">id</span> = <span class="tok-s">"asset_manage"</span>
+<span class="tok-k">name</span> = <span class="tok-s">"资产领用"</span>
+<span class="tok-k">version</span> = <span class="tok-s">"0.4.0"</span>
+<span class="tok-k">load_order</span> = <span class="tok-n">100</span>
+<span class="tok-k">entry</span> = <span class="tok-s">"schema"</span>
+<span class="tok-k">entries</span> = [<span class="tok-s">"schema"</span>, <span class="tok-s">"list"</span>, <span class="tok-s">"create"</span>, <span class="tok-s">"approve"</span>]
+<span class="tok-k">exposure</span> = [<span class="tok-s">"api"</span>, <span class="tok-s">"frontend"</span>]
+<span class="tok-k">sql</span> = <span class="tok-s">"schema.sql"</span>
+<span class="tok-k">require_encryption</span> = <span class="tok-n">true</span>
+<span class="tok-k">permissions</span> = { kv = <span class="tok-n">true</span>, db = <span class="tok-n">true</span> }
+
+[<span class="tok-k">entry_permissions</span>]
+<span class="tok-k">create</span> = { code = <span class="tok-s">"asset_manage_create"</span>, name = <span class="tok-s">"新建领用"</span> }
+<span class="tok-k">approve</span> = { code = <span class="tok-s">"asset_manage_approve"</span>, name = <span class="tok-s">"审核领用"</span> }</code></pre>
+
+              <pre class="code-panel" id="panel-main" role="tabpanel" aria-labelledby="tab-main" tabindex="0" hidden><code><span class="tok-c">// The schema entry returns page JSON rendered by the frontend tree</span>
+<span class="tok-k">fn</span> schema(ctx, args) {
+    <span class="tok-k">let</span> header_actions = [
+        button_with_permission(
+            <span class="tok-s">"新建领用"</span>, <span class="tok-s">"New Requisition"</span>, <span class="tok-s">"primary"</span>,
+            set_show(<span class="tok-n">true</span>), <span class="tok-s">"asset_manage_create"</span>
+        )
+    ];
+    #{
+        type: <span class="tok-s">"page"</span>,
+        props: #{ gap: <span class="tok-n">16</span>, headerActions: header_actions },
+        children: [records_card(), create_modal()]
+    }
+}</code></pre>
+
+              <pre class="code-panel" id="panel-sql" role="tabpanel" aria-labelledby="tab-sql" tabindex="0" hidden><code><span class="tok-c">-- Replayed idempotently on load and reload; requires db permission in the manifest</span>
+<span class="tok-k">create table if not exists</span> asset_requisition (
+    id          <span class="tok-k">bigint primary key</span>,
+    asset_name  <span class="tok-k">text not null</span>,
+    dept_id     <span class="tok-k">bigint not null</span>,
+    applicant   <span class="tok-k">bigint not null</span>,
+    status      <span class="tok-k">text not null default</span> <span class="tok-s">'pending'</span>,
+    created_at  <span class="tok-k">timestamptz not null default</span> now()
+);</code></pre>
+            </div>
+
+            <p class="code-note">Example: the three files of an asset requisition script package (excerpt). Actual fields and limits follow the manifest validation rules.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ PRODUCT TOUR ============ -->
+    <section class="section preview" id="preview" aria-labelledby="preview-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">PRODUCT TOUR</p>
+          <h2 id="preview-title">A workbench and a governance desk you can see</h2>
+          <p class="section-lead">Script Studio, role permissions and infrastructure monitoring — real screens from the admin console.</p>
+        </div>
+
+        <div class="tour-grid">
+          <figure class="tour-card" data-reveal>
+            <a class="tour-shot" href="../assets/img/screenshots/script-studio.png" data-lightbox
+              data-caption="Script Studio: edit scripts, manifests and script SQL in the browser; run, debug, preview as canary and publish to menus."
+              aria-label="Enlarge screenshot: Script Studio">
+              <img src="../assets/img/screenshots/script-studio.png" width="1600" height="1000" loading="lazy"
+                decoding="async" alt="LingSense Script Studio interface: feature list on the left, script files, manifest and script SQL on the right">
+            </a>
+            <figcaption>
+              <span class="tour-tag">Script Studio</span>
+              <h3>Script Studio</h3>
+              <p>Edit scripts, manifests and script SQL in the browser; run, debug, preview as canary and publish to menus.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="tour-card" data-reveal style="--d:80ms">
+            <a class="tour-shot" href="../assets/img/screenshots/rbac-permissions.png" data-lightbox
+              data-caption="Roles &amp; permissions: configure menu/button permission trees and data scopes; the five scopes are unioned across roles."
+              aria-label="Enlarge screenshot: Roles and permissions">
+              <img src="../assets/img/screenshots/rbac-permissions.png" width="1600" height="1000" loading="lazy"
+                decoding="async" alt="LingSense role editor: configure data scopes and the menu/button permission tree">
+            </a>
+            <figcaption>
+              <span class="tour-tag">RBAC &amp; Data Scope</span>
+              <h3>Roles &amp; permissions</h3>
+              <p>Configure menu/button permission trees and data scopes; the five scopes are unioned across roles.</p>
+            </figcaption>
+          </figure>
+
+          <figure class="tour-card" data-reveal style="--d:160ms">
+            <a class="tour-shot" href="../assets/img/screenshots/infrastructure.png" data-lightbox
+              data-caption="Infrastructure monitoring: host metrics and dependency health for PostgreSQL, Redis, NATS, object storage and more."
+              aria-label="Enlarge screenshot: Infrastructure monitoring">
+              <img src="../assets/img/screenshots/infrastructure.png" width="1600" height="1000" loading="lazy"
+                decoding="async" alt="LingSense infrastructure monitoring interface: host metrics and dependency health status">
+            </a>
+            <figcaption>
+              <span class="tour-tag">Observability</span>
+              <h3>Infrastructure monitoring</h3>
+              <p>Host metrics and dependency health for PostgreSQL, Redis, NATS, object storage and more.</p>
+            </figcaption>
+          </figure>
+        </div>
+
+        <p class="tour-note">Screenshots are from the admin console (web/) and come from the real running UI, which supports English, Chinese and dark mode.</p>
+      </div>
+    </section>
+
+    <!-- ============ SECURITY ============ -->
+    <section class="section security" id="security" aria-labelledby="security-title">
+      <div class="container security-inner">
+        <div class="security-copy">
+          <p class="eyebrow eyebrow-light">SECURITY &amp; GOVERNANCE</p>
+          <h2 id="security-title">Permissions are not an add-on —<br>they precede every call</h2>
+          <p class="section-lead section-lead-light">From login sessions to row-level script queries, tool invocations and publish actions, enforcement and audit happen along the same chain.</p>
+
+          <ul class="security-points">
+            <li>
+              <span class="point-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" focusable="false">
+                  <path d="M20 6L9 17l-5-5" />
+                </svg>
+              </span>
+              <div>
+                <h3>One permission code space</h3>
+                <p>Pages, buttons, script entries and tool calls share permission codes. A script ID is its tool code; entry button permissions are registered with a <code>&lt;script_id&gt;_</code> prefix.</p>
+              </div>
+            </li>
+            <li>
+              <span class="point-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" focusable="false">
+                  <path d="M20 6L9 17l-5-5" />
+                </svg>
+              </span>
+              <div>
+                <h3>Data scopes span reads and writes</h3>
+                <p>all, custom, dept, dept_and_children and self are unioned across roles. Department writes and script <code>*_scoped</code> queries are clipped by the same scopes.</p>
+              </div>
+            </li>
+            <li>
+              <span class="point-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" focusable="false">
+                  <path d="M20 6L9 17l-5-5" />
+                </svg>
+              </span>
+              <div>
+                <h3>Hot-refreshed auth snapshots</h3>
+                <p>Changes to roles, grants, menus or departments bump <code>authz_version</code>; sessions refresh on their next request without re-login.</p>
+              </div>
+            </li>
+            <li>
+              <span class="point-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" focusable="false">
+                  <path d="M20 6L9 17l-5-5" />
+                </svg>
+              </span>
+              <div>
+                <h3>Traceable end to end</h3>
+                <p>Operation logs, login logs and online-session management. A unified error envelope carries a stable <code>error_code</code> and <code>requestId</code>.</p>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <aside class="chain-card" aria-label="Invocation chain for a script call">
+          <p class="chain-kicker">INVOCATION CHAIN · EXAMPLE</p>
+          <h3 class="chain-title">Approving an asset requisition</h3>
+
+          <ol class="chain-list">
+            <li>
+              <span class="chain-no" aria-hidden="true">01</span>
+              <div>
+                <h4>Identity</h4>
+                <p>The request carries <code>Authorization: Bearer &lt;token&gt;</code>; the session lives in Redis.</p>
+              </div>
+            </li>
+            <li>
+              <span class="chain-no" aria-hidden="true">02</span>
+              <div>
+                <h4>Permission code</h4>
+                <p><code>asset_manage_approve</code> matches the entry-level button permission.</p>
+              </div>
+            </li>
+            <li>
+              <span class="chain-no" aria-hidden="true">03</span>
+              <div>
+                <h4>Data scope</h4>
+                <p><code>dept_and_children</code> appends row-level predicates to reads and writes.</p>
+              </div>
+            </li>
+            <li>
+              <span class="chain-no" aria-hidden="true">04</span>
+              <div>
+                <h4>Audit</h4>
+                <p>An operation log is recorded and <code>requestId</code> is returned in the response.</p>
+              </div>
+            </li>
+          </ol>
+
+          <ul class="chip-row" aria-label="Security baseline">
+            <li>SM2 + SM4 + SM3</li>
+            <li>Argon2id</li>
+            <li>Login rate limiting</li>
+            <li>URL whitelist</li>
+          </ul>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============ ARCHITECTURE ============ -->
+    <section class="section architecture" id="architecture" aria-labelledby="architecture-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">ARCHITECTURE</p>
+          <h2 id="architecture-title">Rust-native layers with clear module boundaries</h2>
+          <p class="section-lead">One backend binary plus one Vue 3 admin console. Business extensions enter as script packages instead of more services.</p>
+        </div>
+
+        <div class="arch-grid">
+          <div class="arch-diagram" aria-label="LingSense layered architecture">
+            <div class="arch-layer">
+              <span class="arch-label">Console</span>
+              <div class="arch-box arch-box-wide">
+                <code>web/</code>
+                <strong>Admin console</strong>
+                <span>Vue 3 · Naive UI · TypeScript · Dynamic menus &amp; routes · Bilingual · Dark mode</span>
+              </div>
+            </div>
+
+            <div class="arch-link" aria-hidden="true"></div>
+
+            <div class="arch-layer">
+              <span class="arch-label">Access</span>
+              <div class="arch-box arch-box-wide arch-box-accent">
+                <code>lingsense-api</code>
+                <strong>HTTP access layer</strong>
+                <span>Axum · Auth · SSE · Invoke API · OpenAPI · Static assets</span>
+              </div>
+            </div>
+
+            <div class="arch-link" aria-hidden="true"></div>
+
+            <div class="arch-layer">
+              <span class="arch-label">Extensions</span>
+              <div class="arch-triple">
+                <div class="arch-box">
+                  <code>lingsense-rhai</code>
+                  <strong>Script runtime</strong>
+                  <span>Manifest · Host API · Cross-script calls · Page registration</span>
+                </div>
+                <div class="arch-box">
+                  <code>lingsense-tool</code>
+                  <strong>Tool registry</strong>
+                  <span>Tool / Service contracts · JSON Schema · Built-in tools</span>
+                </div>
+                <div class="arch-box">
+                  <code>lingsense-llm</code>
+                  <strong>Model access</strong>
+                  <span>ChatModel · OpenAI-compatible streaming adapter (preview)</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="arch-link" aria-hidden="true"></div>
+
+            <div class="arch-layer">
+              <span class="arch-label">Identity</span>
+              <div class="arch-box arch-box-wide">
+                <code>lingsense-auth</code>
+                <strong>Authentication &amp; authorization</strong>
+                <span>Sessions · Principal snapshots · Permission codes · Data scopes</span>
+              </div>
+            </div>
+
+            <div class="arch-link" aria-hidden="true"></div>
+
+            <div class="arch-layer">
+              <span class="arch-label">Data &amp; infra</span>
+              <div class="arch-pair">
+                <div class="arch-box">
+                  <code>lingsense-store</code>
+                  <strong>Data access</strong>
+                  <span>PostgreSQL · Redis · MinIO/S3 · Migrations</span>
+                </div>
+                <div class="arch-box">
+                  <code>lingsense-mq</code>
+                  <strong>Messaging</strong>
+                  <span>NATS · JetStream · Event fan-out</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="facts-card">
+            <h3>Key facts</h3>
+            <dl class="facts-list">
+              <div><dt>Current version</dt><dd>v0.1.0 (active development)</dd></div>
+              <div><dt>License</dt><dd>Apache License 2.0</dd></div>
+              <div><dt>Server</dt><dd>Rust 1.100.0 · Axum 0.8</dd></div>
+              <div><dt>Admin console</dt><dd>Vue 3 · Vite 7 · Naive UI · Pinia</dd></div>
+              <div><dt>Infrastructure</dt><dd>PostgreSQL · Redis · NATS · MinIO (Docker Compose)</dd></div>
+              <div><dt>Optional components</dt><dd>Qdrant · Memgraph · Meilisearch (off by default)</dd></div>
+            </dl>
+            <div class="note-card">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v5M12 8h.01" />
+              </svg>
+              <p>Model access ships an OpenAI-compatible ChatModel streaming adapter (preview). Agent runtime, MCP and scheduling are still planned and not part of v0.1.0.</p>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ QUICK START ============ -->
+    <section class="section quickstart" id="quickstart" aria-labelledby="quickstart-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">QUICK START</p>
+          <h2 id="quickstart-title">Three commands to run the full stack locally</h2>
+          <p class="section-lead">Requires Rust 1.100.0, Node.js 20+ with pnpm, and Docker Compose.</p>
+        </div>
+
+        <ul class="prereq-list" aria-label="Requirements">
+          <li><span>Server</span><strong>Rust 1.100.0</strong></li>
+          <li><span>Console</span><strong>Node.js 20+ &amp; pnpm</strong></li>
+          <li><span>Infrastructure</span><strong>Docker Compose</strong></li>
+        </ul>
+
+        <ol class="qs-grid">
+          <li class="qs-card" data-reveal>
+            <div class="qs-head">
+              <span class="qs-no" aria-hidden="true">01</span>
+              <h3>Start infrastructure</h3>
+            </div>
+            <div class="qs-code">
+              <pre><code>docker compose -f docker/compose.yaml up -d</code></pre>
+              <button class="copy-btn copy-btn-sm" type="button" aria-label="Copy command" data-copied-label="Copied">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <p>Starts PostgreSQL, Redis, NATS and MinIO, and creates the private bucket <code>lingsense</code>.</p>
+          </li>
+
+          <li class="qs-card" data-reveal style="--d:80ms">
+            <div class="qs-head">
+              <span class="qs-no" aria-hidden="true">02</span>
+              <h3>Configure and start the backend</h3>
+            </div>
+            <div class="qs-code">
+              <pre><code>cp .env.example .env
+cargo run -p lingsense-server</code></pre>
+              <button class="copy-btn copy-btn-sm" type="button" aria-label="Copy commands" data-copied-label="Copied">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <p>Set <code>BOOTSTRAP_ADMIN_USERNAME</code> and <code>BOOTSTRAP_ADMIN_PASSWORD</code> in <code>.env</code> (8–64 characters with letters and digits). Listens on <code>http://127.0.0.1:8088</code>; first boot runs migrations and creates the super administrator.</p>
+          </li>
+
+          <li class="qs-card" data-reveal style="--d:160ms">
+            <div class="qs-head">
+              <span class="qs-no" aria-hidden="true">03</span>
+              <h3>Start the admin console</h3>
+            </div>
+            <div class="qs-code">
+              <pre><code>cd web
+pnpm install
+pnpm dev</code></pre>
+              <button class="copy-btn copy-btn-sm" type="button" aria-label="Copy commands" data-copied-label="Copied">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <p>Open <code>http://127.0.0.1:9980</code> and sign in with the bootstrap administrator. You can also run <code>node scripts/dev.mjs start all</code> to start both processes.</p>
+          </li>
+        </ol>
+
+        <p class="qs-note">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v5M12 8h.01" />
+          </svg>
+          Configuration precedence: process environment &gt; <code>.env</code> &gt; <code>config/config.toml</code>. Credentials are read only from the environment or <code>.env</code>.
+        </p>
+      </div>
+    </section>
+
+    <!-- ============ FAQ ============ -->
+    <section class="section faq" id="faq" aria-labelledby="faq-title">
+      <div class="container narrow">
+        <div class="section-head">
+          <p class="eyebrow">FAQ</p>
+          <h2 id="faq-title">What you might want to know about LingSense</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>
+              <span>What is LingSense?</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>LingSense is LingoMesh's open-source, Rust-native extension foundation, built from a Rust/Axum backend and a Vue 3 admin console. It ships internal tools and business pages as declarative Rhai script packages and provides fine-grained RBAC, five data scopes, a file library, a governed tool registry and observability in one platform.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>How is it different from low-code or visual canvas builders?</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>LingSense's unit of extension is not a drag-and-drop canvas but a versionable, reviewable script package (manifest.toml, main.rhai and an optional schema.sql). It prioritizes governance after an extension goes live: unified permission codes, data-scope clipping, controlled publishing and audited invocations.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>Do I need to modify the platform source to extend it?</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>No. Developers generate a scaffold in Script Studio, edit the three files online and submit them for validation; publishing mounts menus and pages, and taking a script offline withdraws them. The platform source only provides runtime and governance; business logic stays inside script packages.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>How do permissions and data scopes cover scripts and tools?</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>Pages, buttons, script entries and built-in tools share one permission code space: a script ID is its tool code, and entry button permissions declared in entry_permissions are registered with the script ID as prefix. Data scopes support all, custom, dept, dept_and_children and self, unioned across roles, and scripts can clip rows for the caller with db.query_scoped and db.exec_scoped.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>Does it support self-hosting and Chinese commercial cryptography?</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>Yes. Run PostgreSQL, Redis, NATS and MinIO with Docker Compose for self-hosting. The platform includes optional SM2 + SM4 + SM3 transport encryption (enforced by default on script invoke and schema endpoints), Argon2id password hashing, login failure rate limiting and a URL whitelist.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>What AI capabilities are included?</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>The current release provides a governed tool registry (23 built-in tools whose invocations reuse permission checks, data scopes and audit) and an OpenAI-compatible ChatModel streaming adapter (preview). Agent runtime, MCP and scheduled jobs are still planned and not shipped with v0.1.0.</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>What license and version does LingSense use?</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>LingSense is open source under the Apache License 2.0. The current version is v0.1.0 and under active development. Third-party notices are listed in the repository's NOTICE file.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ CTA ============ -->
+    <section class="cta-section" aria-labelledby="cta-title">
+      <div class="container">
+        <div class="cta-card">
+          <div class="cta-copy">
+            <h2 id="cta-title">Start your first script package inside the permission boundary</h2>
+            <p>Run the full platform locally, then generate and publish your first script package from a scaffold.</p>
+          </div>
+          <div class="cta-actions">
+            <a class="btn btn-light" href="#quickstart">Back to Quick Start</a>
+            <a class="btn btn-outline-light" href="#features">Explore Capabilities</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ FOOTER ============ -->
+  <footer class="site-footer">
+    <div class="container footer-top">
+      <div class="footer-brand">
+        <a class="footer-logo" href="#top" aria-label="Back to top">
+          <img src="../assets/img/logo.png" width="130" height="97" alt="LingoMesh logo" loading="lazy" decoding="async">
+        </a>
+        <p>LingoMesh · LingSense<br>The Rust-native, permission-first extension foundation.</p>
+      </div>
+
+      <nav class="footer-col" aria-label="Footer product navigation">
+        <h3>Product</h3>
+        <ul>
+          <li><a href="#features">Capabilities</a></li>
+          <li><a href="#how">How It Works</a></li>
+          <li><a href="#preview">Product Tour</a></li>
+          <li><a href="#architecture">Architecture &amp; Stack</a></li>
+        </ul>
+      </nav>
+
+      <nav class="footer-col" aria-label="Footer resource navigation">
+        <h3>Resources</h3>
+        <ul>
+          <li><a href="#quickstart">Quick Start</a></li>
+          <li><a href="#security">Security</a></li>
+          <li><a href="#faq">FAQ</a></li>
+          <li><a href="llms.txt">llms.txt (for AI readers)</a></li>
+        </ul>
+      </nav>
+    </div>
+
+    <div class="container footer-bottom">
+      <p>© 2026 LingoMesh · LingSense · Apache-2.0 License</p>
+      <p class="footer-beian">
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" aria-label="ICP filing: 黔ICP备2025061132号">黔ICP备2025061132号</a>
+      </p>
+    </div>
+  </footer>
+
+  <dialog class="lightbox" id="lightbox" aria-label="Screenshot preview">
+    <figure>
+      <img id="lightbox-img" alt="">
+      <figcaption id="lightbox-caption"></figcaption>
+    </figure>
+    <button class="lightbox-close" type="button" aria-label="Close preview">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M6 6l12 12M18 6L6 18" />
+      </svg>
+    </button>
+  </dialog>
+
+  <script src="../assets/js/main.js" defer></script>
+</body>
+
+</html>

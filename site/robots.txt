@@ -1,0 +1,7 @@
+# LingSense · LingoMesh
+# AI / LLM 摘要：https://www.lingomesh.top/llms.txt
+
+User-agent: *
+Allow: /
+
+Sitemap: https://www.lingomesh.top/sitemap.xml

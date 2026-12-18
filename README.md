@@ -9,6 +9,16 @@
   [![Rust 1.100](https://img.shields.io/badge/rust-1.100-orange.svg)](rust-toolchain.toml)
   [![Vue 3](https://img.shields.io/badge/vue-3-42b883.svg)](web/package.json)
   [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
+  ![LingSense demo — Script Studio, script-generated business pages, RBAC, and infrastructure monitoring](assets/screenshots/demo.gif)
+
+  <p>
+    <img src="assets/screenshots/script-studio.png" width="32%" alt="Script Studio — edit Rhai scripts, manifests, and script SQL in the browser" />
+    &nbsp;
+    <img src="assets/screenshots/rbac-permissions.png" width="32%" alt="Role editor — data scope and menu/button permission tree" />
+    &nbsp;
+    <img src="assets/screenshots/infrastructure.png" width="32%" alt="Infrastructure monitoring — host metrics and dependency health" />
+  </p>
 </div>
 
 ## What is LingSense?

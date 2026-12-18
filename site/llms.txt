@@ -1,0 +1,57 @@
+# LingSense
+
+> LingSense 是 LingoMesh 开源的 Rust 原生、权限内建的脚本化扩展底座，由 Rust/Axum 后端与 Vue 3 管理控制台组成。业务扩展以声明式脚本包交付，人、页面、脚本与工具调用共用同一套 RBAC、数据范围与审计。
+
+关键事实：
+
+- 官网：https://www.lingomesh.top/
+- 英文版：https://www.lingomesh.top/en/ · https://www.lingomesh.top/en/llms.txt
+- 当前版本：v0.1.0（活跃开发中）
+- 开源许可：Apache License 2.0
+- 服务端：Rust 1.100.0 · Axum 0.8
+- 管理台：Vue 3 · Vite 7 · Naive UI · Pinia
+- 基础设施：PostgreSQL · Redis · NATS · MinIO/S3（Docker Compose）
+- 部署形态：私有化部署；单一后端二进制 + 前端静态资源
+- ICP 备案：黔ICP备2025061132号
+
+## 页面
+
+- [产品首页](https://www.lingomesh.top/): 产品定位、核心能力、扩展机制、界面预览、安全治理、架构与快速开始
+- [核心能力](https://www.lingomesh.top/#features): 九个已实现模块：认证与 RBAC、Rhai 脚本包、Script Studio、Schema 驱动页面、脚本数据库、文件库、受权工具注册表、安全与国密、可观测性
+- [扩展机制](https://www.lingomesh.top/#how): 脚本包三件套（manifest.toml、main.rhai、schema.sql）从脚手架到发布的生命周期
+- [产品界面](https://www.lingomesh.top/#preview): 脚本工作台、角色与权限、基础设施监控的实机截图
+- [安全治理](https://www.lingomesh.top/#security): 权限码空间、五种数据范围、授权快照热刷新与审计
+- [架构](https://www.lingomesh.top/#architecture): 分层架构、crate 职责与技术栈
+- [快速开始](https://www.lingomesh.top/#quickstart): 三条命令在本地启动完整平台
+- [常见问题](https://www.lingomesh.top/#faq): 定位、扩展方式、权限模型、私有化与国密、AI 能力边界、开源协议
+
+## 核心概念
+
+- 脚本包（Script Package）：平台脚本的分发单元，由清单、源码文件与可选的脚本 SQL 组成；一个脚本目录即一个脚本包。
+- 脚本包清单（Script Manifest）：脚本包唯一的作者契约，`manifest.toml` 声明脚本标识、入口、依赖、权限、随包文件与限额等静态约定。
+- 脚本 SQL（Script SQL）：清单声明的单份 SQL 文件（如 `schema.sql`），用于定义脚本自有的业务表结构；每次装载或重载时整份幂等重放，不是平台迁移。
+- db Host API：脚本运行期访问数据库的通道（`db.query` 与 `db.exec`，以及按调用者数据范围裁剪的 `db.query_scoped` 与 `db.exec_scoped`），使用位置参数绑定。
+- db 权限（db Permission）：清单中开启数据库能力的权限声明；开启后脚本可读写全库，发布权限（`sys_package_publish`）是唯一信任闸门。
+- 脚手架生成器（Scaffold Generator）：Script Studio 中按开发者配置生成新脚本包（manifest.toml、main.rhai、可选 schema.sql）并打包/载入的能力。
+
+## 已验证能力（v0.1.0）
+
+- 认证与 RBAC：Redis 中的 Opaque Token 会话；页面、按钮、脚本与工具共用权限码；五种数据范围（all / custom / dept / dept_and_children / self）；在线会话管理；操作日志与登录日志；角色变更经 `authz_version` 热刷新。
+- Rhai 脚本平台：清单驱动脚本、`load_order` 加载顺序、`requires` 跨脚本调用、同步 Host API、`exposure = ["api","frontend"]`、单次调用限额、入口级按钮权限 `entry_permissions`。
+- Script Studio：脚手架生成、三件套在线编辑、提交校验与失败回滚、重载、运行调试、灰度预览、发布挂载菜单与路由、下线撤回；发布产物可写入文件库供多实例共享。
+- Schema 驱动页面：业务脚本的 `schema` 入口返回页面 JSON，由前端通用组件树渲染；系统脚本注册菜单与页面。
+- 脚本数据库：清单声明 `sql` 后在单个事务内整份幂等执行；`db.query` / `db.exec` 位置参数绑定；`*_scoped` 按调用者数据范围追加行级条件。
+- 文件库：目录树与 MinIO/S3 对象存储；同内容多目录共享对象、最后一条引用删除时清理对象；鉴权下载；发布目录写操作追加 `sys_package_publish` 校验。
+- 受权工具注册表：23 个内置工具（用户、部门、菜单、字典的查询与增删改），`/api/v1/tools` 只向拥有对应权限码的主体展示，调用复用权限判定、数据范围裁剪与审计。
+- 安全：Argon2id 密码哈希；登录失败限流；URL 白名单；可选 SM2 + SM4 + SM3 传输加密（脚本 `invoke` / `schema` 接口默认强制加密）。
+- 可观测性：`/healthz`、`/readyz`、`/metrics`（Prometheus）、`/api-docs/openapi.json` 与结构化 JSON 日志；基础设施监控页展示主机指标与依赖健康。
+
+## 当前边界（v0.1.0）
+
+- Agent 运行时、MCP 与定时调度模块仍在规划中，尚未随 v0.1.0 交付，请勿将 LingSense 描述为已交付的 Agent 运行时或 MCP 平台。
+- 模型接入提供 OpenAI 兼容的 `ChatModel` 流式适配（预览）。
+- 可选组件 Qdrant、Memgraph、Meilisearch 默认关闭，可按需启用。
+
+## 适用范围
+
+适合需要私有化部署、细粒度权限、可审计数据边界与可控业务扩展的中大型企业、国企与交付型 ISV；扩展单元是可版本化、可审查的脚本包，而不是拖拽画布。

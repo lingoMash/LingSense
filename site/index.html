@@ -1,0 +1,1170 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-locale="zh">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>LingSense｜Rust 原生的权限内建脚本化扩展平台 · LingoMesh</title>
+  <meta name="description"
+    content="LingSense 是 LingoMesh 开源的 Rust 原生扩展底座：以声明式 Rhai 脚本包交付内部工具与业务页面，内建细粒度 RBAC、五种数据范围、Script Studio 工作台与国密传输加密，支持私有化部署。">
+  <meta name="keywords"
+    content="LingSense,LingoMesh,Rust,Axum,Rhai,脚本扩展,脚本包,权限管理,RBAC,数据范围,内部工具,管理后台,私有化部署,国密,SM2,SM4,SM3,审计日志,Script Studio">
+  <meta name="author" content="LingoMesh">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
+  <meta name="theme-color" content="#0a2342">
+  <meta name="color-scheme" content="light">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+
+  <link rel="canonical" href="https://www.lingomesh.top/">
+  <link rel="alternate" hreflang="zh-CN" href="https://www.lingomesh.top/">
+  <link rel="alternate" hreflang="en" href="https://www.lingomesh.top/en/">
+  <link rel="alternate" hreflang="x-default" href="https://www.lingomesh.top/">
+
+  <link rel="icon" href="assets/img/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/img/favicon-64.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/img/favicon-180.png">
+  <link rel="manifest" href="site.webmanifest">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="LingSense · LingoMesh">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:title" content="LingSense｜Rust 原生的权限内建脚本化扩展平台">
+  <meta property="og:description"
+    content="在权限边界内，可控地扩展业务。以声明式 Rhai 脚本包交付内部工具与业务页面，内建细粒度 RBAC、数据范围与审计。">
+  <meta property="og:url" content="https://www.lingomesh.top/">
+  <meta property="og:image" content="https://www.lingomesh.top/assets/img/og-cover.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="LingoMesh LingSense — 在权限边界内，可控地扩展业务">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="LingSense｜Rust 原生的权限内建脚本化扩展平台">
+  <meta name="twitter:description" content="以声明式 Rhai 脚本包交付内部工具与业务页面，内建细粒度 RBAC、数据范围与审计。">
+  <meta name="twitter:image" content="https://www.lingomesh.top/assets/img/og-cover.png">
+  <meta name="twitter:image:alt" content="LingoMesh LingSense — 在权限边界内，可控地扩展业务">
+
+  <link rel="preload" as="image" href="assets/img/screenshots/script-studio.png" fetchpriority="high">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <script src="assets/js/locale.js"></script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://www.lingomesh.top/#organization",
+        "name": "LingoMesh",
+        "url": "https://www.lingomesh.top/",
+        "logo": {
+          "@type": "ImageObject",
+          "url": "https://www.lingomesh.top/assets/img/logo.png",
+          "width": 390,
+          "height": 290
+        }
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://www.lingomesh.top/#website",
+        "url": "https://www.lingomesh.top/",
+        "name": "LingSense",
+        "alternateName": "LingoMesh LingSense",
+        "description": "LingSense 是 LingoMesh 开源的 Rust 原生扩展底座：以声明式 Rhai 脚本包交付内部工具与业务页面，内建细粒度 RBAC、数据范围与审计。",
+        "inLanguage": "zh-CN",
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" }
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://www.lingomesh.top/#software",
+        "name": "LingSense",
+        "alternateName": "LingoMesh LingSense",
+        "description": "Rust/Axum 后端与 Vue 3 管理控制台组成的权限内建脚本化扩展平台：清单驱动的 Rhai 脚本包、Script Studio 工作台、Schema 驱动业务页面、细粒度 RBAC 与五种数据范围、脚本数据库能力、文件库、受权工具注册表、可选国密传输加密与可观测性。",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux, macOS, Windows (Docker)",
+        "softwareVersion": "0.1.0",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "url": "https://www.lingomesh.top/",
+        "image": "https://www.lingomesh.top/assets/img/og-cover.png",
+        "featureList": [
+          "Opaque Token 会话与细粒度 RBAC，页面、按钮、脚本与工具共用权限码",
+          "五种数据范围：全部、自定义、本部门、本部门及下级、仅本人",
+          "清单驱动的 Rhai 脚本包：manifest.toml、main.rhai 与可选 schema.sql",
+          "Script Studio：脚手架生成、三件套在线编辑、校验回滚、灰度预览、发布与下线",
+          "Schema 驱动业务页面与入口级按钮权限码",
+          "脚本 SQL 事务重放与 db.query / db.exec 行级数据范围裁剪",
+          "MinIO/S3 文件库：内容共享、鉴权下载与发布目录权限保护",
+          "23 个内置受权工具，统一权限判定、数据范围与审计",
+          "可选 SM2 + SM4 + SM3 传输加密、Argon2id 密码哈希与登录失败限流",
+          "healthz、readyz、Prometheus metrics、OpenAPI 与结构化 JSON 日志"
+        ],
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" }
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://www.lingomesh.top/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "LingSense 是什么？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "LingSense 是 LingoMesh 开源的 Rust 原生扩展底座，由 Rust/Axum 后端与 Vue 3 管理控制台组成。它以声明式 Rhai 脚本包交付内部工具与业务页面，并在同一平台内提供细粒度 RBAC、五种数据范围、文件库、受权工具注册表与可观测性。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "它和低代码或画布式搭建平台有什么区别？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "LingSense 的扩展单元不是拖拽画布，而是可版本化、可审查的脚本包（manifest.toml、main.rhai 与可选 schema.sql）。它优先解决扩展上线后的治理问题：权限码统一、数据范围裁剪、发布受控与调用留痕。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "扩展业务需要修改平台源码吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "不需要。开发者通过 Script Studio 生成脚手架、在线编辑三件套并提交校验，发布后挂载菜单与页面；下线即撤回。平台源码只负责运行时与治理能力，业务逻辑留在脚本包里。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "权限与数据范围如何贯穿脚本和工具？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "页面、按钮、脚本入口与内置工具共用同一套权限码空间：脚本 ID 即脚本工具码，entry_permissions 声明的入口按钮权限以脚本 ID 为前缀登记；数据范围支持全部、自定义、本部门、本部门及下级、仅本人五种，角色之间取并集，脚本可通过 db.query_scoped 与 db.exec_scoped 按调用者裁剪行。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "支持私有化部署和国密吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "支持。可使用 Docker Compose 启动 PostgreSQL、Redis、NATS 与 MinIO 完成私有化部署；平台内置可选的 SM2 + SM4 + SM3 传输加密（脚本 invoke 与 schema 接口默认强制加密）、Argon2id 密码哈希、登录失败限流与 URL 白名单。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "支持哪些 AI 能力？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "当前版本提供受权工具注册表（23 个内置工具，调用复用权限判定、数据范围与审计）与 OpenAI 兼容的 ChatModel 流式适配（预览）。Agent 运行时、MCP 与定时调度仍处于规划阶段，尚未随 v0.1.0 交付。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "使用什么开源协议？当前版本是多少？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "LingSense 基于 Apache License 2.0 开源，当前版本为 v0.1.0，仍处于活跃开发阶段。第三方声明见仓库 NOTICE 文件。"
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <script>
+    document.documentElement.classList.add('js')
+  </script>
+</head>
+
+<body id="top">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="LingoMesh · LingSense 首页">
+        <img class="brand-logo" src="assets/img/logo.png" alt="LingoMesh 标志" width="78" height="58">
+        <span class="brand-sep" aria-hidden="true"></span>
+        <span class="brand-product">LingSense</span>
+      </a>
+
+      <div class="header-tools">
+        <nav class="site-nav" id="siteNav" aria-label="主导航">
+          <a href="#features">核心能力</a>
+          <a href="#how">扩展机制</a>
+          <a href="#preview">产品界面</a>
+          <a href="#security">安全治理</a>
+          <a href="#architecture">架构</a>
+          <a href="#faq">常见问题</a>
+          <a class="btn btn-primary btn-sm nav-cta" href="#quickstart">快速开始</a>
+        </nav>
+
+        <a class="lang-switch" href="/en/" hreflang="en" lang="en" data-lang-switch data-lang="en" aria-label="Switch to English">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3.5 12h17M12 3c2.5 2.4 3.8 5.5 3.8 9s-1.3 6.6-3.8 9c-2.5-2.4-3.8-5.5-3.8-9S9.5 5.4 12 3z" />
+          </svg>
+          EN
+        </a>
+
+        <button class="nav-toggle" type="button" aria-controls="siteNav" aria-expanded="false" aria-label="打开导航菜单"
+          data-label-open="打开导航菜单" data-label-close="关闭导航菜单">
+          <svg class="icon icon-menu" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+          <svg class="icon icon-close" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ============ HERO ============ -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-bg" aria-hidden="true">
+        <svg class="hero-mesh" viewBox="0 0 1440 720" preserveAspectRatio="xMidYMid slice" focusable="false">
+          <defs>
+            <linearGradient id="mesh-line" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#1f6fe0" stop-opacity=".45" />
+              <stop offset="1" stop-color="#38c6f4" stop-opacity=".08" />
+            </linearGradient>
+          </defs>
+          <g fill="none" stroke="url(#mesh-line)" stroke-width="1.2">
+            <path d="M-40 150 L260 62 L520 182 L860 72 L1180 192 L1500 92" />
+            <path d="M-40 430 L300 348 L640 472 L980 362 L1260 472 L1500 402" />
+            <path d="M260 62 L300 348" />
+            <path d="M520 182 L640 472" />
+            <path d="M860 72 L980 362" />
+            <path d="M1180 192 L1260 472" />
+            <path d="M-40 610 L340 540 L700 636 L1080 548 L1500 620" />
+            <path d="M300 348 L340 540" />
+            <path d="M980 362 L1080 548" />
+          </g>
+          <g fill="#38c6f4">
+            <circle cx="260" cy="62" r="3.5" />
+            <circle cx="520" cy="182" r="3" />
+            <circle cx="860" cy="72" r="3.5" />
+            <circle cx="1180" cy="192" r="3" />
+            <circle cx="300" cy="348" r="3" />
+            <circle cx="640" cy="472" r="3.5" />
+            <circle cx="980" cy="362" r="3" />
+            <circle cx="1260" cy="472" r="3.5" />
+            <circle cx="340" cy="540" r="2.5" />
+            <circle cx="1080" cy="548" r="3" />
+          </g>
+        </svg>
+      </div>
+
+      <div class="container hero-inner">
+        <div class="hero-copy">
+          <p class="pill"><span class="pill-dot" aria-hidden="true"></span>LingoMesh 开源项目 · Apache-2.0 · v0.1.0</p>
+          <h1 id="hero-title">在权限边界内，<span class="grad-text">可控地扩展业务</span></h1>
+          <p class="hero-lead">
+            LingSense 是 LingoMesh 开源的 Rust 原生扩展底座：用声明式脚本包交付内部工具与业务页面，让页面、脚本与工具调用共用同一套 RBAC、数据范围与审计。
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#features">
+              探索核心能力
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M5 12h14M13 6l6 6-6 6" />
+              </svg>
+            </a>
+            <a class="btn btn-ghost" href="#quickstart">快速开始部署</a>
+          </div>
+
+          <dl class="hero-stats">
+            <div class="stat">
+              <dt class="stat-label">内置受权工具</dt>
+              <dd class="stat-value">23<span>个</span></dd>
+            </div>
+            <div class="stat">
+              <dt class="stat-label">数据范围模式</dt>
+              <dd class="stat-value">5<span>种</span></dd>
+            </div>
+            <div class="stat">
+              <dt class="stat-label">统一权限码空间</dt>
+              <dd class="stat-value">1<span>套</span></dd>
+            </div>
+            <div class="stat">
+              <dt class="stat-label">开源许可</dt>
+              <dd class="stat-value">Apache<span>-2.0</span></dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="hero-visual">
+          <figure class="browser">
+            <div class="browser-bar" aria-hidden="true">
+              <span class="dot dot-r"></span>
+              <span class="dot dot-y"></span>
+              <span class="dot dot-g"></span>
+              <span class="browser-url">127.0.0.1:9980/system/script-studio</span>
+            </div>
+            <img src="assets/img/screenshots/script-studio.png" width="1600" height="1000" fetchpriority="high"
+              alt="LingSense 脚本工作台（Script Studio）界面：在浏览器中编辑 Rhai 脚本、清单与脚本 SQL">
+          </figure>
+
+          <div class="float-chip chip-manifest" aria-hidden="true">
+            <span class="chip-led"></span>
+            <span>manifest.toml + main.rhai + schema.sql</span>
+          </div>
+
+          <div class="float-chip chip-publish" aria-hidden="true">
+            <span class="chip-publish-title"><span class="chip-ok">✓</span>asset_manage 已发布</span>
+            <span class="chip-codes"><code>asset_manage_create</code><code>asset_manage_approve</code></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="container stack-bar">
+        <span class="stack-label">技术栈</span>
+        <ul class="stack-list">
+          <li>Rust 1.100</li>
+          <li>Axum</li>
+          <li>Rhai</li>
+          <li>PostgreSQL</li>
+          <li>Redis</li>
+          <li>NATS</li>
+          <li>MinIO / S3</li>
+          <li>Vue 3</li>
+          <li>Naive UI</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============ PRINCIPLES ============ -->
+    <section class="section principles" aria-labelledby="principles-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">WHY LINGSENSE</p>
+          <h2 id="principles-title">为「管得住」的业务扩展而生</h2>
+          <p class="section-lead">通用画布擅长快速演示；LingSense 关注扩展上线之后：权限是否一致、变更是否可控、调用是否留痕。</p>
+        </div>
+
+        <div class="principle-grid">
+          <article class="principle-card" data-reveal>
+            <span class="principle-no" aria-hidden="true">01</span>
+            <h3>声明式脚本包</h3>
+            <p>一个脚本包由 <code>manifest.toml</code>、<code>main.rhai</code> 与可选 <code>schema.sql</code> 组成；清单是唯一作者契约，能力、入口、依赖与权限全部显式声明，运行期不得扩大。</p>
+          </article>
+          <article class="principle-card" data-reveal style="--d:80ms">
+            <span class="principle-no" aria-hidden="true">02</span>
+            <h3>权限内建</h3>
+            <p>页面、按钮、脚本入口与内置工具共用同一套权限码与数据范围；角色、授权与菜单变更经版本号热刷新，会话在下一次请求自动同步，无需重新登录。</p>
+          </article>
+          <article class="principle-card" data-reveal style="--d:160ms">
+            <span class="principle-no" aria-hidden="true">03</span>
+            <h3>发布可治理</h3>
+            <p>脚手架、在线编辑、校验回滚、灰度预览、发布挂载与下线撤回形成闭环；发布目录受 <code>sys_package_publish</code> 保护，发布、重载与调用全程留痕审计。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ FEATURES ============ -->
+    <section class="section features" id="features" aria-labelledby="features-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">CORE CAPABILITIES</p>
+          <h2 id="features-title">九个模块，覆盖扩展从编写到运行的每一步</h2>
+          <p class="section-lead">每项能力都对应仓库中已实现的模块与接口，可独立部署、按需启用。</p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card" data-reveal style="--d:0ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 3l7 3v5c0 4.4-2.9 8.2-7 9.5C7.9 19.2 5 15.4 5 11V6l7-3z" />
+                  <path d="M9 12l2 2 4-4" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">01</span>
+            </div>
+            <h3>认证与细粒度 RBAC</h3>
+            <p>Opaque Token 会话存于 Redis；页面、按钮、脚本与工具共享权限码；五种数据范围按角色并集生效，支持在线会话踢下线、操作日志与登录日志。</p>
+            <ul class="tag-list" aria-label="关键特性">
+              <li>5 种数据范围</li>
+              <li>授权快照热更新</li>
+              <li>登录限流</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:60ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M8 9l-3 3 3 3M16 9l3 3-3 3M13.5 5l-3 14" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">02</span>
+            </div>
+            <h3>Rhai 脚本包扩展</h3>
+            <p>清单驱动：<code>manifest.toml</code>、<code>main.rhai</code> 与可选 <code>schema.sql</code>；声明加载顺序、依赖 <code>requires</code>、入口 <code>entries</code> 与暴露通道，支持同步 Host API、跨脚本调用与单次调用限额。</p>
+            <ul class="tag-list" aria-label="关键特性">
+              <li>load_order</li>
+              <li>requires</li>
+              <li>Host API</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:120ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M7 9l3 3-3 3M13 15h4" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">03</span>
+            </div>
+            <h3>Script Studio 工作台</h3>
+            <p>脚手架生成、三件套在线编辑、提交校验与失败回滚、重载、运行调试、灰度预览；发布时挂载菜单与路由，下线即撤回，发布产物可写入文件库供多实例共享。</p>
+            <ul class="tag-list" aria-label="关键特性">
+              <li>校验回滚</li>
+              <li>灰度预览</li>
+              <li>发布与下线</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:0ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M3 9h18M9 9v11" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">04</span>
+            </div>
+            <h3>Schema 驱动业务页面</h3>
+            <p>业务脚本的 <code>schema</code> 入口返回页面 JSON，由前端按组件树渲染；系统脚本注册菜单与路由，入口级权限自动登记为按钮权限码，前后端共用同一判定。</p>
+            <ul class="tag-list" aria-label="关键特性">
+              <li>page / widget</li>
+              <li>entry_permissions</li>
+              <li>中英双语</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:60ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <ellipse cx="12" cy="5.5" rx="7.5" ry="3" />
+                  <path d="M4.5 5.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6" />
+                  <path d="M4.5 11.5v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">05</span>
+            </div>
+            <h3>脚本数据库能力</h3>
+            <p>清单声明 <code>sql</code> 后，装载与重载时在单个事务内整份幂等执行；<code>db.query</code> / <code>db.exec</code> 使用位置参数绑定，<code>*_scoped</code> 变体按调用者数据范围裁剪行。</p>
+            <ul class="tag-list" aria-label="关键特性">
+              <li>schema.sql</li>
+              <li>事务重放</li>
+              <li>行级范围</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:120ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+                  <path d="M12 11v5M9.5 13.5h5" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">06</span>
+            </div>
+            <h3>文件库与对象存储</h3>
+            <p>目录树与 MinIO/S3 对象存储；同一内容可在多个目录共享对象，最后一条引用删除时才清理；下载需鉴权，发布目录写操作追加 <code>sys_package_publish</code> 校验。</p>
+            <ul class="tag-list" aria-label="关键特性">
+              <li>内容共享</li>
+              <li>鉴权下载</li>
+              <li>多实例共享</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:0ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z" />
+                  <path d="M12 8v8M8.5 10l7 4M15.5 10l-7 4" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">07</span>
+            </div>
+            <h3>受权工具注册表</h3>
+            <p>23 个内置工具覆盖用户、部门、菜单与字典的查询和增删改；<code>/api/v1/tools</code> 只向拥有对应权限码的主体展示，调用复用同一套权限判定、数据范围裁剪与审计。</p>
+            <ul class="tag-list" aria-label="关键特性">
+              <li>23 个内置工具</li>
+              <li>Invoke API</li>
+              <li>统一审计</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:60ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="4" y="10" width="16" height="10" rx="2" />
+                  <path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v2" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">08</span>
+            </div>
+            <h3>安全与国密传输</h3>
+            <p>Argon2id 密码哈希、登录失败限流、免登录 URL 白名单；可选 SM2 + SM4 + SM3 传输加密，脚本 <code>invoke</code> / <code>schema</code> 接口默认强制加密。</p>
+            <ul class="tag-list" aria-label="关键特性">
+              <li>Argon2id</li>
+              <li>SM2 + SM4 + SM3</li>
+              <li>URL 白名单</li>
+            </ul>
+          </article>
+
+          <article class="feature-card" data-reveal style="--d:120ms">
+            <div class="feature-top">
+              <span class="feature-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M3 12h4l2.5-6 4 12L16 12h5" />
+                </svg>
+              </span>
+              <span class="feature-index" aria-hidden="true">09</span>
+            </div>
+            <h3>可观测性</h3>
+            <p><code>/healthz</code>、<code>/readyz</code>、<code>/metrics</code>（Prometheus）、<code>/api-docs/openapi.json</code> 与结构化 JSON 日志；内置基础设施页查看主机指标与依赖健康。</p>
+            <ul class="tag-list" aria-label="关键特性">
+              <li>Prometheus</li>
+              <li>OpenAPI</li>
+              <li>依赖探活</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ HOW IT WORKS ============ -->
+    <section class="section how" id="how" aria-labelledby="how-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">HOW IT WORKS</p>
+          <h2 id="how-title">从脚手架到线上：一个脚本包的完整生命周期</h2>
+          <p class="section-lead">不需要改平台源码。扩展以脚本包为交付单元，沿同一条治理链路发布与生效。</p>
+        </div>
+
+        <div class="how-grid">
+          <ol class="steps">
+            <li>
+              <span class="step-no" aria-hidden="true">01</span>
+              <div>
+                <h3>生成脚手架</h3>
+                <p>在 Script Studio 填写脚本 ID、入口、暴露通道、Host API 权限与表定义，一键生成 <code>manifest.toml</code>、<code>main.rhai</code> 与 <code>schema.sql</code>。</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-no" aria-hidden="true">02</span>
+              <div>
+                <h3>在线编辑与校验</h3>
+                <p>在浏览器中直接编辑三件套；提交时校验清单与编译，失败回滚磁盘。声明 <code>sql</code> 时，装载期在单个事务内整份幂等重放。</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-no" aria-hidden="true">03</span>
+              <div>
+                <h3>预览与发布</h3>
+                <p>运行调试入口并灰度预览页面 Schema；发布时挂载菜单与路由、登记按钮权限码，发布产物可写入文件库供多实例共享。</p>
+              </div>
+            </li>
+            <li>
+              <span class="step-no" aria-hidden="true">04</span>
+              <div>
+                <h3>授权、调用与留痕</h3>
+                <p>把脚本工具码与入口权限码授予角色；通过 Invoke API 或页面调用时校验权限、裁剪数据范围并写入审计日志。</p>
+              </div>
+            </li>
+          </ol>
+
+          <div class="code-card" data-reveal>
+            <div class="code-head">
+              <div class="code-tabs" role="tablist" aria-label="脚本包文件示例">
+                <button class="code-tab is-active" role="tab" id="tab-manifest" aria-selected="true"
+                  aria-controls="panel-manifest" type="button">manifest.toml</button>
+                <button class="code-tab" role="tab" id="tab-main" aria-selected="false" aria-controls="panel-main"
+                  tabindex="-1" type="button">main.rhai</button>
+                <button class="code-tab" role="tab" id="tab-sql" aria-selected="false" aria-controls="panel-sql"
+                  tabindex="-1" type="button">schema.sql</button>
+              </div>
+              <button class="copy-btn" type="button" aria-label="复制当前示例代码">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+                <span>复制</span>
+              </button>
+            </div>
+
+            <div class="code-body">
+              <pre class="code-panel" id="panel-manifest" role="tabpanel" aria-labelledby="tab-manifest" tabindex="0"><code><span class="tok-c"># 清单是脚本包唯一的作者契约</span>
+<span class="tok-k">kind</span> = <span class="tok-s">"script"</span>
+<span class="tok-k">id</span> = <span class="tok-s">"asset_manage"</span>
+<span class="tok-k">name</span> = <span class="tok-s">"资产领用"</span>
+<span class="tok-k">version</span> = <span class="tok-s">"0.4.0"</span>
+<span class="tok-k">load_order</span> = <span class="tok-n">100</span>
+<span class="tok-k">entry</span> = <span class="tok-s">"schema"</span>
+<span class="tok-k">entries</span> = [<span class="tok-s">"schema"</span>, <span class="tok-s">"list"</span>, <span class="tok-s">"create"</span>, <span class="tok-s">"approve"</span>]
+<span class="tok-k">exposure</span> = [<span class="tok-s">"api"</span>, <span class="tok-s">"frontend"</span>]
+<span class="tok-k">sql</span> = <span class="tok-s">"schema.sql"</span>
+<span class="tok-k">require_encryption</span> = <span class="tok-n">true</span>
+<span class="tok-k">permissions</span> = { kv = <span class="tok-n">true</span>, db = <span class="tok-n">true</span> }
+
+[<span class="tok-k">entry_permissions</span>]
+<span class="tok-k">create</span> = { code = <span class="tok-s">"asset_manage_create"</span>, name = <span class="tok-s">"新建领用"</span> }
+<span class="tok-k">approve</span> = { code = <span class="tok-s">"asset_manage_approve"</span>, name = <span class="tok-s">"审核领用"</span> }</code></pre>
+
+              <pre class="code-panel" id="panel-main" role="tabpanel" aria-labelledby="tab-main" tabindex="0" hidden><code><span class="tok-c">// schema 入口返回页面 JSON，由前端组件树渲染</span>
+<span class="tok-k">fn</span> schema(ctx, args) {
+    <span class="tok-k">let</span> header_actions = [
+        button_with_permission(
+            <span class="tok-s">"新建领用"</span>, <span class="tok-s">"New Requisition"</span>, <span class="tok-s">"primary"</span>,
+            set_show(<span class="tok-n">true</span>), <span class="tok-s">"asset_manage_create"</span>
+        )
+    ];
+    #{
+        type: <span class="tok-s">"page"</span>,
+        props: #{ gap: <span class="tok-n">16</span>, headerActions: header_actions },
+        children: [records_card(), create_modal()]
+    }
+}</code></pre>
+
+              <pre class="code-panel" id="panel-sql" role="tabpanel" aria-labelledby="tab-sql" tabindex="0" hidden><code><span class="tok-c">-- 装载与重载时整份幂等重放，需在清单中开启 db 权限</span>
+<span class="tok-k">create table if not exists</span> asset_requisition (
+    id          <span class="tok-k">bigint primary key</span>,
+    asset_name  <span class="tok-k">text not null</span>,
+    dept_id     <span class="tok-k">bigint not null</span>,
+    applicant   <span class="tok-k">bigint not null</span>,
+    status      <span class="tok-k">text not null default</span> <span class="tok-s">'pending'</span>,
+    created_at  <span class="tok-k">timestamptz not null default</span> now()
+);</code></pre>
+            </div>
+
+            <p class="code-note">示例：一个资产领用脚本包的三件套（节选）。实际字段与限额以清单校验规则为准。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ PRODUCT TOUR ============ -->
+    <section class="section preview" id="preview" aria-labelledby="preview-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">PRODUCT TOUR</p>
+          <h2 id="preview-title">看得见的工作台与治理台</h2>
+          <p class="section-lead">脚本工作台、角色权限编辑与基础设施监控，均来自管理控制台的实机界面。</p>
+        </div>
+
+        <div class="tour-grid">
+          <figure class="tour-card" data-reveal>
+            <a class="tour-shot" href="assets/img/screenshots/script-studio.png" data-lightbox
+              data-caption="脚本工作台（Script Studio）：在浏览器里编辑脚本、清单与脚本 SQL，运行调试、灰度预览并发布挂载。"
+              aria-label="放大查看脚本工作台截图">
+              <img src="assets/img/screenshots/script-studio.png" width="1600" height="1000" loading="lazy"
+                decoding="async" alt="LingSense 脚本工作台界面：左侧功能列表，右侧编辑脚本文件、清单与脚本 SQL">
+            </a>
+            <figcaption>
+              <span class="tour-tag">Script Studio</span>
+              <h3>脚本工作台</h3>
+              <p>在浏览器里编辑脚本、清单与脚本 SQL，运行调试、灰度预览并发布挂载。</p>
+            </figcaption>
+          </figure>
+
+          <figure class="tour-card" data-reveal style="--d:80ms">
+            <a class="tour-shot" href="assets/img/screenshots/rbac-permissions.png" data-lightbox
+              data-caption="角色与权限：配置菜单/按钮权限树与数据范围，五种范围按角色并集生效。"
+              aria-label="放大查看角色权限截图">
+              <img src="assets/img/screenshots/rbac-permissions.png" width="1600" height="1000" loading="lazy"
+                decoding="async" alt="LingSense 角色编辑界面：配置数据范围与菜单按钮权限树">
+            </a>
+            <figcaption>
+              <span class="tour-tag">RBAC &amp; Data Scope</span>
+              <h3>角色与权限</h3>
+              <p>配置菜单/按钮权限树与数据范围，五种范围按角色并集生效。</p>
+            </figcaption>
+          </figure>
+
+          <figure class="tour-card" data-reveal style="--d:160ms">
+            <a class="tour-shot" href="assets/img/screenshots/infrastructure.png" data-lightbox
+              data-caption="基础设施监控：主机指标与 PostgreSQL、Redis、NATS、对象存储等依赖健康。"
+              aria-label="放大查看基础设施监控截图">
+              <img src="assets/img/screenshots/infrastructure.png" width="1600" height="1000" loading="lazy"
+                decoding="async" alt="LingSense 基础设施监控界面：主机指标与依赖服务健康状态">
+            </a>
+            <figcaption>
+              <span class="tour-tag">Observability</span>
+              <h3>基础设施监控</h3>
+              <p>查看主机指标与 PostgreSQL、Redis、NATS、对象存储等依赖健康状态。</p>
+            </figcaption>
+          </figure>
+        </div>
+
+        <p class="tour-note">界面来自管理控制台（web/）实机截图，支持中英双语与暗色模式。</p>
+      </div>
+    </section>
+
+    <!-- ============ SECURITY ============ -->
+    <section class="section security" id="security" aria-labelledby="security-title">
+      <div class="container security-inner">
+        <div class="security-copy">
+          <p class="eyebrow eyebrow-light">SECURITY &amp; GOVERNANCE</p>
+          <h2 id="security-title">权限不是补丁，<br>而是每一次调用的前提</h2>
+          <p class="section-lead section-lead-light">从登录会话到脚本行级查询，再到工具调用与发布操作，判定与留痕发生在同一条链路上。</p>
+
+          <ul class="security-points">
+            <li>
+              <span class="point-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" focusable="false">
+                  <path d="M20 6L9 17l-5-5" />
+                </svg>
+              </span>
+              <div>
+                <h3>同一权限码空间</h3>
+                <p>页面、按钮、脚本入口与工具调用共用权限码；脚本 ID 即脚本工具码，入口按钮权限以 <code>&lt;script_id&gt;_</code> 前缀登记。</p>
+              </div>
+            </li>
+            <li>
+              <span class="point-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" focusable="false">
+                  <path d="M20 6L9 17l-5-5" />
+                </svg>
+              </span>
+              <div>
+                <h3>数据范围贯穿读写</h3>
+                <p>all、custom、dept、dept_and_children、self 五种范围按角色并集；部门写入与脚本 <code>*_scoped</code> 查询同样受范围约束。</p>
+              </div>
+            </li>
+            <li>
+              <span class="point-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" focusable="false">
+                  <path d="M20 6L9 17l-5-5" />
+                </svg>
+              </span>
+              <div>
+                <h3>授权快照热刷新</h3>
+                <p>角色、授权、菜单与部门变更递增 <code>authz_version</code>，会话在下一次请求自动刷新，无需重新登录。</p>
+              </div>
+            </li>
+            <li>
+              <span class="point-check" aria-hidden="true">
+                <svg viewBox="0 0 24 24" focusable="false">
+                  <path d="M20 6L9 17l-5-5" />
+                </svg>
+              </span>
+              <div>
+                <h3>全程可追溯</h3>
+                <p>操作日志、登录日志与在线会话管理；统一错误信封携带稳定 <code>error_code</code> 与 <code>requestId</code>。</p>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <aside class="chain-card" aria-label="一次脚本调用的判定链">
+          <p class="chain-kicker">调用判定链 · 示例</p>
+          <h3 class="chain-title">审核一条资产领用记录</h3>
+
+          <ol class="chain-list">
+            <li>
+              <span class="chain-no" aria-hidden="true">01</span>
+              <div>
+                <h4>身份</h4>
+                <p>请求携带 <code>Authorization: Bearer &lt;token&gt;</code>，会话取自 Redis。</p>
+              </div>
+            </li>
+            <li>
+              <span class="chain-no" aria-hidden="true">02</span>
+              <div>
+                <h4>权限码</h4>
+                <p><code>asset_manage_approve</code> 命中入口级按钮权限。</p>
+              </div>
+            </li>
+            <li>
+              <span class="chain-no" aria-hidden="true">03</span>
+              <div>
+                <h4>数据范围</h4>
+                <p><code>dept_and_children</code> 为查询与写入追加行级条件。</p>
+              </div>
+            </li>
+            <li>
+              <span class="chain-no" aria-hidden="true">04</span>
+              <div>
+                <h4>审计</h4>
+                <p>记录操作日志，并在响应中返回 <code>requestId</code>。</p>
+              </div>
+            </li>
+          </ol>
+
+          <ul class="chip-row" aria-label="安全基线">
+            <li>SM2 + SM4 + SM3</li>
+            <li>Argon2id</li>
+            <li>登录失败限流</li>
+            <li>URL 白名单</li>
+          </ul>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============ ARCHITECTURE ============ -->
+    <section class="section architecture" id="architecture" aria-labelledby="architecture-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">ARCHITECTURE</p>
+          <h2 id="architecture-title">Rust 原生分层，模块边界清晰</h2>
+          <p class="section-lead">一个后端二进制加一个 Vue 3 管理台；业务扩展通过脚本包进入，而不是继续堆叠服务。</p>
+        </div>
+
+        <div class="arch-grid">
+          <div class="arch-diagram" aria-label="LingSense 分层架构">
+            <div class="arch-layer">
+              <span class="arch-label">控制台</span>
+              <div class="arch-box arch-box-wide">
+                <code>web/</code>
+                <strong>管理控制台</strong>
+                <span>Vue 3 · Naive UI · TypeScript · 动态菜单与路由 · 中英双语 · 暗色模式</span>
+              </div>
+            </div>
+
+            <div class="arch-link" aria-hidden="true"></div>
+
+            <div class="arch-layer">
+              <span class="arch-label">接入层</span>
+              <div class="arch-box arch-box-wide arch-box-accent">
+                <code>lingsense-api</code>
+                <strong>HTTP 接入层</strong>
+                <span>Axum · 鉴权 · SSE · Invoke API · OpenAPI · 静态资源</span>
+              </div>
+            </div>
+
+            <div class="arch-link" aria-hidden="true"></div>
+
+            <div class="arch-layer">
+              <span class="arch-label">扩展与工具</span>
+              <div class="arch-triple">
+                <div class="arch-box">
+                  <code>lingsense-rhai</code>
+                  <strong>脚本运行时</strong>
+                  <span>清单 · Host API · 跨脚本调用 · 页面注册</span>
+                </div>
+                <div class="arch-box">
+                  <code>lingsense-tool</code>
+                  <strong>工具注册表</strong>
+                  <span>Tool / Service 契约 · JSON Schema · 内置工具</span>
+                </div>
+                <div class="arch-box">
+                  <code>lingsense-llm</code>
+                  <strong>模型接入</strong>
+                  <span>ChatModel · OpenAI 兼容流式适配（预览）</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="arch-link" aria-hidden="true"></div>
+
+            <div class="arch-layer">
+              <span class="arch-label">身份与授权</span>
+              <div class="arch-box arch-box-wide">
+                <code>lingsense-auth</code>
+                <strong>认证与授权</strong>
+                <span>会话 · 主体快照 · 权限码 · 数据范围</span>
+              </div>
+            </div>
+
+            <div class="arch-link" aria-hidden="true"></div>
+
+            <div class="arch-layer">
+              <span class="arch-label">数据与基础设施</span>
+              <div class="arch-pair">
+                <div class="arch-box">
+                  <code>lingsense-store</code>
+                  <strong>数据访问</strong>
+                  <span>PostgreSQL · Redis · MinIO/S3 · 迁移</span>
+                </div>
+                <div class="arch-box">
+                  <code>lingsense-mq</code>
+                  <strong>消息中间件</strong>
+                  <span>NATS · JetStream · 事件扇出</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="facts-card">
+            <h3>关键事实</h3>
+            <dl class="facts-list">
+              <div><dt>当前版本</dt><dd>v0.1.0（活跃开发中）</dd></div>
+              <div><dt>开源许可</dt><dd>Apache License 2.0</dd></div>
+              <div><dt>服务端</dt><dd>Rust 1.100.0 · Axum 0.8</dd></div>
+              <div><dt>管理台</dt><dd>Vue 3 · Vite 7 · Naive UI · Pinia</dd></div>
+              <div><dt>基础设施</dt><dd>PostgreSQL · Redis · NATS · MinIO（Docker Compose）</dd></div>
+              <div><dt>可选组件</dt><dd>Qdrant · Memgraph · Meilisearch（默认关闭）</dd></div>
+            </dl>
+            <div class="note-card">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v5M12 8h.01" />
+              </svg>
+              <p>模型接入提供 OpenAI 兼容的 ChatModel 流式适配（预览）；Agent 运行时、MCP 与调度模块仍在规划中，尚未随 v0.1.0 交付。</p>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ QUICK START ============ -->
+    <section class="section quickstart" id="quickstart" aria-labelledby="quickstart-title">
+      <div class="container">
+        <div class="section-head">
+          <p class="eyebrow">QUICK START</p>
+          <h2 id="quickstart-title">三条命令，在本地跑起完整平台</h2>
+          <p class="section-lead">需要 Rust 1.100.0、Node.js 20+ 与 pnpm，以及 Docker Compose。</p>
+        </div>
+
+        <ul class="prereq-list" aria-label="环境要求">
+          <li><span>服务端</span><strong>Rust 1.100.0</strong></li>
+          <li><span>管理台</span><strong>Node.js 20+ 与 pnpm</strong></li>
+          <li><span>基础设施</span><strong>Docker Compose</strong></li>
+        </ul>
+
+        <ol class="qs-grid">
+          <li class="qs-card" data-reveal>
+            <div class="qs-head">
+              <span class="qs-no" aria-hidden="true">01</span>
+              <h3>启动基础设施</h3>
+            </div>
+            <div class="qs-code">
+              <pre><code>docker compose -f docker/compose.yaml up -d</code></pre>
+              <button class="copy-btn copy-btn-sm" type="button" aria-label="复制命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <p>启动 PostgreSQL、Redis、NATS 与 MinIO，并创建私有桶 <code>lingsense</code>。</p>
+          </li>
+
+          <li class="qs-card" data-reveal style="--d:80ms">
+            <div class="qs-head">
+              <span class="qs-no" aria-hidden="true">02</span>
+              <h3>配置并启动后端</h3>
+            </div>
+            <div class="qs-code">
+              <pre><code>cp .env.example .env
+cargo run -p lingsense-server</code></pre>
+              <button class="copy-btn copy-btn-sm" type="button" aria-label="复制命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <p>在 <code>.env</code> 设置 <code>BOOTSTRAP_ADMIN_USERNAME</code> 与 <code>BOOTSTRAP_ADMIN_PASSWORD</code>（8–64 位，含字母与数字）。监听 <code>http://127.0.0.1:8088</code>，首次启动执行迁移并创建超级管理员。</p>
+          </li>
+
+          <li class="qs-card" data-reveal style="--d:160ms">
+            <div class="qs-head">
+              <span class="qs-no" aria-hidden="true">03</span>
+              <h3>启动管理台</h3>
+            </div>
+            <div class="qs-code">
+              <pre><code>cd web
+pnpm install
+pnpm dev</code></pre>
+              <button class="copy-btn copy-btn-sm" type="button" aria-label="复制命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <p>打开 <code>http://127.0.0.1:9980</code>，以引导管理员登录。也可以运行 <code>node scripts/dev.mjs start all</code> 同时启动前后端。</p>
+          </li>
+        </ol>
+
+        <p class="qs-note">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v5M12 8h.01" />
+          </svg>
+          配置优先级：进程环境变量 &gt; <code>.env</code> &gt; <code>config/config.toml</code>；凭据只从环境变量或 <code>.env</code> 读取。
+        </p>
+      </div>
+    </section>
+
+    <!-- ============ FAQ ============ -->
+    <section class="section faq" id="faq" aria-labelledby="faq-title">
+      <div class="container narrow">
+        <div class="section-head">
+          <p class="eyebrow">FAQ</p>
+          <h2 id="faq-title">关于 LingSense，你可能想先知道</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>
+              <span>LingSense 是什么？</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>LingSense 是 LingoMesh 开源的 Rust 原生扩展底座，由 Rust/Axum 后端与 Vue 3 管理控制台组成。它以声明式 Rhai 脚本包交付内部工具与业务页面，并在同一平台内提供细粒度 RBAC、五种数据范围、文件库、受权工具注册表与可观测性。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>它和低代码或画布式搭建平台有什么区别？</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>LingSense 的扩展单元不是拖拽画布，而是可版本化、可审查的脚本包（manifest.toml、main.rhai 与可选 schema.sql）。它优先解决扩展上线后的治理问题：权限码统一、数据范围裁剪、发布受控与调用留痕。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>扩展业务需要修改平台源码吗？</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>不需要。开发者通过 Script Studio 生成脚手架、在线编辑三件套并提交校验，发布后挂载菜单与页面；下线即撤回。平台源码只负责运行时与治理能力，业务逻辑留在脚本包里。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>权限与数据范围如何贯穿脚本和工具？</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>页面、按钮、脚本入口与内置工具共用同一套权限码空间：脚本 ID 即脚本工具码，entry_permissions 声明的入口按钮权限以脚本 ID 为前缀登记；数据范围支持全部、自定义、本部门、本部门及下级、仅本人五种，角色之间取并集，脚本可通过 db.query_scoped 与 db.exec_scoped 按调用者裁剪行。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>支持私有化部署和国密吗？</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>支持。可使用 Docker Compose 启动 PostgreSQL、Redis、NATS 与 MinIO 完成私有化部署；平台内置可选的 SM2 + SM4 + SM3 传输加密（脚本 invoke 与 schema 接口默认强制加密）、Argon2id 密码哈希、登录失败限流与 URL 白名单。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>支持哪些 AI 能力？</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>当前版本提供受权工具注册表（23 个内置工具，调用复用权限判定、数据范围与审计）与 OpenAI 兼容的 ChatModel 流式适配（预览）。Agent 运行时、MCP 与定时调度仍处于规划阶段，尚未随 v0.1.0 交付。</p>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span>使用什么开源协议？当前版本是多少？</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+            </summary>
+            <div class="faq-answer">
+              <p>LingSense 基于 Apache License 2.0 开源，当前版本为 v0.1.0，仍处于活跃开发阶段。第三方声明见仓库 NOTICE 文件。</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ CTA ============ -->
+    <section class="cta-section" aria-labelledby="cta-title">
+      <div class="container">
+        <div class="cta-card">
+          <div class="cta-copy">
+            <h2 id="cta-title">在既有权限边界内，开始第一个脚本包</h2>
+            <p>先在本地跑起完整平台，再用脚手架生成并发布你的第一个脚本包。</p>
+          </div>
+          <div class="cta-actions">
+            <a class="btn btn-light" href="#quickstart">回到快速开始</a>
+            <a class="btn btn-outline-light" href="#features">查看核心能力</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ FOOTER ============ -->
+  <footer class="site-footer">
+    <div class="container footer-top">
+      <div class="footer-brand">
+        <a class="footer-logo" href="#top" aria-label="返回页面顶部">
+          <img src="assets/img/logo.png" width="130" height="97" alt="LingoMesh 标志" loading="lazy" decoding="async">
+        </a>
+        <p>LingoMesh · LingSense<br>Rust 原生的权限内建脚本化扩展底座。</p>
+      </div>
+
+      <nav class="footer-col" aria-label="页脚产品导航">
+        <h3>产品</h3>
+        <ul>
+          <li><a href="#features">核心能力</a></li>
+          <li><a href="#how">扩展机制</a></li>
+          <li><a href="#preview">产品界面</a></li>
+          <li><a href="#architecture">架构与技术栈</a></li>
+        </ul>
+      </nav>
+
+      <nav class="footer-col" aria-label="页脚资源导航">
+        <h3>资源</h3>
+        <ul>
+          <li><a href="#quickstart">快速开始</a></li>
+          <li><a href="#security">安全治理</a></li>
+          <li><a href="#faq">常见问题</a></li>
+          <li><a href="llms.txt">llms.txt（面向 AI 阅读）</a></li>
+        </ul>
+      </nav>
+    </div>
+
+    <div class="container footer-bottom">
+      <p>© 2026 LingoMesh · LingSense · Apache-2.0 License</p>
+      <p class="footer-beian">
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">黔ICP备2025061132号</a>
+      </p>
+    </div>
+  </footer>
+
+  <dialog class="lightbox" id="lightbox" aria-label="截图预览">
+    <figure>
+      <img id="lightbox-img" alt="">
+      <figcaption id="lightbox-caption"></figcaption>
+    </figure>
+    <button class="lightbox-close" type="button" aria-label="关闭预览">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M6 6l12 12M18 6L6 18" />
+      </svg>
+    </button>
+  </dialog>
+
+  <script src="assets/js/main.js" defer></script>
+</body>
+
+</html>

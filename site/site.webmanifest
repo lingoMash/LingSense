@@ -1,0 +1,23 @@
+{
+  "name": "LingSense — LingoMesh",
+  "short_name": "LingSense",
+  "description": "LingSense 是 LingoMesh 开源的 Rust 原生扩展底座：以声明式 Rhai 脚本包交付内部工具与业务页面，内建细粒度 RBAC、数据范围与审计。",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#0a2342",
+  "icons": [
+    {
+      "src": "assets/img/favicon-64.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    },
+    {
+      "src": "assets/img/favicon-180.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

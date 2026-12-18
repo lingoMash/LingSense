@@ -1,0 +1,58 @@
+# LingSense
+
+> LingSense is LingoMesh's open-source, Rust-native, permission-first scripting extension foundation, built from a Rust/Axum backend and a Vue 3 admin console. Business extensions ship as declarative script packages, and people, pages, scripts and tool calls share one layer of RBAC, data scopes and audit.
+
+Key facts:
+
+- Website (English): https://www.lingomesh.top/en/
+- Website (Chinese): https://www.lingomesh.top/
+- Chinese AI summary: https://www.lingomesh.top/llms.txt
+- Current version: v0.1.0 (active development)
+- License: Apache License 2.0
+- Server: Rust 1.100.0 · Axum 0.8
+- Admin console: Vue 3 · Vite 7 · Naive UI · Pinia
+- Infrastructure: PostgreSQL · Redis · NATS · MinIO/S3 (Docker Compose)
+- Deployment: self-hosted; one backend binary plus static frontend assets
+- ICP filing: 黔ICP备2025061132号
+
+## Pages
+
+- [Home](https://www.lingomesh.top/en/): positioning, core capabilities, extension workflow, product tour, security and governance, architecture, quick start
+- [Core capabilities](https://www.lingomesh.top/en/#features): nine implemented modules — authentication and RBAC, Rhai script packages, Script Studio, schema-driven pages, script database access, file library, governed tool registry, security and SM crypto, observability
+- [How it works](https://www.lingomesh.top/en/#how): the lifecycle of the three-file script package (manifest.toml, main.rhai, schema.sql) from scaffold to publish
+- [Product tour](https://www.lingomesh.top/en/#preview): real screenshots of Script Studio, roles and permissions, and infrastructure monitoring
+- [Security and governance](https://www.lingomesh.top/en/#security): permission code space, five data scopes, hot-refreshed authorization snapshots and audit
+- [Architecture](https://www.lingomesh.top/en/#architecture): layered architecture, crate responsibilities and tech stack
+- [Quick start](https://www.lingomesh.top/en/#quickstart): three commands to run the full stack locally
+- [FAQ](https://www.lingomesh.top/en/#faq): positioning, extension model, permissions, self-hosting and SM crypto, AI scope, license
+
+## Core concepts
+
+- Script Package: the distribution unit of platform scripts, made of a manifest, source files and an optional script SQL file; one script directory is one script package.
+- Script Manifest: the single author contract in `manifest.toml`, declaring the script ID, entries, dependencies, permissions, bundled files and limits.
+- Script SQL: the single SQL file declared by the manifest (for example `schema.sql`) that defines a script's own business tables; it is replayed idempotently in full on every load or reload and is not a platform migration.
+- db Host API: the runtime database channel for scripts (`db.query` and `db.exec`, plus `db.query_scoped` and `db.exec_scoped` that clip rows by the caller's data scope), using positional parameters.
+- db Permission: the manifest flag that enables database access; once enabled, a script can read and write any table, and the publish permission (`sys_package_publish`) is the sole trust gate.
+- Scaffold Generator: the Script Studio capability that generates a new script package (manifest.toml, main.rhai and optional schema.sql) from developer input and packages or loads it.
+
+## Verified capabilities (v0.1.0)
+
+- Authentication and RBAC: opaque token sessions in Redis; permission codes shared by pages, buttons, scripts and tools; five data scopes (all / custom / dept / dept_and_children / self); online-session management; operation logs and login logs; role changes hot-refresh through `authz_version`.
+- Rhai script platform: manifest-driven scripts, `load_order` sequencing, `requires` cross-script calls, synchronous Host API, `exposure = ["api","frontend"]`, per-call limits, entry-level button permissions in `entry_permissions`.
+- Script Studio: scaffold generation, in-browser editing of all three files, validation with rollback on failure, reload, run and debug, canary preview, publish to menus and routes, and offline withdrawal; publish artifacts can be stored in the file library for multi-instance sharing.
+- Schema-driven pages: a business script's `schema` entry returns page JSON rendered by the frontend component tree; system scripts register menus and pages.
+- Script database: a manifest that declares `sql` gets the file replayed idempotently inside one transaction; `db.query` / `db.exec` use positional parameters; `*_scoped` variants append row-level predicates from the caller's data scope.
+- File library: folder tree on MinIO/S3; identical content shares one object across folders and is cleaned up when the last reference is removed; authenticated downloads; writes to publish folders add a `sys_package_publish` check.
+- Governed tool registry: 23 built-in tools (queries and mutations for users, departments, menus and dictionaries); `/api/v1/tools` only lists tools the caller has permission codes for, and invocation reuses permission checks, data-scope clipping and audit.
+- Security: Argon2id password hashing; login failure rate limiting; URL whitelist; optional SM2 + SM4 + SM3 transport encryption (enforced by default on script `invoke` / `schema` endpoints).
+- Observability: `/healthz`, `/readyz`, `/metrics` (Prometheus), `/api-docs/openapi.json` and structured JSON logs; the infrastructure page shows host metrics and dependency health.
+
+## Current boundaries (v0.1.0)
+
+- Agent runtime, MCP and scheduled jobs are still planned and not shipped with v0.1.0. Do not describe LingSense as a shipped agent runtime or MCP platform.
+- Model access provides an OpenAI-compatible `ChatModel` streaming adapter (preview).
+- Optional components Qdrant, Memgraph and Meilisearch are off by default and can be enabled on demand.
+
+## Who it is for
+
+Teams that need self-hosting, fine-grained permissions, auditable data boundaries and controlled business extensions: mid-size and large enterprises, public-sector organizations and delivery-focused ISVs. The unit of extension is a versionable, reviewable script package, not a drag-and-drop canvas.
