@@ -8,7 +8,10 @@ use std::sync::Arc;
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::IdGenerator;
 use lingsense_core::kv::KvStore;
-use lingsense_rhai::{InvocationChannel, ScriptLimits, ScriptRuntime, ScriptRuntimeConfig};
+use lingsense_rhai::{
+    InvocationChannel, ScriptCaller, ScriptDataScope, ScriptLimits, ScriptRuntime,
+    ScriptRuntimeConfig,
+};
 use serde_json::json;
 use support::MemoryKv;
 
@@ -28,6 +31,16 @@ fn load_samples_with_kv(kv: Arc<dyn KvStore>) -> ScriptRuntime {
             .with_kv(kv),
     )
     .expect("sample scripts must load")
+}
+
+/// 示例测试使用通配权限的调用者，避免逐条维护示例脚本工具码。
+fn sample_caller() -> ScriptCaller {
+    ScriptCaller {
+        user_id: None,
+        dept_id: None,
+        data_scope: ScriptDataScope::new(true, Vec::new(), None),
+        permissions: vec!["*".to_owned()],
+    }
 }
 
 #[test]
@@ -197,11 +210,12 @@ async fn samples_invoke_and_call_each_other() {
     assert!(echo.result["platform"]["version"].as_str().is_some());
 
     let caller = runtime
-        .invoke(
+        .invoke_with_caller(
             "demo_caller",
             None,
             json!({ "name": "samples" }),
             InvocationChannel::Frontend,
+            Some(sample_caller()),
         )
         .await
         .expect("caller sample must run");
@@ -214,7 +228,7 @@ async fn showcase_form_invokes_business_script_and_persists_stats() {
     let runtime = load_samples();
 
     let first = runtime
-        .invoke(
+        .invoke_with_caller(
             "demo_form",
             Some("submit"),
             json!({
@@ -225,6 +239,7 @@ async fn showcase_form_invokes_business_script_and_persists_stats() {
                 "payload": { "source": "samples" }
             }),
             InvocationChannel::Frontend,
+            Some(sample_caller()),
         )
         .await
         .expect("form submit must run");
@@ -245,11 +260,12 @@ async fn showcase_form_invokes_business_script_and_persists_stats() {
     assert!(!first.logs.is_empty());
 
     let second = runtime
-        .invoke(
+        .invoke_with_caller(
             "demo_form",
             Some("submit"),
             json!({ "name": "第二次" }),
             InvocationChannel::Frontend,
+            Some(sample_caller()),
         )
         .await
         .expect("second submit must run");
@@ -277,11 +293,12 @@ async fn showcase_form_returns_validation_errors_without_touching_kv() {
     let runtime = load_samples();
 
     let rejected = runtime
-        .invoke(
+        .invoke_with_caller(
             "demo_form",
             Some("submit"),
             json!({ "name": "", "priority": 9 }),
             InvocationChannel::Frontend,
+            Some(sample_caller()),
         )
         .await
         .expect("validation result must be returned");

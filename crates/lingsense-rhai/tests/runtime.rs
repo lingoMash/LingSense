@@ -9,13 +9,13 @@ use std::sync::{Arc, Mutex};
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
-use lingsense_core::script_db::ScriptDb;
+use lingsense_core::script_db::{ScriptDb, ScriptScopeTarget};
 use lingsense_core::script_source::{
     ScriptPackageSnapshot, ScriptPackageSource, ScriptPackageSourceError,
 };
 use lingsense_rhai::{
-    InvocationChannel, ScriptError, ScriptErrorKind, ScriptHost, ScriptLimits, ScriptRuntime,
-    ScriptRuntimeConfig,
+    InvocationChannel, ScriptCaller, ScriptDataScope, ScriptError, ScriptErrorKind, ScriptHost,
+    ScriptLimits, ScriptRuntime, ScriptRuntimeConfig,
 };
 use serde_json::json;
 use support::{MemoryDb, MemoryKv};
@@ -287,11 +287,23 @@ async fn memory_source_matches_directory_source() {
 
     let args = json!({ "name": "LingSense" });
     let dir_result = from_dir
-        .invoke("demo_caller", None, args.clone(), InvocationChannel::Api)
+        .invoke_with_caller(
+            "demo_caller",
+            None,
+            args.clone(),
+            InvocationChannel::Api,
+            Some(test_caller()),
+        )
         .await
         .expect("invoke directory runtime");
     let memory_result = from_memory
-        .invoke("demo_caller", None, args, InvocationChannel::Api)
+        .invoke_with_caller(
+            "demo_caller",
+            None,
+            args,
+            InvocationChannel::Api,
+            Some(test_caller()),
+        )
         .await
         .expect("invoke snapshot runtime");
     assert_eq!(memory_result.result, dir_result.result);
@@ -751,11 +763,12 @@ async fn cross_script_calls_share_context_and_result() {
         ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))).expect("load scripts");
 
     let result = runtime
-        .invoke(
+        .invoke_with_caller(
             "demo_caller",
             None,
             json!({ "name": "Rhai" }),
             InvocationChannel::Frontend,
+            Some(test_caller()),
         )
         .await
         .expect("invoke caller");
@@ -763,6 +776,179 @@ async fn cross_script_calls_share_context_and_result() {
     assert_eq!(result.result["caller"], "demo_caller");
     assert_eq!(result.result["inner"]["echo"]["name"], "Rhai");
     assert_eq!(result.result["inner"]["echo"]["from"], "demo_caller");
+}
+
+#[tokio::test]
+async fn nested_script_calls_stay_within_caller_role_permissions() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_guarded",
+        r#"
+kind = "script"
+id = "demo_guarded"
+name = "被调脚本"
+version = "0.1.0"
+entries = ["run", "approve"]
+exposure = ["api"]
+
+[entry_permissions]
+approve = { code = "demo_guarded_approve", name = "审批" }
+"#,
+        r#"
+fn run(ctx, args) {
+    #{ entry: "run" }
+}
+
+fn approve(ctx, args) {
+    #{ entry: "approve" }
+}
+"#,
+    );
+    root.package(
+        "demo_bridge",
+        r#"
+kind = "script"
+id = "demo_bridge"
+name = "桥接脚本"
+version = "0.1.0"
+exposure = ["api"]
+requires = ["demo_guarded"]
+"#,
+        r#"
+fn run(ctx, args) {
+    script.invoke("demo_guarded", args.entry, #{})
+}
+"#,
+    );
+    root.package(
+        "demo_top",
+        r#"
+kind = "script"
+id = "demo_top"
+name = "入口脚本"
+version = "0.1.0"
+exposure = ["api"]
+requires = ["demo_bridge"]
+"#,
+        r#"
+fn run(ctx, args) {
+    script.invoke("demo_bridge", "run", #{ entry: args.entry })
+}
+"#,
+    );
+    let runtime =
+        ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))).expect("load scripts");
+
+    let error = runtime
+        .invoke_with_caller(
+            "demo_bridge",
+            None,
+            json!({ "entry": "run" }),
+            InvocationChannel::Api,
+            Some(caller_with_permissions(&["demo_bridge"])),
+        )
+        .await
+        .expect_err("missing target tool code must be denied");
+    assert!(
+        error
+            .to_string()
+            .contains("missing permission `demo_guarded`"),
+        "{error}"
+    );
+
+    let error = runtime
+        .invoke_with_caller(
+            "demo_bridge",
+            None,
+            json!({ "entry": "approve" }),
+            InvocationChannel::Api,
+            Some(caller_with_permissions(&["demo_bridge", "demo_guarded"])),
+        )
+        .await
+        .expect_err("missing entry permission must be denied");
+    assert!(
+        error
+            .to_string()
+            .contains("missing permission `demo_guarded_approve`"),
+        "{error}"
+    );
+
+    let error = runtime
+        .invoke_with_caller(
+            "demo_top",
+            None,
+            json!({ "entry": "run" }),
+            InvocationChannel::Api,
+            Some(caller_with_permissions(&["demo_top", "demo_bridge"])),
+        )
+        .await
+        .expect_err("multi-hop call must be denied");
+    assert!(
+        error
+            .to_string()
+            .contains("missing permission `demo_guarded`"),
+        "{error}"
+    );
+
+    let error = runtime
+        .invoke(
+            "demo_bridge",
+            None,
+            json!({ "entry": "run" }),
+            InvocationChannel::Api,
+        )
+        .await
+        .expect_err("anonymous nested call must be denied");
+    assert!(
+        error
+            .to_string()
+            .contains("requires an authenticated caller"),
+        "{error}"
+    );
+
+    let result = runtime
+        .invoke_with_caller(
+            "demo_bridge",
+            None,
+            json!({ "entry": "run" }),
+            InvocationChannel::Api,
+            Some(caller_with_permissions(&["demo_bridge", "demo_guarded"])),
+        )
+        .await
+        .expect("target tool code grants plain entry");
+    assert_eq!(result.result["entry"], "run");
+
+    let result = runtime
+        .invoke_with_caller(
+            "demo_bridge",
+            None,
+            json!({ "entry": "approve" }),
+            InvocationChannel::Api,
+            Some(caller_with_permissions(&[
+                "demo_bridge",
+                "demo_guarded",
+                "demo_guarded_approve",
+            ])),
+        )
+        .await
+        .expect("entry permission grants guarded entry");
+    assert_eq!(result.result["entry"], "approve");
+
+    let result = runtime
+        .invoke_with_caller(
+            "demo_top",
+            None,
+            json!({ "entry": "run" }),
+            InvocationChannel::Api,
+            Some(caller_with_permissions(&[
+                "demo_top",
+                "demo_bridge",
+                "demo_guarded",
+            ])),
+        )
+        .await
+        .expect("multi-hop with all tool codes succeeds");
+    assert_eq!(result.result["entry"], "run");
 }
 
 #[tokio::test]
@@ -876,6 +1062,542 @@ fn run(ctx, args) {
         "{error}"
     );
     assert!(memory.queries().is_empty());
+}
+
+fn test_caller() -> ScriptCaller {
+    ScriptCaller {
+        user_id: Some(SnowflakeId::from_raw(7)),
+        dept_id: Some(SnowflakeId::from_raw(9)),
+        data_scope: ScriptDataScope::new(
+            false,
+            vec![SnowflakeId::from_raw(9), SnowflakeId::from_raw(11)],
+            Some(SnowflakeId::from_raw(7)),
+        ),
+        permissions: vec!["*".to_owned()],
+    }
+}
+
+fn caller_with_permissions(permissions: &[&str]) -> ScriptCaller {
+    ScriptCaller {
+        user_id: Some(SnowflakeId::from_raw(7)),
+        dept_id: Some(SnowflakeId::from_raw(9)),
+        data_scope: ScriptDataScope::new(
+            false,
+            vec![SnowflakeId::from_raw(9), SnowflakeId::from_raw(11)],
+            Some(SnowflakeId::from_raw(7)),
+        ),
+        permissions: permissions.iter().map(|code| (*code).to_owned()).collect(),
+    }
+}
+
+fn unrestricted_caller() -> ScriptCaller {
+    ScriptCaller {
+        user_id: Some(SnowflakeId::from_raw(7)),
+        dept_id: Some(SnowflakeId::from_raw(9)),
+        data_scope: ScriptDataScope::new(true, Vec::new(), None),
+        permissions: vec!["*".to_owned()],
+    }
+}
+
+#[tokio::test]
+async fn db_query_and_exec_apply_default_scope_for_restricted_caller() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_db_scoped_default",
+        r#"
+kind = "script"
+id = "demo_db_scoped_default"
+name = "默认范围"
+version = "0.1.0"
+exposure = ["api"]
+permissions = { db = true }
+"#,
+        r#"
+fn run(ctx, args) {
+    let rows = db.query("select id from asset_item where status = $1", ["active"]);
+    let affected = db.exec("update asset_item set name = $1 where id = $2", ["new", 7]);
+    let plain_affected = db.exec("delete from asset_item where id = 9");
+    #{ rows: rows, affected: affected, plain_affected: plain_affected }
+}
+"#,
+    );
+    let memory = Arc::new(MemoryDb::default());
+    let runtime = ScriptRuntime::load(db_config(&root, Arc::clone(&memory))).expect("load scripts");
+    let caller = test_caller();
+
+    let result = runtime
+        .invoke_with_caller(
+            "demo_db_scoped_default",
+            None,
+            json!({}),
+            InvocationChannel::Api,
+            Some(caller.clone()),
+        )
+        .await
+        .expect("invoke db script");
+    assert_eq!(result.result["rows"][0]["params"], json!(["active"]));
+    assert_eq!(result.result["affected"], json!(3));
+    assert_eq!(result.result["plain_affected"], json!(3));
+    assert!(memory.queries().is_empty(), "受限范围下不得走裸查询");
+    assert!(memory.execs().is_empty(), "受限范围下不得走裸写入");
+
+    let default_target = ScriptScopeTarget {
+        dept: "created_dept_id".to_owned(),
+        owner: "created_by".to_owned(),
+    };
+    let queries = memory.scoped_queries();
+    assert_eq!(queries.len(), 1);
+    assert_eq!(queries[0].0, "select id from asset_item where status = $1");
+    assert_eq!(queries[0].1, vec![json!("active")]);
+    assert_eq!(queries[0].2, default_target);
+    assert_eq!(queries[0].3, caller.data_scope);
+
+    let execs = memory.scoped_execs();
+    assert_eq!(execs.len(), 2);
+    assert_eq!(execs[0].0, "update asset_item set name = $1 where id = $2");
+    assert_eq!(execs[0].1, vec![json!("new"), json!(7)]);
+    assert_eq!(execs[0].2, default_target);
+    assert_eq!(execs[0].3, caller.data_scope);
+    assert_eq!(execs[1].0, "delete from asset_item where id = 9");
+    assert_eq!(execs[1].1, Vec::<serde_json::Value>::new());
+    assert_eq!(execs[1].2, default_target);
+    assert_eq!(execs[1].3, caller.data_scope);
+}
+
+#[tokio::test]
+async fn db_query_and_exec_skip_scope_for_unrestricted_caller_and_system() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_db_all",
+        r#"
+kind = "script"
+id = "demo_db_all"
+name = "全量范围"
+version = "0.1.0"
+exposure = ["api"]
+permissions = { db = true }
+"#,
+        r#"
+fn run(ctx, args) {
+    let rows = db.query("select 1");
+    let affected = db.exec("delete from asset_item");
+    #{ rows: rows, affected: affected }
+}
+"#,
+    );
+    let memory = Arc::new(MemoryDb::default());
+    let runtime = ScriptRuntime::load(db_config(&root, Arc::clone(&memory))).expect("load scripts");
+    runtime
+        .invoke_with_caller(
+            "demo_db_all",
+            None,
+            json!({}),
+            InvocationChannel::Api,
+            Some(unrestricted_caller()),
+        )
+        .await
+        .expect("invoke with unrestricted caller");
+    assert!(memory.scoped_queries().is_empty());
+    assert!(memory.scoped_execs().is_empty());
+    assert_eq!(memory.queries().len(), 1);
+    assert_eq!(memory.execs().len(), 1);
+
+    let system_memory = Arc::new(MemoryDb::default());
+    let system_runtime =
+        ScriptRuntime::load(db_config(&root, Arc::clone(&system_memory))).expect("load scripts");
+    system_runtime
+        .invoke("demo_db_all", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect("system invoke has no data scope");
+    assert!(system_memory.scoped_queries().is_empty());
+    assert!(system_memory.scoped_execs().is_empty());
+    assert_eq!(system_memory.queries().len(), 1);
+    assert_eq!(system_memory.execs().len(), 1);
+}
+
+#[tokio::test]
+async fn db_query_and_exec_reject_unscoped_sql_shapes_for_restricted_caller() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_db_unsafe",
+        r#"
+kind = "script"
+id = "demo_db_unsafe"
+name = "非法 SQL"
+version = "0.1.0"
+exposure = ["api"]
+permissions = { db = true }
+"#,
+        r#"
+fn run(ctx, args) {
+    if args.kind == "query_comment" {
+        db.query("select * from asset_item where true --");
+    } else if args.kind == "query_semicolon" {
+        db.query("select * from asset_item where true; delete from asset_item");
+    } else if args.kind == "exec_comment" {
+        db.exec("delete from asset_item where true /*");
+    } else {
+        db.exec_scoped(#{ dept: "created_dept_id", owner: "created_by" }, "delete from asset_item where id = $1", [5]);
+    }
+}
+"#,
+    );
+    let memory = Arc::new(MemoryDb::default());
+    let runtime = ScriptRuntime::load(db_config(&root, Arc::clone(&memory))).expect("load scripts");
+    for (kind, expected) in [
+        ("query_comment", "must not contain SQL comments"),
+        ("query_semicolon", "single statement"),
+        ("exec_comment", "must not contain SQL comments"),
+    ] {
+        let error = match runtime
+            .invoke_with_caller(
+                "demo_db_unsafe",
+                None,
+                json!({ "kind": kind }),
+                InvocationChannel::Api,
+                Some(test_caller()),
+            )
+            .await
+        {
+            Ok(_) => panic!("{kind} must be rejected"),
+            Err(error) => error,
+        };
+        assert!(error.to_string().contains(expected), "{kind}: {error}");
+    }
+    assert!(memory.queries().is_empty());
+    assert!(memory.execs().is_empty());
+    assert!(memory.scoped_queries().is_empty());
+    assert!(memory.scoped_execs().is_empty());
+
+    let affected = runtime
+        .invoke_with_caller(
+            "demo_db_unsafe",
+            None,
+            json!({ "kind": "scoped" }),
+            InvocationChannel::Api,
+            Some(test_caller()),
+        )
+        .await
+        .expect("exec_scoped works");
+    assert_eq!(affected.result, json!(3));
+    let execs = memory.scoped_execs();
+    assert_eq!(execs.len(), 1);
+    assert_eq!(execs[0].0, "delete from asset_item where id = $1");
+    assert_eq!(execs[0].1, vec![json!(5)]);
+    assert_eq!(
+        execs[0].2,
+        ScriptScopeTarget {
+            dept: "created_dept_id".to_owned(),
+            owner: "created_by".to_owned(),
+        }
+    );
+    assert_eq!(execs[0].3, test_caller().data_scope);
+
+    let error = runtime
+        .invoke(
+            "demo_db_unsafe",
+            None,
+            json!({ "kind": "scoped" }),
+            InvocationChannel::Api,
+        )
+        .await
+        .expect_err("exec_scoped requires caller scope");
+    assert!(
+        error.to_string().contains("requires the caller data scope"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn ctx_carries_caller_identity_and_data_scope() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_ctx",
+        r#"
+kind = "script"
+id = "demo_ctx"
+name = "上下文"
+version = "0.1.0"
+exposure = ["api"]
+"#,
+        r#"
+fn run(ctx, args) {
+    #{ user: ctx.user }
+}
+"#,
+    );
+    let runtime =
+        ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default()))).expect("load scripts");
+
+    let result = runtime
+        .invoke_with_caller(
+            "demo_ctx",
+            None,
+            json!({}),
+            InvocationChannel::Api,
+            Some(test_caller()),
+        )
+        .await
+        .expect("invoke with caller");
+    assert_eq!(
+        result.result["user"],
+        json!({
+            "id": "7",
+            "dept_id": "9",
+            "data_scope": {
+                "all": false,
+                "dept_ids": ["9", "11"],
+                "self_id": "7",
+            }
+        })
+    );
+
+    let anonymous = runtime
+        .invoke("demo_ctx", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect("invoke without caller");
+    assert!(anonymous.result["user"].is_null());
+}
+
+#[tokio::test]
+async fn db_query_scoped_uses_target_and_host_generated_scope() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_scoped",
+        r#"
+kind = "script"
+id = "demo_scoped"
+name = "范围查询"
+version = "0.1.0"
+exposure = ["api"]
+permissions = { db = true }
+"#,
+        r#"
+fn run(ctx, args) {
+    let rows = db.query_scoped(#{ dept: "created_dept_id", owner: "created_by" }, "select * from asset_item where status = $1", ["active"]);
+    let plain = db.query_scoped(#{ dept: "a.created_dept_id", owner: "a.created_by" }, "select * from asset_item a where true");
+    #{ rows: rows, plain: plain }
+}
+"#,
+    );
+    let memory = Arc::new(MemoryDb::default());
+    let runtime = ScriptRuntime::load(db_config(&root, Arc::clone(&memory))).expect("load scripts");
+    let caller = test_caller();
+
+    let result = runtime
+        .invoke_with_caller(
+            "demo_scoped",
+            None,
+            json!({}),
+            InvocationChannel::Api,
+            Some(caller.clone()),
+        )
+        .await
+        .expect("invoke scoped script");
+    assert_eq!(result.result["rows"][0]["params"], json!(["active"]));
+
+    let calls = memory.scoped_queries();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].0, "select * from asset_item where status = $1");
+    assert_eq!(calls[0].1, vec![json!("active")]);
+    assert_eq!(
+        calls[0].2,
+        ScriptScopeTarget {
+            dept: "created_dept_id".to_owned(),
+            owner: "created_by".to_owned(),
+        }
+    );
+    assert_eq!(calls[0].3, caller.data_scope);
+    assert_eq!(calls[1].0, "select * from asset_item a where true");
+    assert_eq!(calls[1].1, Vec::<serde_json::Value>::new());
+    assert_eq!(
+        calls[1].2,
+        ScriptScopeTarget {
+            dept: "a.created_dept_id".to_owned(),
+            owner: "a.created_by".to_owned(),
+        }
+    );
+    assert_eq!(calls[1].3, caller.data_scope);
+}
+
+#[tokio::test]
+async fn db_query_scoped_rejects_missing_scope_permission_and_invalid_inputs() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_scoped_guard",
+        r#"
+kind = "script"
+id = "demo_scoped_guard"
+name = "范围查询校验"
+version = "0.1.0"
+exposure = ["api"]
+permissions = { db = true }
+"#,
+        r#"
+fn run(ctx, args) {
+    db.query_scoped(#{ dept: "created_dept_id", owner: "created_by" }, "select * from asset_item where true");
+}
+"#,
+    );
+    let memory = Arc::new(MemoryDb::default());
+    let runtime = ScriptRuntime::load(db_config(&root, Arc::clone(&memory))).expect("load scripts");
+    let error = runtime
+        .invoke("demo_scoped_guard", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect_err("missing caller scope must fail");
+    assert!(matches!(error, ScriptError::Runtime { .. }), "{error:?}");
+    assert!(
+        error.to_string().contains("requires the caller data scope"),
+        "{error}"
+    );
+    assert!(memory.scoped_queries().is_empty());
+
+    let no_permission = TempRoot::new();
+    no_permission.package(
+        "demo_scoped_denied",
+        r#"
+kind = "script"
+id = "demo_scoped_denied"
+name = "无权限"
+version = "0.1.0"
+exposure = ["api"]
+"#,
+        r#"
+fn run(ctx, args) {
+    db.query_scoped(#{ dept: "created_dept_id", owner: "created_by" }, "select * from asset_item where true");
+}
+"#,
+    );
+    let memory = Arc::new(MemoryDb::default());
+    let runtime =
+        ScriptRuntime::load(db_config(&no_permission, Arc::clone(&memory))).expect("load scripts");
+    let error = runtime
+        .invoke_with_caller(
+            "demo_scoped_denied",
+            None,
+            json!({}),
+            InvocationChannel::Api,
+            Some(test_caller()),
+        )
+        .await
+        .expect_err("undeclared db permission must fail");
+    assert!(
+        error
+            .to_string()
+            .contains("did not declare the `db` permission"),
+        "{error}"
+    );
+    assert!(memory.scoped_queries().is_empty());
+
+    let cases = [
+        (
+            r#"db.query_scoped(#{ dept: "created_dept_id; drop table asset_item", owner: "created_by" }, "select * from asset_item where true")"#,
+            "plain column name",
+        ),
+        (
+            r#"db.query_scoped(#{ dept: "created_dept_id" }, "select * from asset_item where true")"#,
+            "scope target",
+        ),
+        (
+            r#"db.query_scoped(#{ dept: "created_dept_id", owner: "created_by" }, "select * from asset_item where true --")"#,
+            "must not contain SQL comments",
+        ),
+        (
+            r#"db.query_scoped(#{ dept: "created_dept_id", owner: "created_by" }, "select * from asset_item where true; delete from asset_item")"#,
+            "single statement",
+        ),
+    ];
+    for (index, (call, expected)) in cases.into_iter().enumerate() {
+        let root = TempRoot::new();
+        root.package(
+            "demo_scoped_bad",
+            r#"
+kind = "script"
+id = "demo_scoped_bad"
+name = "范围查询非法输入"
+version = "0.1.0"
+exposure = ["api"]
+permissions = { db = true }
+"#,
+            &format!("fn run(ctx, args) {{\n    {call};\n}}\n"),
+        );
+        let memory = Arc::new(MemoryDb::default());
+        let runtime =
+            ScriptRuntime::load(db_config(&root, Arc::clone(&memory))).expect("load scripts");
+        let error = match runtime
+            .invoke_with_caller(
+                "demo_scoped_bad",
+                None,
+                json!({}),
+                InvocationChannel::Api,
+                Some(test_caller()),
+            )
+            .await
+        {
+            Ok(_) => panic!("case {index} must fail"),
+            Err(error) => error,
+        };
+        assert!(
+            error.to_string().contains(expected),
+            "case {index}: {error}"
+        );
+        assert!(memory.scoped_queries().is_empty(), "case {index}");
+    }
+}
+
+#[tokio::test]
+async fn cross_script_call_reuses_caller_data_scope() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_outer",
+        r#"
+kind = "script"
+id = "demo_outer"
+name = "外层"
+version = "0.1.0"
+exposure = ["api"]
+requires = ["demo_inner"]
+"#,
+        r#"
+fn run(ctx, args) {
+    script.invoke("demo_inner", "run", #{})
+}
+"#,
+    );
+    root.package(
+        "demo_inner",
+        r#"
+kind = "script"
+id = "demo_inner"
+name = "内层"
+version = "0.1.0"
+exposure = ["api"]
+permissions = { db = true }
+"#,
+        r#"
+fn run(ctx, args) {
+    let rows = db.query_scoped(#{ dept: "created_dept_id", owner: "created_by" }, "select * from asset_item where true");
+    #{ rows: rows, user: ctx.user }
+}
+"#,
+    );
+    let memory = Arc::new(MemoryDb::default());
+    let runtime = ScriptRuntime::load(db_config(&root, Arc::clone(&memory))).expect("load scripts");
+    let caller = test_caller();
+    let result = runtime
+        .invoke_with_caller(
+            "demo_outer",
+            None,
+            json!({}),
+            InvocationChannel::Api,
+            Some(caller.clone()),
+        )
+        .await
+        .expect("invoke outer script");
+    assert_eq!(result.result["user"]["id"], json!("7"));
+    let calls = memory.scoped_queries();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].3, caller.data_scope);
 }
 
 #[tokio::test]

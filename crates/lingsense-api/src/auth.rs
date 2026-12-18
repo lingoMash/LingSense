@@ -337,7 +337,8 @@ fn user_snapshot(principal: &Principal) -> Result<UserSnapshot, AuthError> {
     }
 }
 
-fn permission_codes(principal: &Principal) -> Vec<String> {
+/// 当前主体的权限码快照；超级管理员返回通配符 `*`。
+pub(crate) fn permission_codes(principal: &Principal) -> Vec<String> {
     if principal.is_super_admin() {
         return vec!["*".to_owned()];
     }

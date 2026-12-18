@@ -9,6 +9,7 @@ use std::time::Instant;
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
+use lingsense_core::script_context::ScriptCaller;
 use lingsense_core::script_db::{ScriptDb, ScriptSqlBatch};
 use lingsense_core::script_source::ScriptPackageSource;
 use rhai::{AST, Engine, FnAccess};
@@ -320,6 +321,22 @@ impl ScriptRuntime {
         args: Value,
         channel: InvocationChannel,
     ) -> Result<ScriptInvocation, ScriptError> {
+        self.invoke_with_caller(script_id, entry, args, channel, None)
+            .await
+    }
+
+    /// 带调用者上下文调用脚本入口。
+    ///
+    /// 调用者身份与数据范围随 `ctx.user` 下传，并作为 `db.query_scoped` 的唯一范围来源；
+    /// `caller` 为 `None` 时脚本拿不到数据范围，`db.query_scoped` 会拒绝执行。
+    pub async fn invoke_with_caller(
+        &self,
+        script_id: &str,
+        entry: Option<&str>,
+        args: Value,
+        channel: InvocationChannel,
+        caller: Option<ScriptCaller>,
+    ) -> Result<ScriptInvocation, ScriptError> {
         let unit = self
             .env
             .script(script_id)
@@ -360,7 +377,8 @@ impl ScriptRuntime {
 
         let started = Instant::now();
         let result = tokio::task::spawn_blocking(move || {
-            let _guard = host::begin_invocation(channel, timeout_ms, env.limits.max_log_lines);
+            let _guard =
+                host::begin_invocation(channel, caller, timeout_ms, env.limits.max_log_lines);
             let result = host::execute_unit(&engine, &env, &unit, &entry_clone, args, None)?;
             Ok::<_, ScriptError>(ScriptInvocation {
                 script_id: script_id_clone,
@@ -452,6 +470,7 @@ fn run_system_init(
         .unwrap_or(env.limits.timeout_ms);
     let _guard = host::begin_invocation(
         InvocationChannel::System,
+        None,
         timeout_ms,
         env.limits.max_log_lines,
     );

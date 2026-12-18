@@ -3,7 +3,9 @@
 //! 调用方必须处于 `spawn_blocking` 的阻塞工作线程或脚本装载线程；实现内部经运行时
 //! 句柄桥接异步查询。
 
-use lingsense_core::script_db::{ScriptDb, ScriptDbError, ScriptSqlBatch};
+use lingsense_core::id::SnowflakeId;
+use lingsense_core::script_context::ScriptDataScope;
+use lingsense_core::script_db::{ScriptDb, ScriptDbError, ScriptScopeTarget, ScriptSqlBatch};
 use serde_json::{Value, json};
 use sqlx::postgres::{PgArguments, PgRow, Postgres};
 use sqlx::query::Query;
@@ -46,12 +48,44 @@ impl ScriptDb for PgScriptDb {
             .map_err(ScriptDbError::new)
     }
 
+    fn query_scoped(
+        &self,
+        sql: &str,
+        params: &[Value],
+        target: &ScriptScopeTarget,
+        scope: &ScriptDataScope,
+    ) -> Result<Value, ScriptDbError> {
+        let database = self.database.clone();
+        let sql = scoped_query(sql, params.len(), target);
+        let params = params.to_vec();
+        let scope = scope.clone();
+        self.handle
+            .block_on(async move { query_scoped_async(&database, &sql, &params, &scope).await })
+            .map_err(ScriptDbError::new)
+    }
+
     fn exec(&self, sql: &str, params: &[Value]) -> Result<u64, ScriptDbError> {
         let database = self.database.clone();
         let sql = sql.to_owned();
         let params = params.to_vec();
         self.handle
             .block_on(async move { exec_async(&database, &sql, &params).await })
+            .map_err(ScriptDbError::new)
+    }
+
+    fn exec_scoped(
+        &self,
+        sql: &str,
+        params: &[Value],
+        target: &ScriptScopeTarget,
+        scope: &ScriptDataScope,
+    ) -> Result<u64, ScriptDbError> {
+        let database = self.database.clone();
+        let sql = scoped_query(sql, params.len(), target);
+        let params = params.to_vec();
+        let scope = scope.clone();
+        self.handle
+            .block_on(async move { exec_scoped_async(&database, &sql, &params, &scope).await })
             .map_err(ScriptDbError::new)
     }
 }
@@ -92,8 +126,46 @@ async fn query_async(database: &Database, sql: &str, params: &[Value]) -> Result
         .fetch_all(database.pool())
         .await
         .map_err(|error| error.to_string())?;
+    rows_to_json(&rows)
+}
+
+/// 在宿主机生成的范围条件下执行查询：范围条件追加在脚本参数之后并依次绑定。
+async fn query_scoped_async(
+    database: &Database,
+    sql: &str,
+    params: &[Value],
+    scope: &ScriptDataScope,
+) -> Result<Value, String> {
+    let query = bind_params(sqlx::query(sqlx::AssertSqlSafe(sql)), params)?;
+    let dept_ids: Vec<i64> = scope.dept_ids.iter().map(|id| id.as_i64()).collect();
+    let query = query
+        .bind(scope.all)
+        .bind(&dept_ids)
+        .bind(scope.self_id.map(SnowflakeId::as_i64));
+    let rows = query
+        .fetch_all(database.pool())
+        .await
+        .map_err(|error| error.to_string())?;
+    rows_to_json(&rows)
+}
+
+/// 在基础查询末尾追加宿主生成的数据范围条件；参数序号接在脚本参数之后连续编号。
+fn scoped_query(sql: &str, base_params: usize, target: &ScriptScopeTarget) -> String {
+    let all_param = base_params + 1;
+    let dept_param = base_params + 2;
+    let owner_param = base_params + 3;
+    format!(
+        "{} AND (${all_param}::boolean OR {} = ANY(${dept_param}::bigint[]) OR {} = ${owner_param}::bigint)",
+        sql.trim_end(),
+        target.dept,
+        target.owner,
+    )
+}
+
+/// 把查询结果行统一转换为 JSON 数组。
+fn rows_to_json(rows: &[PgRow]) -> Result<Value, String> {
     let mut result = Vec::with_capacity(rows.len());
-    for row in &rows {
+    for row in rows {
         result.push(row_to_json(row)?);
     }
     Ok(Value::Array(result))
@@ -102,6 +174,26 @@ async fn query_async(database: &Database, sql: &str, params: &[Value]) -> Result
 /// 执行写入或 DDL 语句并返回受影响行数。
 async fn exec_async(database: &Database, sql: &str, params: &[Value]) -> Result<u64, String> {
     let query = bind_params(sqlx::query(sqlx::AssertSqlSafe(sql)), params)?;
+    let result = query
+        .execute(database.pool())
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(result.rows_affected())
+}
+
+/// 在宿主生成的范围条件下执行写入：范围条件追加在脚本参数之后并依次绑定。
+async fn exec_scoped_async(
+    database: &Database,
+    sql: &str,
+    params: &[Value],
+    scope: &ScriptDataScope,
+) -> Result<u64, String> {
+    let query = bind_params(sqlx::query(sqlx::AssertSqlSafe(sql)), params)?;
+    let dept_ids: Vec<i64> = scope.dept_ids.iter().map(|id| id.as_i64()).collect();
+    let query = query
+        .bind(scope.all)
+        .bind(&dept_ids)
+        .bind(scope.self_id.map(SnowflakeId::as_i64));
     let result = query
         .execute(database.pool())
         .await
@@ -212,5 +304,43 @@ fn decode_column(row: &PgRow, index: usize, type_name: &str) -> Result<Value, St
             .map(|value| Value::String(value.to_rfc3339()))
             .map_err(fail),
         other => Err(format!("unsupported column type `{other}`")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(dept: &str, owner: &str) -> ScriptScopeTarget {
+        ScriptScopeTarget {
+            dept: dept.to_owned(),
+            owner: owner.to_owned(),
+        }
+    }
+
+    #[test]
+    fn scoped_query_appends_predicate_after_script_params() {
+        let sql = scoped_query(
+            "SELECT * FROM asset_item a WHERE a.status = $1  ",
+            1,
+            &target("a.created_dept_id", "a.created_by"),
+        );
+        assert_eq!(
+            sql,
+            "SELECT * FROM asset_item a WHERE a.status = $1 AND ($2::boolean OR a.created_dept_id = ANY($3::bigint[]) OR a.created_by = $4::bigint)"
+        );
+    }
+
+    #[test]
+    fn scoped_query_numbers_placeholders_from_one_without_script_params() {
+        let sql = scoped_query(
+            "SELECT * FROM asset_item WHERE true",
+            0,
+            &target("created_dept_id", "created_by"),
+        );
+        assert_eq!(
+            sql,
+            "SELECT * FROM asset_item WHERE true AND ($1::boolean OR created_dept_id = ANY($2::bigint[]) OR created_by = $3::bigint)"
+        );
     }
 }

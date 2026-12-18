@@ -13,8 +13,8 @@ use lingsense_auth::{Principal, ToolCode};
 use lingsense_core::error::ErrorCode;
 use lingsense_core::i18n::Locale;
 use lingsense_rhai::{
-    EntryPermission, InvocationChannel, LogLevel, ScriptError, ScriptErrorKind, ScriptKind,
-    ScriptLog, ScriptRuntime, ScriptSummary,
+    EntryPermission, InvocationChannel, LogLevel, ScriptCaller, ScriptDataScope, ScriptError,
+    ScriptErrorKind, ScriptKind, ScriptLog, ScriptRuntime, ScriptSummary,
 };
 use lingsense_store::{SysAuditEntry, SysAuditRepository, SysScriptPageRepository, WorkspaceScope};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use utoipa::ToSchema;
 
 use crate::AppState;
-use crate::auth::{Authenticated, require_permission};
+use crate::auth::{Authenticated, permission_codes, require_permission};
 use crate::error::{ApiError, ApiJson};
 use crate::locale::RequestLocale;
 use crate::request_id::RequestId;
@@ -236,15 +236,22 @@ impl From<ScriptError> for SchemaRunError {
     }
 }
 
-/// 调用脚本入口生成 Schema 并完成结构、入口与通道校验。
+/// 把已本地化的 UI Schema 与入口校验分开的调用入口：调用者上下文随调用下传。
 pub(crate) async fn run_schema_entry(
     runtime: &ScriptRuntime,
     script_id: &str,
     entry: &str,
     args: Value,
+    caller: ScriptCaller,
 ) -> Result<SchemaRun, SchemaRunError> {
     let invocation = runtime
-        .invoke(script_id, Some(entry), args, InvocationChannel::Frontend)
+        .invoke_with_caller(
+            script_id,
+            Some(entry),
+            args,
+            InvocationChannel::Frontend,
+            Some(caller),
+        )
         .await?;
     validate_schema_result(runtime, script_id, &invocation.result)
         .map_err(SchemaRunError::Invalid)?;
@@ -388,7 +395,13 @@ pub async fn invoke(
         require_entry_permission(&request_id, locale, &principal, &permission)?;
     }
     let invocation = runtime
-        .invoke(&id, body.entry.as_deref(), args, channel)
+        .invoke_with_caller(
+            &id,
+            body.entry.as_deref(),
+            args,
+            channel,
+            Some(script_caller(&principal)),
+        )
         .await
         .map_err(|error| script_error(&request_id, locale, &error))?;
 
@@ -445,7 +458,7 @@ pub async fn schema(
     if let Some(permission) = runtime.entry_permission(&id, Some(entry.as_str())) {
         require_entry_permission(&request_id, locale, &principal, &permission)?;
     }
-    let run = run_schema_entry(&runtime, &id, &entry, args)
+    let run = run_schema_entry(&runtime, &id, &entry, args, script_caller(&principal))
         .await
         .map_err(|error| schema_error(&request_id, locale, error))?;
     let schema = lingsense_rhai::ui::localize_schema(run.schema, locale);
@@ -635,6 +648,21 @@ pub async fn delete_script(
         tracing::warn!(error = %error, "failed to record script delete audit");
     }
     Ok(Json(json!({ "ok": true, "scriptId": id })))
+}
+
+/// 由认证主体构造脚本调用者上下文：身份、权限码快照与按角色合并后的数据范围。
+pub(crate) fn script_caller(principal: &Principal) -> ScriptCaller {
+    let visibility = principal.visibility();
+    ScriptCaller {
+        user_id: principal.subject().actor_user_id(),
+        dept_id: principal.dept_id(),
+        data_scope: ScriptDataScope::new(
+            visibility.all,
+            visibility.dept_ids.clone(),
+            visibility.self_id,
+        ),
+        permissions: permission_codes(principal),
+    }
 }
 
 /// 校验入口级按钮权限；权限码来自清单声明，未声明时调用方只校验脚本工具码。
@@ -844,5 +872,47 @@ mod tests {
         let details = mapped.0.details.expect("details");
         assert_eq!(details["field"], json!("schema"));
         assert_eq!(details["reason"], json!("unknown node"));
+    }
+
+    fn principal_with(tools: &[ToolCode], is_super_admin: bool) -> Principal {
+        use lingsense_auth::{Subject, ToolCodeSet, UserVisibility};
+
+        let ids = IdGenerator::new(0).expect("valid node id");
+        Principal::new(
+            Subject::User {
+                id: ids.next_id(),
+                username: "tester".to_owned(),
+                nickname: "tester".to_owned(),
+                email: None,
+            },
+            ids.next_id(),
+            Vec::new(),
+            Vec::new(),
+            ToolCodeSet::from_tools(tools.iter().cloned()),
+            UserVisibility::default(),
+            is_super_admin,
+            None,
+            1,
+            ids.next_id(),
+            "token-hash".to_owned(),
+            i64::MAX,
+        )
+    }
+
+    #[test]
+    fn script_caller_carries_permission_snapshot_and_super_admin_wildcard() {
+        let echo = ToolCode::parse("demo_echo").expect("valid tool code");
+        let bridge = ToolCode::parse("demo_bridge").expect("valid tool code");
+        let caller = script_caller(&principal_with(&[echo, bridge], false));
+        assert_eq!(
+            caller.permissions,
+            vec!["demo_bridge".to_owned(), "demo_echo".to_owned()]
+        );
+        assert!(caller.has_permission("demo_echo"));
+        assert!(!caller.has_permission("demo_guarded"));
+
+        let admin = script_caller(&principal_with(&[], true));
+        assert_eq!(admin.permissions, vec!["*".to_owned()]);
+        assert!(admin.has_permission("demo_guarded"));
     }
 }

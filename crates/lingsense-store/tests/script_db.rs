@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lingsense_core::id::{IdGenerator, SnowflakeId};
-use lingsense_core::script_db::{ScriptDb, ScriptSqlBatch};
+use lingsense_core::script_context::ScriptDataScope;
+use lingsense_core::script_db::{ScriptDb, ScriptScopeTarget, ScriptSqlBatch};
 use lingsense_store::{Database, PgScriptDb};
 use serde_json::json;
 
@@ -144,6 +145,175 @@ async fn apply_scripts_serializes_concurrent_loads() {
         started.elapsed() >= Duration::from_millis(450),
         "并发装载必须被事务级锁串行化"
     );
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn query_scoped_filters_rows_by_caller_scope() {
+    let db = script_db().await;
+    let table = format!("script_db_scoped_{}", next_id().as_i64());
+    let created = {
+        let db = Arc::clone(&db);
+        let table = table.clone();
+        run_blocking(move || {
+            db.exec(
+                &format!(
+                    "CREATE TABLE {table} (id bigint PRIMARY KEY, created_dept_id bigint NOT NULL, created_by bigint NOT NULL, name text NOT NULL)"
+                ),
+                &[],
+            )
+        })
+        .await
+    };
+    created.expect("create scoped table");
+    let inserted = {
+        let db = Arc::clone(&db);
+        let table = table.clone();
+        run_blocking(move || {
+            db.exec(
+                &format!(
+                    "INSERT INTO {table} (id, created_dept_id, created_by, name) VALUES (1, 10, 7, 'mine'), (2, 11, 8, 'dept'), (3, 12, 9, 'other')"
+                ),
+                &[],
+            )
+        })
+        .await
+    };
+    inserted.expect("insert scoped rows");
+
+    let target = ScriptScopeTarget {
+        dept: "created_dept_id".to_owned(),
+        owner: "created_by".to_owned(),
+    };
+    let scoped = {
+        let db = Arc::clone(&db);
+        let sql = format!("SELECT id, name FROM {table} WHERE id > $1 ORDER BY id");
+        let target = target.clone();
+        run_blocking(move || {
+            db.query_scoped(
+                &sql,
+                &[json!(0)],
+                &target,
+                &ScriptDataScope::new(
+                    false,
+                    vec![SnowflakeId::from_raw(11)],
+                    Some(SnowflakeId::from_raw(7)),
+                ),
+            )
+        })
+        .await
+    }
+    .expect("scoped query succeeds");
+    let ids: Vec<i64> = scoped
+        .as_array()
+        .expect("rows array")
+        .iter()
+        .map(|row| row["id"].as_i64().expect("id"))
+        .collect();
+    assert_eq!(ids, vec![1, 2], "只返回本人或可见部门的行");
+
+    let unrestricted = {
+        let db = Arc::clone(&db);
+        let sql = format!("SELECT id FROM {table} WHERE id > $1 ORDER BY id");
+        let target = target.clone();
+        run_blocking(move || {
+            db.query_scoped(
+                &sql,
+                &[json!(0)],
+                &target,
+                &ScriptDataScope::new(true, Vec::new(), None),
+            )
+        })
+        .await
+    }
+    .expect("unrestricted scope query succeeds");
+    assert_eq!(unrestricted.as_array().map(Vec::len), Some(3));
+
+    {
+        let db = Arc::clone(&db);
+        run_blocking(move || {
+            let _ = db.exec(&format!("DROP TABLE IF EXISTS {table}"), &[]);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn exec_scoped_updates_only_rows_in_caller_scope() {
+    let db = script_db().await;
+    let table = format!("script_db_scoped_exec_{}", next_id().as_i64());
+    let created = {
+        let db = Arc::clone(&db);
+        let table = table.clone();
+        run_blocking(move || {
+            db.exec(
+                &format!(
+                    "CREATE TABLE {table} (id bigint PRIMARY KEY, created_dept_id bigint NOT NULL, created_by bigint NOT NULL, name text NOT NULL)"
+                ),
+                &[],
+            )
+        })
+        .await
+    };
+    created.expect("create scoped table");
+    let inserted = {
+        let db = Arc::clone(&db);
+        let table = table.clone();
+        run_blocking(move || {
+            db.exec(
+                &format!(
+                    "INSERT INTO {table} (id, created_dept_id, created_by, name) VALUES (1, 10, 7, 'mine'), (2, 11, 8, 'dept'), (3, 12, 9, 'other')"
+                ),
+                &[],
+            )
+        })
+        .await
+    };
+    inserted.expect("insert scoped rows");
+
+    let target = ScriptScopeTarget {
+        dept: "created_dept_id".to_owned(),
+        owner: "created_by".to_owned(),
+    };
+    let affected = {
+        let db = Arc::clone(&db);
+        let sql = format!("UPDATE {table} SET name = $1 WHERE id > $2");
+        let target = target.clone();
+        run_blocking(move || {
+            db.exec_scoped(
+                &sql,
+                &[json!("renamed"), json!(0)],
+                &target,
+                &ScriptDataScope::new(
+                    false,
+                    vec![SnowflakeId::from_raw(11)],
+                    Some(SnowflakeId::from_raw(7)),
+                ),
+            )
+        })
+        .await
+    }
+    .expect("scoped exec succeeds");
+    assert_eq!(affected, 2, "只更新本人或可见部门的行");
+
+    let rows = {
+        let db = Arc::clone(&db);
+        let sql = format!("SELECT id, name FROM {table} ORDER BY id");
+        run_blocking(move || db.query(&sql, &[])).await
+    }
+    .expect("read rows after scoped update");
+    assert_eq!(rows[0]["name"], json!("renamed"));
+    assert_eq!(rows[1]["name"], json!("renamed"));
+    assert_eq!(rows[2]["name"], json!("other"));
+
+    {
+        let db = Arc::clone(&db);
+        run_blocking(move || {
+            let _ = db.exec(&format!("DROP TABLE IF EXISTS {table}"), &[]);
+        })
+        .await;
+    }
 }
 
 #[tokio::test]

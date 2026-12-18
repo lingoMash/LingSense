@@ -6,7 +6,8 @@ use std::sync::Mutex;
 
 use lingsense_core::id::SnowflakeId;
 use lingsense_core::kv::{KvError, KvStore};
-use lingsense_core::script_db::{ScriptDb, ScriptDbError, ScriptSqlBatch};
+use lingsense_core::script_context::ScriptDataScope;
+use lingsense_core::script_db::{ScriptDb, ScriptDbError, ScriptScopeTarget, ScriptSqlBatch};
 use serde_json::Value;
 
 /// 内存 KV。
@@ -80,12 +81,17 @@ impl KvStore for MemoryKv {
     }
 }
 
+/// 一条带数据范围的调用记录：SQL、参数、范围目标与范围。
+pub type ScopedDbCall = (String, Vec<Value>, ScriptScopeTarget, ScriptDataScope);
+
 /// 内存脚本数据库：记录装载期 SQL 批次与运行期查询/写入调用。
 #[derive(Default)]
 pub struct MemoryDb {
     applied: Mutex<Vec<Vec<ScriptSqlBatch>>>,
     queries: Mutex<Vec<(String, Vec<Value>)>>,
+    scoped_queries: Mutex<Vec<ScopedDbCall>>,
     execs: Mutex<Vec<(String, Vec<Value>)>>,
+    scoped_execs: Mutex<Vec<ScopedDbCall>>,
     failure: Mutex<Option<String>>,
 }
 
@@ -100,9 +106,19 @@ impl MemoryDb {
         self.queries.lock().expect("memory db lock").clone()
     }
 
+    /// 记录到的带数据范围查询调用（SQL、参数、范围目标与范围）。
+    pub fn scoped_queries(&self) -> Vec<ScopedDbCall> {
+        self.scoped_queries.lock().expect("memory db lock").clone()
+    }
+
     /// 记录到的写入调用（SQL 与参数）。
     pub fn execs(&self) -> Vec<(String, Vec<Value>)> {
         self.execs.lock().expect("memory db lock").clone()
+    }
+
+    /// 记录到的带数据范围写入调用（SQL、参数、范围目标与范围）。
+    pub fn scoped_execs(&self) -> Vec<ScopedDbCall> {
+        self.scoped_execs.lock().expect("memory db lock").clone()
     }
 
     /// 设置或清除下一次装载期执行返回的失败说明。
@@ -133,11 +149,45 @@ impl ScriptDb for MemoryDb {
         ]))
     }
 
+    fn query_scoped(
+        &self,
+        sql: &str,
+        params: &[Value],
+        target: &ScriptScopeTarget,
+        scope: &ScriptDataScope,
+    ) -> Result<Value, ScriptDbError> {
+        self.scoped_queries.lock().expect("memory db lock").push((
+            sql.to_owned(),
+            params.to_vec(),
+            target.clone(),
+            scope.clone(),
+        ));
+        Ok(serde_json::json!([
+            { "sql": sql, "params": params }
+        ]))
+    }
+
     fn exec(&self, sql: &str, params: &[Value]) -> Result<u64, ScriptDbError> {
         self.execs
             .lock()
             .expect("memory db lock")
             .push((sql.to_owned(), params.to_vec()));
+        Ok(3)
+    }
+
+    fn exec_scoped(
+        &self,
+        sql: &str,
+        params: &[Value],
+        target: &ScriptScopeTarget,
+        scope: &ScriptDataScope,
+    ) -> Result<u64, ScriptDbError> {
+        self.scoped_execs.lock().expect("memory db lock").push((
+            sql.to_owned(),
+            params.to_vec(),
+            target.clone(),
+            scope.clone(),
+        ));
         Ok(3)
     }
 }

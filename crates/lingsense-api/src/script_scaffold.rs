@@ -732,7 +732,8 @@ mod tests {
     use std::sync::{Arc, OnceLock};
 
     use lingsense_core::id::IdGenerator;
-    use lingsense_core::script_db::{ScriptDb, ScriptDbError, ScriptSqlBatch};
+    use lingsense_core::script_context::ScriptDataScope;
+    use lingsense_core::script_db::{ScriptDb, ScriptDbError, ScriptScopeTarget, ScriptSqlBatch};
     use lingsense_rhai::{InvocationChannel, ScriptLimits, ScriptRuntime, ScriptRuntimeConfig};
     use serde_json::Value;
 
@@ -1046,7 +1047,27 @@ mod tests {
             Ok(Value::Array(Vec::new()))
         }
 
+        fn query_scoped(
+            &self,
+            _sql: &str,
+            _params: &[Value],
+            _target: &ScriptScopeTarget,
+            _scope: &ScriptDataScope,
+        ) -> Result<Value, ScriptDbError> {
+            Ok(Value::Array(Vec::new()))
+        }
+
         fn exec(&self, _sql: &str, _params: &[Value]) -> Result<u64, ScriptDbError> {
+            Ok(0)
+        }
+
+        fn exec_scoped(
+            &self,
+            _sql: &str,
+            _params: &[Value],
+            _target: &ScriptScopeTarget,
+            _scope: &ScriptDataScope,
+        ) -> Result<u64, ScriptDbError> {
             Ok(0)
         }
     }

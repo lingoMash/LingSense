@@ -29,7 +29,8 @@ use crate::query::{ApiQuery, ListQuery};
 use crate::request_id::RequestId;
 use crate::script_publish::withdraw_script_package;
 use crate::scripts::{
-    reload_runtime, run_schema_entry, schema_error, schema_page_permissions, script_error,
+    reload_runtime, run_schema_entry, schema_error, schema_page_permissions, script_caller,
+    script_error,
 };
 
 /// 脚本功能页面路由。
@@ -298,9 +299,15 @@ pub async fn create(
     )?;
 
     let runtime = state.scripts.current();
-    let run = run_schema_entry(&runtime, &payload.script_id, &payload.entry, json!({}))
-        .await
-        .map_err(|error| schema_error(&request_id, locale, error))?;
+    let run = run_schema_entry(
+        &runtime,
+        &payload.script_id,
+        &payload.entry,
+        json!({}),
+        script_caller(&principal),
+    )
+    .await
+    .map_err(|error| schema_error(&request_id, locale, error))?;
     let permissions = page_permissions(&runtime, &payload.script_id, &run.schema);
     publish_page_script_package(
         &state,
@@ -402,9 +409,15 @@ pub async fn update(
     )?;
 
     let runtime = state.scripts.current();
-    let run = run_schema_entry(&runtime, &current.page.script_id, &payload.entry, json!({}))
-        .await
-        .map_err(|error| schema_error(&request_id, locale, error))?;
+    let run = run_schema_entry(
+        &runtime,
+        &current.page.script_id,
+        &payload.entry,
+        json!({}),
+        script_caller(&principal),
+    )
+    .await
+    .map_err(|error| schema_error(&request_id, locale, error))?;
     let permissions = page_permissions(&runtime, &current.page.script_id, &run.schema);
     publish_page_script_package(
         &state,

@@ -10,7 +10,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
-use lingsense_core::script_db::ScriptDb;
+use lingsense_core::script_context::{ScriptCaller, ScriptDataScope};
+use lingsense_core::script_db::{ScriptDb, ScriptScopeTarget};
 use rhai::{Dynamic, Engine, EvalAltResult, Position, Scope};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -192,6 +193,7 @@ struct Frame {
 
 struct ActiveInvocation {
     channel: InvocationChannel,
+    caller: Option<ScriptCaller>,
     deadline: Instant,
     timeout_ms: u64,
     max_log_lines: usize,
@@ -210,12 +212,14 @@ pub(crate) struct InvocationGuard;
 
 pub(crate) fn begin_invocation(
     channel: InvocationChannel,
+    caller: Option<ScriptCaller>,
     timeout_ms: u64,
     max_log_lines: usize,
 ) -> InvocationGuard {
     ACTIVE.with(|cell| {
         *cell.borrow_mut() = Some(ActiveInvocation {
             channel,
+            caller,
             deadline: Instant::now() + Duration::from_millis(timeout_ms),
             timeout_ms,
             max_log_lines,
@@ -548,6 +552,51 @@ fn register_db_api(engine: &mut Engine, env: Arc<HostEnv>) {
             run_exec(&exec_params_env, sql, &params)
         },
     );
+
+    let query_scoped_env = Arc::clone(&env);
+    engine.register_fn(
+        "query_scoped",
+        move |_api: &mut DbApi,
+              target: Dynamic,
+              sql: &str,
+              params: Dynamic|
+              -> Result<Dynamic, Box<EvalAltResult>> {
+            let params = parse_db_params(params)?;
+            run_query_scoped(&query_scoped_env, &target, sql, &params)
+        },
+    );
+
+    let query_scoped_plain_env = Arc::clone(&env);
+    engine.register_fn(
+        "query_scoped",
+        move |_api: &mut DbApi,
+              target: Dynamic,
+              sql: &str|
+              -> Result<Dynamic, Box<EvalAltResult>> {
+            run_query_scoped(&query_scoped_plain_env, &target, sql, &[])
+        },
+    );
+
+    let exec_scoped_env = Arc::clone(&env);
+    engine.register_fn(
+        "exec_scoped",
+        move |_api: &mut DbApi,
+              target: Dynamic,
+              sql: &str,
+              params: Dynamic|
+              -> Result<i64, Box<EvalAltResult>> {
+            let params = parse_db_params(params)?;
+            run_exec_scoped(&exec_scoped_env, &target, sql, &params)
+        },
+    );
+
+    let exec_scoped_plain_env = Arc::clone(&env);
+    engine.register_fn(
+        "exec_scoped",
+        move |_api: &mut DbApi, target: Dynamic, sql: &str| -> Result<i64, Box<EvalAltResult>> {
+            run_exec_scoped(&exec_scoped_plain_env, &target, sql, &[])
+        },
+    );
 }
 
 fn run_query(env: &HostEnv, sql: &str, params: &[Value]) -> Result<Dynamic, Box<EvalAltResult>> {
@@ -557,9 +606,16 @@ fn run_query(env: &HostEnv, sql: &str, params: &[Value]) -> Result<Dynamic, Box<
         .db
         .as_ref()
         .ok_or_else(|| runtime_error("database is not configured"))?;
-    let result = db
-        .query(sql, params)
-        .map_err(|error| runtime_error(format!("db.query failed: {}", error.message)))?;
+    // 受限数据范围下裸查询按公共数据权限列自动拦截；全量范围或系统装配不附加行级条件。
+    let result = if let Some(scope) = restricted_data_scope() {
+        validate_scoped_sql(sql)?;
+        let target = default_scope_target();
+        db.query_scoped(sql, params, &target, &scope)
+            .map_err(|error| runtime_error(format!("db.query failed: {}", error.message)))?
+    } else {
+        db.query(sql, params)
+            .map_err(|error| runtime_error(format!("db.query failed: {}", error.message)))?
+    };
     json_to_dynamic(result)
 }
 
@@ -570,9 +626,16 @@ fn run_exec(env: &HostEnv, sql: &str, params: &[Value]) -> Result<i64, Box<EvalA
         .db
         .as_ref()
         .ok_or_else(|| runtime_error("database is not configured"))?;
-    let affected = db
-        .exec(sql, params)
-        .map_err(|error| runtime_error(format!("db.exec failed: {}", error.message)))?;
+    // 受限数据范围下裸写入按公共数据权限列自动拦截；仅支持带 WHERE 的 UPDATE / DELETE。
+    let affected = if let Some(scope) = restricted_data_scope() {
+        validate_scoped_sql(sql)?;
+        let target = default_scope_target();
+        db.exec_scoped(sql, params, &target, &scope)
+            .map_err(|error| runtime_error(format!("db.exec failed: {}", error.message)))?
+    } else {
+        db.exec(sql, params)
+            .map_err(|error| runtime_error(format!("db.exec failed: {}", error.message)))?
+    };
     i64::try_from(affected).map_err(|_| runtime_error("db.exec affected row count exceeds i64"))
 }
 
@@ -591,6 +654,163 @@ fn ensure_db_permission(unit: &ScriptUnit) -> Result<(), Box<EvalAltResult>> {
             "script `{}` did not declare the `db` permission",
             unit.manifest.id
         )));
+    }
+    Ok(())
+}
+
+/// 执行带行级数据范围的查询：范围参数取自当前调用上下文，脚本不可修改。
+fn run_query_scoped(
+    env: &HostEnv,
+    target: &Dynamic,
+    sql: &str,
+    params: &[Value],
+) -> Result<Dynamic, Box<EvalAltResult>> {
+    let unit = require_unit()?;
+    ensure_db_permission(&unit)?;
+    let db = env
+        .db
+        .as_ref()
+        .ok_or_else(|| runtime_error("database is not configured"))?;
+    let target = parse_scope_target(target)?;
+    validate_scoped_sql(sql)?;
+    let scope = current_data_scope().ok_or_else(|| {
+        runtime_error(format!(
+            "script `{}` db.query_scoped requires the caller data scope",
+            unit.manifest.id
+        ))
+    })?;
+    let result = db
+        .query_scoped(sql, params, &target, &scope)
+        .map_err(|error| runtime_error(format!("db.query_scoped failed: {}", error.message)))?;
+    json_to_dynamic(result)
+}
+
+/// 执行带行级数据范围的写入：范围参数取自当前调用上下文，脚本不可修改。
+fn run_exec_scoped(
+    env: &HostEnv,
+    target: &Dynamic,
+    sql: &str,
+    params: &[Value],
+) -> Result<i64, Box<EvalAltResult>> {
+    let unit = require_unit()?;
+    ensure_db_permission(&unit)?;
+    let db = env
+        .db
+        .as_ref()
+        .ok_or_else(|| runtime_error("database is not configured"))?;
+    let target = parse_scope_target(target)?;
+    validate_scoped_sql(sql)?;
+    let scope = current_data_scope().ok_or_else(|| {
+        runtime_error(format!(
+            "script `{}` db.exec_scoped requires the caller data scope",
+            unit.manifest.id
+        ))
+    })?;
+    let affected = db
+        .exec_scoped(sql, params, &target, &scope)
+        .map_err(|error| runtime_error(format!("db.exec_scoped failed: {}", error.message)))?;
+    i64::try_from(affected)
+        .map_err(|_| runtime_error("db.exec_scoped affected row count exceeds i64"))
+}
+
+/// 当前调用的调用者上下文；系统装配与无调用者的直接调用返回 `None`。
+fn current_caller() -> Option<ScriptCaller> {
+    with_active(|state| state.caller.clone()).flatten()
+}
+
+/// 当前调用的调用者数据范围；系统装配与无调用者的直接调用返回 `None`。
+fn current_data_scope() -> Option<ScriptDataScope> {
+    current_caller().map(|caller| caller.data_scope)
+}
+
+/// 当前调用的受限数据范围：无调用者或全量范围时不附加行级条件。
+fn restricted_data_scope() -> Option<ScriptDataScope> {
+    current_data_scope().filter(|scope| !scope.all)
+}
+
+/// 脚本业务表的默认数据范围列：公共数据权限字段 `created_dept_id` / `created_by`。
+fn default_scope_target() -> ScriptScopeTarget {
+    ScriptScopeTarget {
+        dept: "created_dept_id".to_owned(),
+        owner: "created_by".to_owned(),
+    }
+}
+
+/// 解析并校验范围查询目标：只接受 `#{ dept: "...", owner: "..." }`。
+fn parse_scope_target(input: &Dynamic) -> Result<ScriptScopeTarget, Box<EvalAltResult>> {
+    let value = serde_json::to_value(input)
+        .map_err(|error| runtime_error(format!("db scope target is invalid: {error}")))?;
+    let target: ScriptScopeTarget = serde_json::from_value(value).map_err(|error| {
+        runtime_error(format!(
+            "db scope target must be `#{{ dept: \"created_dept_id\", owner: \"created_by\" }}`: {error}"
+        ))
+    })?;
+    validate_scope_column(&target.dept, "dept")?;
+    validate_scope_column(&target.owner, "owner")?;
+    Ok(target)
+}
+
+/// 校验范围列名：单列或 `表别名.列名`，只允许小写 SQL 标识符。
+fn validate_scope_column(name: &str, field: &str) -> Result<(), Box<EvalAltResult>> {
+    let segments: Vec<&str> = name.split('.').collect();
+    let valid = (1..=2).contains(&segments.len())
+        && segments.iter().all(|segment| {
+            let mut chars = segment.chars();
+            let first = chars.next();
+            matches!(first, Some(ch) if ch.is_ascii_lowercase() || ch == '_')
+                && segment.len() <= 63
+                && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+        });
+    if !valid {
+        return Err(runtime_error(format!(
+            "scope `{field}` must be a plain column name like `created_dept_id` or `a.created_dept_id`"
+        )));
+    }
+    Ok(())
+}
+
+/// 校验带范围查询的 SQL：单条语句且不含注释，避免宿主追加的范围条件被注释或分号截断。
+fn validate_scoped_sql(sql: &str) -> Result<(), Box<EvalAltResult>> {
+    if sql.trim().is_empty() {
+        return Err(runtime_error("scoped db sql must not be empty"));
+    }
+    let bytes = sql.as_bytes();
+    let mut index = 0;
+    let mut in_string = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if in_string {
+            if byte == b'\'' {
+                if bytes.get(index + 1) == Some(&b'\'') {
+                    index += 2;
+                    continue;
+                }
+                in_string = false;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'\'' => in_string = true,
+            b';' => {
+                return Err(runtime_error(
+                    "scoped db sql must be a single statement without `;`",
+                ));
+            }
+            b'-' if bytes.get(index + 1) == Some(&b'-') => {
+                return Err(runtime_error("scoped db sql must not contain SQL comments"));
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                return Err(runtime_error("scoped db sql must not contain SQL comments"));
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    if in_string {
+        return Err(runtime_error(
+            "scoped db sql has an unterminated string literal",
+        ));
     }
     Ok(())
 }
@@ -670,9 +890,30 @@ fn call_script(
             "script `{target}` is a system script and cannot be called"
         )));
     }
+    // 工具相互调用同样受当前调用者的角色授权约束：目标脚本工具码与入口按钮权限都必须在授权快照内。
+    let current = current_caller().ok_or_else(|| {
+        runtime_error(format!(
+            "script `{}` script.invoke requires an authenticated caller",
+            caller.manifest.id
+        ))
+    })?;
+    if !current.has_permission(target) {
+        return Err(runtime_error(format!(
+            "script `{}` is not authorized to invoke `{target}`: missing permission `{target}`",
+            caller.manifest.id
+        )));
+    }
     if !target_unit.manifest.entries().contains(&entry) {
         return Err(runtime_error(format!(
             "script `{target}` does not export entry `{entry}`"
+        )));
+    }
+    if let Some(permission) = target_unit.manifest.entry_permissions.get(entry)
+        && !current.has_permission(&permission.code)
+    {
+        return Err(runtime_error(format!(
+            "script `{}` is not authorized to invoke `{target}.{entry}`: missing permission `{}`",
+            caller.manifest.id, permission.code
         )));
     }
 
@@ -828,7 +1069,7 @@ pub(crate) fn execute_unit(
     enter(unit, env)?;
 
     let outcome = (|| -> Result<Value, ScriptError> {
-        let (channel, deadline_ms, timeout_ms) = with_active(|state| {
+        let (channel, deadline_ms, timeout_ms, user) = with_active(|state| {
             (
                 state.channel,
                 state
@@ -836,9 +1077,19 @@ pub(crate) fn execute_unit(
                     .saturating_duration_since(Instant::now())
                     .as_millis() as u64,
                 state.timeout_ms,
+                state
+                    .caller
+                    .as_ref()
+                    .map(caller_json)
+                    .unwrap_or(Value::Null),
             )
         })
-        .unwrap_or((InvocationChannel::System, 0, env.limits.timeout_ms));
+        .unwrap_or((
+            InvocationChannel::System,
+            0,
+            env.limits.timeout_ms,
+            Value::Null,
+        ));
 
         let ctx = json!({
             "channel": channel.as_str(),
@@ -848,6 +1099,7 @@ pub(crate) fn execute_unit(
             "workspace_id": env.workspace_id.to_string(),
             "deadline_ms": deadline_ms,
             "server_time_ms": now_ms(),
+            "user": user,
         });
         let ctx = rhai::serde::to_dynamic(ctx).map_err(|error| ScriptError::Runtime {
             script: script_id.clone(),
@@ -886,6 +1138,20 @@ pub(crate) fn execute_unit(
 
     leave();
     outcome
+}
+
+/// 把调用者上下文转换为 `ctx.user`：ID 以字符串输出，数据范围为只读快照。
+fn caller_json(caller: &ScriptCaller) -> Value {
+    let scope = &caller.data_scope;
+    json!({
+        "id": caller.user_id.map(|id| id.to_string()),
+        "dept_id": caller.dept_id.map(|id| id.to_string()),
+        "data_scope": {
+            "all": scope.all,
+            "dept_ids": scope.dept_ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+            "self_id": scope.self_id.map(|id| id.to_string()),
+        },
+    })
 }
 
 fn enter(unit: &Arc<ScriptUnit>, env: &HostEnv) -> Result<(), ScriptError> {
