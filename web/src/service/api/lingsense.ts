@@ -453,9 +453,13 @@ export function reloadScripts() {
   return request.Post<Service.ResponseResult<ScriptListResponse>>('/api/v1/scripts/reload', {})
 }
 
-/** 删除未上线的功能脚本包并重载运行时。 */
+/** 删除未上线的功能脚本包并重载运行时；失败时不自动提示，由调用方按 `details.reason` 给出具体原因。 */
 export function deleteScript(id: string) {
-  return request.Delete<Service.ResponseResult<{ ok: boolean, scriptId: string }>>(`/api/v1/scripts/${encodeURIComponent(id)}`)
+  return request.Delete<Service.ResponseResult<{ ok: boolean, scriptId: string }>>(
+    `/api/v1/scripts/${encodeURIComponent(id)}`,
+    undefined,
+    { meta: { silent: true } },
+  )
 }
 
 /** 生成脚本包脚手架并写入脚本目录（后端写入后自动重载）。 */

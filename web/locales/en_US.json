@@ -430,6 +430,8 @@
       "deleteScript": "Delete function",
       "deleteScriptConfirm": "Delete function \"{name}\"? The script package will be removed and the runtime reloaded; this cannot be undone.",
       "deleteScriptDisabledOnline": "Function is online; take it offline before deleting",
+      "deleteScriptDisabledRequired": "Required by {scripts}; remove the dependency before deleting",
+      "deleteScriptFailedRequired": "Function \"{name}\" is required by {scripts}; remove the dependency before deleting",
       "deleteScriptSuccess": "Function \"{name}\" deleted",
       "entries": "Entries",
       "reload": "Reload scripts",

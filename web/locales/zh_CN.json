@@ -488,6 +488,8 @@
       "deleteScript": "删除功能",
       "deleteScriptConfirm": "确认删除功能「{name}」？将删除脚本包并重载运行时，此操作不可恢复。",
       "deleteScriptDisabledOnline": "功能已上线，需先下线后才能删除",
+      "deleteScriptDisabledRequired": "被脚本 {scripts} 依赖，需先解除依赖后才能删除",
+      "deleteScriptFailedRequired": "功能「{name}」被脚本 {scripts} 依赖，需先解除依赖后才能删除",
       "deleteScriptSuccess": "功能「{name}」已删除",
       "entries": "入口",
       "reload": "重载脚本",

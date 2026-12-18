@@ -94,7 +94,7 @@ export function createAlovaInstance(alovaConfig: Service.AlovaConfig) {
           catch (error) {
             return decryptionFailed(error)
           }
-          const error = await handleResponseError(response, body)
+          const error = await handleResponseError(response, body, method.meta?.silent === true)
           return handleServiceResult({ ...error }, false)
         }
 

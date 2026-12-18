@@ -77,12 +77,13 @@ export function unwrapSuccess(body: any): { data: any, requestId?: string } {
  * 后端 503（`/readyz` 核心依赖不可用）同样带就绪详情，因此把响应体一并返回给调用方。
  * `body` 由调用方在已完成解密 / 读取时传入，避免重复消费响应流。
  */
-export async function handleResponseError(response: Response, body?: any): Promise<Service.RequestError> {
+export async function handleResponseError(response: Response, body?: any, silent = false): Promise<Service.RequestError> {
   const payload = body === undefined ? await response.json().catch(() => null) : body
   const error = toRequestError(response.status, payload)
   if (response.status === 401 && handleUnauthorized(payload?.error_code))
     return error
-  showError(error)
+  if (!silent)
+    showError(error)
   return error
 }
 

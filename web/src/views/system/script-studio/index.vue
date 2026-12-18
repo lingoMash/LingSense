@@ -525,6 +525,40 @@ function isScriptOnline(scriptId: string) {
   return onlineScriptIds.value.includes(scriptId)
 }
 
+function scriptDependents(scriptId: string) {
+  return scripts.value
+    .filter(item => item.id !== scriptId && item.requires.includes(scriptId))
+    .map(item => item.id)
+}
+
+function deleteScriptDisabledReason(script: ScriptInfo) {
+  if (isScriptOnline(script.id))
+    return t('system.studio.deleteScriptDisabledOnline')
+  const dependents = scriptDependents(script.id)
+  if (dependents.length)
+    return t('system.studio.deleteScriptDisabledRequired', { scripts: dependents.join(', ') })
+  return ''
+}
+
+/** 删除被拒时按后端 `details.reason` 给出可操作提示，避免只显示通用「状态冲突」。 */
+function deleteScriptErrorMessage(script: ScriptInfo, result: Service.ResponseResult<unknown>) {
+  const details = result.data && typeof result.data === 'object'
+    ? (result.data as { details?: { reason?: unknown, requiredBy?: unknown } }).details
+    : undefined
+  if (details?.reason === 'script_required_by') {
+    const requiredBy = typeof details.requiredBy === 'string'
+      ? details.requiredBy
+      : scriptDependents(script.id).join(', ')
+    return t('system.studio.deleteScriptFailedRequired', {
+      name: script.name,
+      scripts: requiredBy || '-',
+    })
+  }
+  if (details?.reason === 'script_online')
+    return t('system.studio.deleteScriptDisabledOnline')
+  return result.message || t('http.defaultTip')
+}
+
 function parentName(parentId?: string | null) {
   if (!parentId)
     return '-'
@@ -656,7 +690,7 @@ async function toggleStatus(page: ScriptPageRecord) {
 }
 
 function confirmDeleteScript(script: ScriptInfo) {
-  if (isScriptOnline(script.id))
+  if (deleteScriptDisabledReason(script))
     return
   window.$dialog?.warning({
     title: t('system.studio.deleteScript'),
@@ -665,8 +699,10 @@ function confirmDeleteScript(script: ScriptInfo) {
     negativeText: t('system.studio.publishDialog.cancel'),
     onPositiveClick: async () => {
       const result = await deleteScript(script.id)
-      if (!result.isSuccess)
+      if (!result.isSuccess) {
+        window.$message?.error(deleteScriptErrorMessage(script, result))
         return
+      }
       window.$message?.success(t('system.studio.deleteScriptSuccess', { name: script.name }))
       void Promise.all([loadScripts(), loadOnlineScripts()])
     },
@@ -903,7 +939,7 @@ function logTagType(level: ScriptLog['level']) {
                 <span class="script-name">{{ script.name }}</span>
                 <span class="script-code">{{ script.id }} · v{{ script.version }}</span>
               </span>
-              <n-tooltip :disabled="!isScriptOnline(script.id)">
+              <n-tooltip :disabled="!deleteScriptDisabledReason(script)">
                 <template #trigger>
                   <NButton
                     v-permission="'sys_package_publish'"
@@ -912,13 +948,13 @@ function logTagType(level: ScriptLog['level']) {
                     type="error"
                     size="small"
                     :aria-label="t('system.studio.deleteScript')"
-                    :disabled="isScriptOnline(script.id)"
+                    :disabled="Boolean(deleteScriptDisabledReason(script))"
                     @click.stop="confirmDeleteScript(script)"
                   >
                     <icon-park-outline-delete />
                   </NButton>
                 </template>
-                {{ t('system.studio.deleteScriptDisabledOnline') }}
+                {{ deleteScriptDisabledReason(script) }}
               </n-tooltip>
             </div>
             <n-empty
