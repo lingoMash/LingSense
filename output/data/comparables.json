@@ -1,0 +1,125 @@
+{
+  "generated_at": "2026-12-17",
+  "subject": {
+    "name": "LingSense",
+    "workspace": "d:/ai_pro/rust/LingoMesh/LingSense",
+    "version": "0.1.0",
+    "license": "Apache-2.0",
+    "public_release": false,
+    "evidence_date": "2026-12-17",
+    "rust_lines": 37172,
+    "rust_crates": 12,
+    "web_lines": 5250,
+    "web_files": 137,
+    "commits": 15,
+    "first_commit": "2026-12-12",
+    "builtin_tools": 23,
+    "data_scope_modes": 5
+  },
+  "comparables": [
+    {
+      "name": "Dify",
+      "group": "通用 LLM / Agent 应用构建平台",
+      "build": "可视化画布与工作流",
+      "governance": "企业版含 SSO、多工作空间、高级安全与治理（官方定价页）",
+      "license_deploy": "社区版自托管免费；企业版商业许可、定制报价",
+      "signal": "GitHub 约 14.2 万 stars（2026-05，EveryDev.ai 引 GitHub 数据）；2025-06-05 突破 10 万 stars（Dify 官方博客）",
+      "implication": "AI 应用搭建的心智锚点；治理能力向上走，但非组织级数据范围模型"
+    },
+    {
+      "name": "FastGPT",
+      "group": "通用 LLM / Agent 应用构建平台",
+      "build": "可视化工作流 + RAG 知识库",
+      "governance": "支持 SSO 与 RBAC；商业版企业私有化",
+      "license_deploy": "社区版开源 + 商业私有化 + 云服务",
+      "signal": "GitHub 29,348 stars（2026-08-13，PR Newswire）；官网称 80 万平台用户、1,000+ 私有化部署案例（官网未标日期）",
+      "implication": "国内私有化最直接竞争者；需以脚本化扩展与组织权限模型区分"
+    },
+    {
+      "name": "Coze（扣子）",
+      "group": "通用 LLM / Agent 应用构建平台",
+      "build": "画布 + 自然语言",
+      "governance": "以云侧企业治理为主",
+      "license_deploy": "公有云订阅；2025-07-26 开源 Coze Studio / Coze Loop（Apache-2.0）；企业标准版/旗舰版 2026-11-30 起停售新客、2027-12-31 全面下线",
+      "signal": "2025 年中国智能体开发平台公有云市场份额 19.3%，排名第一（36氪援引市场统计）",
+      "implication": "独立搭建平台退场样本：浅层需求被通用助手吸走，深层需求转向自建"
+    },
+    {
+      "name": "n8n",
+      "group": "工作流自动化平台",
+      "build": "节点画布 + 自定义代码",
+      "governance": "企业版含 SSO、RBAC、Git 环境",
+      "license_deploy": "可持续使用许可（source-available）；自托管 / 云托管",
+      "signal": "估值 $5.2B（2026-05，n8n 官网）；SAP 战略投资并嵌入 SAP Joule Studio；2025-10 Series C $180M @ $2.5B（PitchBook）",
+      "implication": "证明嵌入大厂工作流生态是独立自动化平台的重要出路"
+    },
+    {
+      "name": "Retool",
+      "group": "内部工具搭建平台",
+      "build": "可视化搭建 + AppGen / Agents",
+      "governance": "企业版含 SSO、审计日志、本地部署选项（Sacra）",
+      "license_deploy": "商业 SaaS 订阅为主；Agents 按小时计价",
+      "signal": "Sacra 估算约 $120M ARR（2025-10），2024 年末约 $90M；2025-04 推出 AppGen、2025-05 推出 Agents",
+      "implication": "内部工具品类商业化标杆；LingSense 以私有化与脚本原生错位"
+    },
+    {
+      "name": "ToolJet",
+      "group": "内部工具搭建平台",
+      "build": "AI-native 内部工具搭建器",
+      "governance": "公开检索未取得细项（N/A）",
+      "license_deploy": "开源 + 商业",
+      "signal": "公开新闻稿披露约 $7M 融资（含 M12、Nexus Venture Partners）",
+      "implication": "海外同品类在 AI 化转型，非中国私有化市场直接对手"
+    },
+    {
+      "name": "若依 RuoYi / 芋道 ruoyi-vue-pro",
+      "group": "国产后台脚手架",
+      "build": "代码生成 / 手写业务代码",
+      "governance": "RBAC、数据权限、多租户、Flowable 工作流等（仓库 README）",
+      "license_deploy": "MIT，全量免费；基于 Spring Boot 生态",
+      "signal": "RuoYi-Vue 在 Gitee 约 4.26 万 stars、3.35 万 forks（Gitee 公开收藏页，未标日期）；芋道宣称 MIT、无商业版",
+      "implication": "国内后台底座默认选项；强在免费与生态，弱在受控扩展与 Agent 工具治理"
+    },
+    {
+      "name": "JeecgBoot",
+      "group": "国产后台脚手架",
+      "build": "代码生成器 + 低代码",
+      "governance": "传统后台权限为主",
+      "license_deploy": "Apache-2.0；Spring Boot 生态",
+      "signal": "约 41k stars（2024-09 公开资料快照，时效较早）",
+      "implication": "与若依同属代码生成替代路径"
+    },
+    {
+      "name": "LingSense",
+      "group": "受治理的扩展底座（空白位）",
+      "build": "Rhai 脚本包（manifest + main.rhai + schema.sql）声明式扩展",
+      "governance": "RBAC + 5 种数据范围 + 审计 + 可选 SM2/SM3/SM4；页面 / API / 脚本入口 / Agent 工具共用权限码；23 个内置工具复用同一 HTTP 处理链",
+      "license_deploy": "Apache-2.0（仓库声明）；私有化自托管；尚未公开发布（无 git remote）",
+      "signal": "v0.1.0；约 3.7 万行 Rust / 12 crates；137 个前端文件；15 次提交（2026-12-12 至 2026-12-17）",
+      "implication": "差异化资产已落地；短板是生态冷启动与 Agent 运行时完成度"
+    }
+  ],
+  "sources": [
+    "https://36kr.com/p/3993945763314432",
+    "http://news.cnr.cn/local/dftj/20260922/t20260922_527821179.shtml",
+    "https://www.landray.com.cn/static-old/solution/mkdidaima/index.html",
+    "https://36kr.com/p/4062230230488961",
+    "https://view.inews.qq.com/a/20250728A02PSJ00",
+    "https://dify.ai/blog/100k-stars-on-github-thank-you-to-our-amazing-open-source-community",
+    "https://www.everydev.ai/tools/dify",
+    "https://dify.ai/zh/pricing/dify-enterprise",
+    "https://www.prnewswire.com/news-releases/security-and-data-residency-reviews-push-enterprise-ai-buyers-toward-self-hosted-platforms-and-fastgpt-publishes-its-terms-302851616.html",
+    "https://fastgpt.io/zh-hant",
+    "https://sacra.com/c/retool/",
+    "https://retool.com/blog/retool-automates-100-million-hours-of-work-launching-agents",
+    "https://n8n.io/press/",
+    "https://pitchbook.com/news/articles/ai-agent-startup-n8n-lands-2-5b-valuation-with-180m-series-c",
+    "https://blog.modelcontextprotocol.io/posts/enterprise-managed-auth/",
+    "https://www.practicallogix.com/the-2026-enterprise-mcp-reset-the-model-context-protocol-playbook",
+    "https://www.avaya.com/content/dam/aem-avaya-portal/en_us/documents/wp-mcp-status-report-mis16053en.pdf",
+    "https://www.ibm.com/think/insights/every-ai-agent-followed-rules-data-still-leaked",
+    "https://www.gov.cn/gongbao/2025/issue_12206/202508/content_7035425.html",
+    "http://www.caict.ac.cn/kxyj/qwfb/ztbg/202606/P020260625407843854872.pdf",
+    "https://github.com/YunaiV/ruoyi-vue-pro"
+  ]
+}
