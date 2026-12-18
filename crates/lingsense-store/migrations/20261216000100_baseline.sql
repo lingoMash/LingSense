@@ -1,6 +1,6 @@
 -- LingSense 数据库基线迁移。
 --
--- 合并 20261212000100 ~ 20261215000400 的全部增量迁移；表结构以合并时的当前数据库为基线。
+-- 合并 20261212000100 ~ 20261217000100 的全部增量迁移；表结构以合并时的当前数据库为基线。
 -- 固定 ID 约定：节点 1023、纪元后首个毫秒的保留序列段，避开运行时雪花 ID；
 -- 4190209 = (1023 << 12) | 1，与 WorkspaceScope::DEFAULT_WORKSPACE_ID 一致；
 -- 其它固定种子 ID 与 WorkspaceScope::bootstrap()、内置角色及内置菜单保持一致。
@@ -379,10 +379,10 @@ CREATE TABLE sys_files (
     CONSTRAINT sys_files_name_ctrl_check CHECK (original_name !~ '[[:cntrl:]]')
 );
 
-COMMENT ON TABLE sys_files IS '文件元数据；同工作区同 SHA-256 只保留一条记录';
-COMMENT ON COLUMN sys_files.hash IS '内容 SHA-256，小写十六进制';
-COMMENT ON COLUMN sys_files.content_type IS '首次上传声明的 MIME 类型';
-COMMENT ON COLUMN sys_files.original_name IS '首次上传的原始文件名，重复内容沿用该名称';
+COMMENT ON TABLE sys_files IS '文件元数据；同工作区同内容可有多条记录，按 hash 共享对象内容';
+COMMENT ON COLUMN sys_files.hash IS '内容 SHA-256，小写十六进制；同工作区同 hash 共享对象内容';
+COMMENT ON COLUMN sys_files.content_type IS '上传声明的 MIME 类型';
+COMMENT ON COLUMN sys_files.original_name IS '上传的原始文件名';
 COMMENT ON COLUMN sys_files.object_key IS '对象存储键：files/{workspace_id}/{hash 前两位}/{hash}';
 COMMENT ON COLUMN sys_files.created_by IS '上传者；用户删除后置空';
 
@@ -681,7 +681,7 @@ CREATE UNIQUE INDEX sys_parameters_key_key ON sys_parameters (workspace_id, key)
 CREATE UNIQUE INDEX sys_file_folders_sibling_name_key
     ON sys_file_folders (workspace_id, coalesce(parent_id, 0), lower(name));
 CREATE INDEX sys_file_folders_parent_idx ON sys_file_folders (workspace_id, parent_id);
-CREATE UNIQUE INDEX sys_files_hash_key ON sys_files (workspace_id, hash);
+CREATE INDEX sys_files_hash_idx ON sys_files (workspace_id, hash);
 CREATE INDEX sys_files_folder_idx ON sys_files (workspace_id, folder_id, created_at DESC);
 CREATE INDEX sys_files_name_idx ON sys_files (workspace_id, lower(original_name));
 
@@ -732,6 +732,7 @@ INSERT INTO sys_dict_types (id, workspace_id, code, name, status, is_system, rem
     (4191004, 4190209, 'sys_menu_type', '菜单类型', 'active', true, '目录 / 页面 / 按钮'),
     (4191005, 4190209, 'sys_data_scope', '数据范围', 'active', true, '角色数据范围'),
     (4191006, 4190209, 'sys_position_status', '岗位状态', 'active', true, '岗位启停状态'),
+    (4191007, 4190209, 'sys_db_column_type', '数据库列类型', 'active', true, '脚本工作台脚手架可选的 PostgreSQL 列类型'),
     (4191070, 4190209, 'asset_status', '资产领用状态', 'active', true, '待审核 / 已通过 / 已驳回');
 
 INSERT INTO sys_dict_items
@@ -757,7 +758,22 @@ VALUES
     (4191152, 4190209, 4191006, '停用', 'disabled', 'default', 20, 'active', true),
     (4191170, 4190209, 4191070, '待审核', 'pending', 'warning', 10, 'active', true),
     (4191171, 4190209, 4191070, '已通过', 'approved', 'success', 20, 'active', true),
-    (4191172, 4190209, 4191070, '已驳回', 'rejected', 'error', 30, 'active', true);
+    (4191172, 4190209, 4191070, '已驳回', 'rejected', 'error', 30, 'active', true),
+    (4191180, 4190209, 4191007, '自增长整数', 'bigserial', 'default', 10, 'active', true),
+    (4191181, 4190209, 4191007, '长整数', 'bigint', 'default', 20, 'active', true),
+    (4191182, 4190209, 4191007, '整数', 'integer', 'default', 30, 'active', true),
+    (4191183, 4190209, 4191007, '短整数', 'smallint', 'default', 40, 'active', true),
+    (4191184, 4190209, 4191007, '文本', 'text', 'default', 50, 'active', true),
+    (4191185, 4190209, 4191007, '短文本', 'varchar(64)', 'default', 60, 'active', true),
+    (4191186, 4190209, 4191007, '长文本', 'varchar(255)', 'default', 70, 'active', true),
+    (4191187, 4190209, 4191007, '布尔', 'boolean', 'default', 80, 'active', true),
+    (4191188, 4190209, 4191007, '十进制数', 'numeric(18,2)', 'default', 90, 'active', true),
+    (4191189, 4190209, 4191007, '浮点数', 'double precision', 'default', 100, 'active', true),
+    (4191190, 4190209, 4191007, '日期', 'date', 'default', 110, 'active', true),
+    (4191191, 4190209, 4191007, '时间戳', 'timestamptz', 'default', 120, 'active', true),
+    (4191192, 4190209, 4191007, 'JSON', 'jsonb', 'default', 130, 'active', true),
+    (4191193, 4190209, 4191007, 'UUID', 'uuid', 'default', 140, 'active', true),
+    (4191194, 4190209, 4191007, '二进制', 'bytea', 'default', 150, 'active', true);
 
 INSERT INTO sys_parameters
     (id, workspace_id, key, name, value, value_type, is_system, is_secret, remark)
