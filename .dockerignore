@@ -1,0 +1,15 @@
+# 后端镜像构建上下文裁剪：只保留编译与运行所需内容。
+.git
+.gitignore
+.env
+.env.*
+target
+web
+docs
+site
+assets
+output
+.run
+.scratch
+.screenshots
+.trae-html-share-packages

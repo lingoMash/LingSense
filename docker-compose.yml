@@ -1,0 +1,159 @@
+name: lingsense
+
+# LingSense 全栈部署编排：PostgreSQL / Redis / NATS(JetStream) / MinIO + 后端 + 前端（Nginx）。
+# 一键启动：docker compose up -d --build
+# 停止：docker compose down（加 -v 同时删除数据卷）
+# 所有变量都有可直接启动的默认值，可在同目录 .env 或 shell 环境变量中覆盖。
+# 内部地址均使用服务名，不读取本机开发 .env 中的 wslpc / localhost 配置。
+
+services:
+  postgres:
+    image: postgres:18.7
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-lemon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lemon}
+      POSTGRES_DB: ${POSTGRES_DB:-lingsense}
+    volumes:
+      # postgres 18 镜像的 PGDATA 为 /var/lib/postgresql/18/docker，卷挂在父目录。
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [lingsense]
+
+  redis:
+    image: redis:8.12.2
+    restart: unless-stopped
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-123123}", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a '${REDIS_PASSWORD:-123123}' ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [lingsense]
+
+  nats:
+    image: nats:2.15.3-alpine
+    restart: unless-stopped
+    # -m 8222 开启监控端口，供健康检查访问 /healthz。
+    command: ["-js", "-sd", "/data", "-m", "8222", "--user", "${NATS_USER:-lemon}", "--pass", "${NATS_PASSWORD:-lemon}"]
+    volumes:
+      - natsdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8222/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [lingsense]
+
+  minio:
+    # Docker Hub 已下架官方 minio/minio 镜像，改用社区维护、CLI 与 S3 API 兼容的 MinIO 分支镜像。
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-lemon}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-lingsense-dev-secret}
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [lingsense]
+
+  # 建私有桶；应用启动只做探活，不自动改桶策略。文件上传/下载均经后端转发，无需桶级 CORS。
+  minio-init:
+    # 与 minio 服务配套的社区维护 mc 客户端镜像（官方 minio/mc 已下架）。
+    image: pgsty/mc:RELEASE.2026-12-16T00-00-00Z
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-lemon}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-lingsense-dev-secret}
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD}; do sleep 1; done;
+      mc mb -p local/lingsense || true;
+      mc anonymous set none local/lingsense;
+      "
+    networks: [lingsense]
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    image: lingsense/backend:0.1.0
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      BIND_ADDR: 0.0.0.0:8088
+      # 仅采信 Nginx 容器网段的转发头，登录限流与登录日志据此取真实客户端地址。
+      TRUSTED_PROXIES: 127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      DATABASE_URL: postgres://${POSTGRES_USER:-lemon}:${POSTGRES_PASSWORD:-lemon}@postgres:5432/${POSTGRES_DB:-lingsense}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-123123}@redis:6379
+      NATS_URL: nats://${NATS_USER:-lemon}:${NATS_PASSWORD:-lemon}@nats:4222
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: lingsense
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-lemon}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-lingsense-dev-secret}
+      # 通信加密默认关闭；需要 SM2 时通过 DEPLOY_CRYPTO_SM2_PRIVATE_KEY 注入 64 位十六进制私钥。
+      CRYPTO_SM2_PRIVATE_KEY: ${DEPLOY_CRYPTO_SM2_PRIVATE_KEY:-}
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-admin}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-LingSense@2026}
+    volumes:
+      # 脚本目录持久化；首次挂载时由镜像内容初始化。
+      - scriptsdata:/app/scripts
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8088/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      start_period: 20s
+      retries: 12
+    networks: [lingsense]
+
+  web:
+    build:
+      context: ./web
+      dockerfile: docker/Dockerfile
+    image: lingsense/web:0.1.0
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 6
+    networks: [lingsense]
+
+networks:
+  lingsense:
+    driver: bridge
+
+volumes:
+  pgdata:
+  redisdata:
+  natsdata:
+  miniodata:
+  scriptsdata:
