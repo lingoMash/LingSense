@@ -148,6 +148,26 @@ const METRICS: &[MetricSpec] = &[
         help: "NATS reconnects",
     },
     MetricSpec {
+        name: "lingsense_realtime_connections",
+        kind: MetricKind::Gauge,
+        help: "Active realtime connections on this instance",
+    },
+    MetricSpec {
+        name: "lingsense_realtime_disconnects_total",
+        kind: MetricKind::Counter,
+        help: "Realtime disconnections by close code and reason",
+    },
+    MetricSpec {
+        name: "lingsense_realtime_publish_total",
+        kind: MetricKind::Counter,
+        help: "Realtime event stream appends and fanout publishes by result",
+    },
+    MetricSpec {
+        name: "lingsense_realtime_slow_consumers_total",
+        kind: MetricKind::Counter,
+        help: "Realtime slow consumer disconnects",
+    },
+    MetricSpec {
         name: "lingsense_schedule_active",
         kind: MetricKind::Gauge,
         help: "Active schedules",
@@ -248,8 +268,13 @@ const METRICS: &[MetricSpec] = &[
 pub async fn export(State(state): State<AppState>) -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
-        render_with_catalog(&state.metrics.render()),
+        render_prometheus(&state),
     )
+}
+
+/// 渲染完整 Prometheus 文本（含指标目录补全），供 HTTP 端点与内置工具共用。
+pub(crate) fn render_prometheus(state: &AppState) -> String {
+    render_with_catalog(&state.metrics.render())
 }
 
 /// 把尚未产生样本的指标按清单补上 `# HELP` / `# TYPE`，保证名称可被发现。

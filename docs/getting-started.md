@@ -147,6 +147,20 @@ MEILISEARCH_URL=http://localhost:7700
 MEILISEARCH_API_KEY=<master-key>
 ```
 
+<a id="secondary-dev-skills"></a>
+
+## 7. Secondary Development Skills
+
+The repository ships agent skills under [`.agents/skills/`](../.agents/skills/) following the Agent Skills convention (`<name>/SKILL.md`), turning the platform's extension workflows into repeatable checklists. AI coding agents that support `.agents/skills/` discover them automatically; other agents can read the same files directly or copy a skill folder into their own skills directory.
+
+| Skill | Path | Use it when |
+|---|---|---|
+| `lingsense-script-package` | [`.agents/skills/lingsense-script-package/SKILL.md`](../.agents/skills/lingsense-script-package/SKILL.md) | Writing or modifying a Rhai script package (`manifest.toml`, `main.rhai`, script SQL, Host API calls, `entry_permissions`, schema pages) or publishing through Script Studio. Preferred path for business extensions — no platform source changes. |
+| `lingsense-backend-dev` | [`.agents/skills/lingsense-backend-dev/SKILL.md`](../.agents/skills/lingsense-backend-dev/SKILL.md) | Extending the Rust platform: HTTP handlers and DTOs, OpenAPI registration, database migrations, repositories and transactions, permission codes, built-in tools, `AppState` wiring. |
+| `lingsense-frontend-dev` | [`.agents/skills/lingsense-frontend-dev/SKILL.md`](../.agents/skills/lingsense-frontend-dev/SKILL.md) | Extending the Vue admin console: pages, API modules and types, zh/en locale keys, permission-gated actions, backend-driven menus, script page components. |
+
+Each skill keeps the end-to-end workflow in `SKILL.md` and puts layer-specific skeletons in its `resources/` directory (for example `resources/store-write-pattern.md`, `resources/crud-example.md`, `resources/schema-contract.md`). Load the skill first, then open the referenced resource when a step calls for it. Skills are documentation: if code and a skill disagree, the code and `AGENTS.md` win — update the skill in the same change.
+
 ## Troubleshooting
 
 - **Port already in use**: stop the conflicting local service or change the published port in `docker/compose.yaml` together with the matching URL in `.env`.

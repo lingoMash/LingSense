@@ -21,6 +21,7 @@ Project layout:
 - `config/config.toml` — baseline configuration; `.env` overrides local values.
 - `docs/` — user-facing documentation.
 - `agents/` — engineering conventions referenced by [AGENTS.md](AGENTS.md).
+- `.agents/skills/` — repo-shipped Agent Skills for developers' AI coding agents (script packages, backend, frontend); see [docs/getting-started.md](docs/getting-started.md#secondary-dev-skills).
 
 ## Engineering Conventions
 

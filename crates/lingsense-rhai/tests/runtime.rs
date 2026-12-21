@@ -1886,3 +1886,72 @@ exposure = ["api"]
         );
     }
 }
+
+#[tokio::test]
+async fn schedule_exposure_is_opt_in_and_channel_isolated() {
+    let root = TempRoot::new();
+    root.package(
+        "demo_sched",
+        r#"
+kind = "script"
+id = "demo_sched"
+name = "排程脚本"
+version = "0.1.0"
+exposure = ["schedule"]
+"#,
+        r#"
+fn run(ctx, args) {
+    #{ channel: ctx.channel, args: args }
+}
+"#,
+    );
+    root.package(
+        "demo_api_only",
+        r#"
+kind = "script"
+id = "demo_api_only"
+name = "仅接口"
+version = "0.1.0"
+exposure = ["api"]
+"#,
+        "fn run(ctx, args) { 1 }",
+    );
+    let runtime = ScriptRuntime::load(config(&root, Arc::new(MemoryKv::default())))
+        .expect("load schedule package");
+
+    let invoked = runtime
+        .invoke_with_caller(
+            "demo_sched",
+            None,
+            json!({ "tick": 1 }),
+            InvocationChannel::Schedule,
+            Some(test_caller()),
+        )
+        .await
+        .expect("schedule channel invokes");
+    assert_eq!(invoked.result["channel"], "schedule");
+    assert_eq!(invoked.result["args"]["tick"], 1);
+
+    let api_denied = runtime
+        .invoke("demo_sched", None, json!({}), InvocationChannel::Api)
+        .await
+        .expect_err("api channel must be rejected");
+    assert!(
+        matches!(api_denied, ScriptError::NotExposed { .. }),
+        "{api_denied:?}"
+    );
+
+    let schedule_denied = runtime
+        .invoke(
+            "demo_api_only",
+            None,
+            json!({}),
+            InvocationChannel::Schedule,
+        )
+        .await
+        .expect_err("scripts without schedule exposure must be rejected");
+    assert!(
+        matches!(schedule_denied, ScriptError::NotExposed { .. }),
+        "{schedule_denied:?}"
+    );
+}

@@ -1,3 +1,4 @@
+import { resetRealtimeSession } from '@/realtime/controller'
 import { local } from '@/utils'
 
 /** 是否已在登录页；兼容 history 与 hash 两种路由模式。 */
@@ -16,6 +17,7 @@ function currentRoutePath() {
 
 /** 清理本地认证信息。 */
 export function clearAuthStorage() {
+  resetRealtimeSession()
   local.remove('accessToken')
   local.remove('userInfo')
 }

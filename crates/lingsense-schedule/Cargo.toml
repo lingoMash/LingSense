@@ -1,11 +1,19 @@
 [package]
 name = "lingsense-schedule"
-description = "Scheduled tasks: cron and one-shot time parsing, time zones/DST, due scanning, lease leadership, and fire ledger."
+description = "Scheduled task domain: cron and one-shot triggers, time zones/DST, due policy decisions, and run dispatch message contract."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+chrono-tz.workspace = true
+croner.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

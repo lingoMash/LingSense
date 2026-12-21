@@ -1,17 +1,21 @@
 <script setup lang="ts">
 interface Props {
   list?: Entity.Message[]
+  emptyText?: string
 }
-const { list } = defineProps<Props>()
+const { list, emptyText } = defineProps<Props>()
 
 const emit = defineEmits<Emits>()
 interface Emits {
-  (e: 'read', val: number): void
+  (e: 'read', val: string): void
 }
 </script>
 
 <template>
-  <n-scrollbar style="height: 400px">
+  <div v-if="!list || list.length === 0" class="notice-empty">
+    <n-empty :description="emptyText" />
+  </div>
+  <n-scrollbar v-else style="height: 400px">
     <n-list hoverable clickable>
       <n-list-item v-for="(item) in list" :key="item.id" @click="emit('read', item.id)">
         <n-thing content-indented :class="{ 'opacity-30': item.isRead }">
@@ -42,4 +46,11 @@ interface Emits {
   </n-scrollbar>
 </template>
 
-<style scoped></style>
+<style scoped>
+.notice-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 160px;
+}
+</style>

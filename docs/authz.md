@@ -32,6 +32,8 @@
 | Menus | `sys_menu_read` | `sys_menu_create`, `sys_menu_update`, `sys_menu_delete` |
 | Files | `sys_file_read` | `sys_file_upload`, `sys_file_folder_create`, `sys_file_delete` |
 | Online users | `sys_online_read` | `sys_online_kick` |
+| Scheduled tasks | `sys_schedule_read` | `sys_schedule_create`, `sys_schedule_update`, `sys_schedule_delete`, `sys_schedule_status`, `sys_schedule_run` |
+| Models | `sys_model_read` | `sys_model_connection_create`, `sys_model_connection_update`, `sys_model_connection_delete`, `sys_model_connection_status`, `sys_model_connection_probe`, `sys_model_create`, `sys_model_update`, `sys_model_delete`, `sys_model_status`, `sys_model_probe` |
 | Platform | `sys_workspace_read`, `sys_script_read`, `sys_package_read`, `sys_audit_read`, `sys_status_read`, `sys_infra_read` | `sys_workspace_manage`, `sys_package_publish`, `sys_chat_use` |
 
 Script tool codes use the script ID directly; invoking `POST /api/v1/scripts/{id}/invoke` requires the permission code equal to that script ID.

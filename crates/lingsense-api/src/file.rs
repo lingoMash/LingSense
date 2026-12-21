@@ -536,6 +536,142 @@ pub async fn upload(
     }))
 }
 
+/// Agent 工具上传：与 multipart 上传共用目录保护、内容去重、大小限制与审计规则，内容以字节传入。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn upload_bytes(
+    state: &AppState,
+    principal: &Principal,
+    request_id: &RequestId,
+    locale: Locale,
+    folder_id: Option<SnowflakeId>,
+    original_name: &str,
+    content_type: Option<&str>,
+    bytes: &[u8],
+) -> Result<UploadResponse, ApiError> {
+    require_permission(request_id, locale, principal, ToolCode::SYS_FILE_UPLOAD)?;
+    let workspace = scope(principal);
+    let repo = SysFileRepository::new(&state.database, &workspace);
+    if let Some(folder_id) = folder_id {
+        let folder_path = repo
+            .folder_path(folder_id)
+            .await
+            .map_err(|error| map_store(request_id, locale, error))?
+            .ok_or_else(|| not_found(request_id, locale))?;
+        ensure_publish_permission(
+            request_id,
+            locale,
+            principal,
+            state.script_publish_folder.as_deref(),
+            &folder_path,
+        )?;
+    }
+    let original_name = sanitize_file_name(original_name)
+        .ok_or_else(|| invalid_field(request_id, locale, "fileName"))?;
+    let content_type = sanitize_content_type(content_type);
+    let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    if size > state.max_upload_bytes {
+        return Err(
+            ApiError::new(request_id, ErrorCode::PayloadTooLarge, locale)
+                .with_details(json!({ "maxBytes": state.max_upload_bytes })),
+        );
+    }
+    let size_bytes = i64::try_from(size).map_err(|_| {
+        ApiError::new(request_id, ErrorCode::PayloadTooLarge, locale)
+            .with_details(json!({ "maxBytes": state.max_upload_bytes }))
+    })?;
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let hash = hex_lower(hasher.finalize().as_slice());
+    let pending_key = pending_object_key(
+        workspace.workspace_id(),
+        state.database.id_generator().next_id(),
+    );
+    let mut writer = state
+        .blob
+        .writer(&pending_key)
+        .await
+        .map_err(|error| map_store(request_id, locale, error))?;
+    if let Err(error) = writer.write(bytes).await {
+        writer.abort().await;
+        let _ = state.blob.delete(&pending_key).await;
+        return Err(map_store(request_id, locale, error));
+    }
+    if let Err(error) = writer.finish().await {
+        let _ = state.blob.delete(&pending_key).await;
+        return Err(map_store(request_id, locale, error));
+    }
+    let object_key = file_object_key(workspace.workspace_id(), &hash);
+    let entry = audit(
+        principal,
+        "system.file.upload",
+        format!("file:{hash}"),
+        json!({
+            "name": original_name.clone(),
+            "sizeBytes": size_bytes,
+            "hash": hash.clone(),
+            "folderId": folder_id,
+        }),
+    );
+    let write = repo
+        .create_file(
+            SysFileInput {
+                folder_id,
+                hash,
+                size_bytes,
+                content_type,
+                original_name,
+                object_key: object_key.clone(),
+            },
+            &entry,
+            async |content_reused| {
+                if content_reused {
+                    return Ok(());
+                }
+                state.blob.copy(&pending_key, &object_key).await
+            },
+        )
+        .await;
+    let _ = state.blob.delete(&pending_key).await;
+    let write = write.map_err(|error| map_store(request_id, locale, error))?;
+    Ok(UploadResponse {
+        file: FileDto::from(write.file),
+        deduplicated: write.content_reused,
+    })
+}
+
+/// Agent 工具读取文件：复用元数据读取与对象存储下载，返回文件元数据与原始字节。
+pub(crate) async fn read_bytes(
+    state: &AppState,
+    principal: &Principal,
+    request_id: &RequestId,
+    locale: Locale,
+    id: SnowflakeId,
+    max_bytes: u64,
+) -> Result<(FileDto, Vec<u8>), ApiError> {
+    require_permission(request_id, locale, principal, ToolCode::SYS_FILE_READ)?;
+    let repo = SysFileRepository::new(&state.database, &scope(principal));
+    let file = repo
+        .find_file(id)
+        .await
+        .map_err(|error| map_store(request_id, locale, error))?
+        .ok_or_else(|| not_found(request_id, locale))?;
+    if u64::try_from(file.size_bytes).unwrap_or(u64::MAX) > max_bytes {
+        return Err(
+            ApiError::new(request_id, ErrorCode::PayloadTooLarge, locale)
+                .with_details(json!({ "maxBytes": max_bytes })),
+        );
+    }
+    let bytes = match state.blob.download_bytes(&file.object_key, max_bytes).await {
+        Ok(bytes) => bytes,
+        Err(StoreError::BlobNotFound(detail)) => {
+            tracing::error!(file_id = %file.id, object_key = %file.object_key, error = %detail, "file object is missing");
+            return Err(not_found(request_id, locale));
+        }
+        Err(error) => return Err(map_store(request_id, locale, error)),
+    };
+    Ok((FileDto::from(file), bytes))
+}
+
 /// 新建目录；仅根目录与已有目录下可建，同级名称不区分大小写唯一。
 #[utoipa::path(
     post,

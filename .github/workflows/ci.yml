@@ -38,8 +38,9 @@ jobs:
         run: |
           set -euo pipefail
           cargo tree --workspace --prefix none > tree.txt
-          # reqwest is the expected HTTP client used by rig-core; reject extra parsing and WebSocket stacks.
-          for crate in pdf lopdf epub tungstenite rig-tungstenite; do
+          # reqwest is the expected HTTP client used by rig-core; reject extra parsing stacks and the
+          # rig WebSocket stack. tungstenite is allowed only transitively through axum's ws feature (ADR 0007).
+          for crate in pdf lopdf epub rig-tungstenite; do
             if grep -Eq "^${crate} v" tree.txt; then
               echo "::error::Disallowed crate in dependency tree: ${crate}"
               exit 1

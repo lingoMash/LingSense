@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use lingsense_core::id::SnowflakeId;
 use lingsense_core::kv::{KvError, KvStore};
+use lingsense_core::message::{MessageSendError, MessageSender, RecipientInput, SendMessageResult};
 use lingsense_core::script_context::ScriptDataScope;
 use lingsense_core::script_db::{ScriptDb, ScriptDbError, ScriptScopeTarget, ScriptSqlBatch};
 use serde_json::Value;
@@ -78,6 +79,93 @@ impl KvStore for MemoryKv {
             .collect();
         keys.sort();
         Ok(keys)
+    }
+}
+
+/// 一次消息发送调用记录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedMessageSend {
+    /// 工作区 ID。
+    pub workspace_id: SnowflakeId,
+    /// 发送者用户 ID。
+    pub sender_id: Option<SnowflakeId>,
+    /// 收件人范围。
+    pub recipients: RecipientInput,
+    /// 标题。
+    pub title: String,
+    /// 正文。
+    pub content: String,
+    /// 级别；未传入时为 `None`。
+    pub level: Option<String>,
+}
+
+/// 内存消息发送替身：记录调用并按收件人数返回确定性消息 ID。
+pub struct MemoryMessageSender {
+    calls: Mutex<Vec<RecordedMessageSend>>,
+    failure: Mutex<Option<String>>,
+    next_id: Mutex<i64>,
+}
+
+impl Default for MemoryMessageSender {
+    fn default() -> Self {
+        Self {
+            calls: Mutex::new(Vec::new()),
+            failure: Mutex::new(None),
+            next_id: Mutex::new(1_000),
+        }
+    }
+}
+
+impl MemoryMessageSender {
+    /// 记录到的全部发送调用。
+    pub fn calls(&self) -> Vec<RecordedMessageSend> {
+        self.calls.lock().expect("message sender lock").clone()
+    }
+
+    /// 设置或清除下一次发送返回的失败说明。
+    pub fn set_failure(&self, message: Option<&str>) {
+        *self.failure.lock().expect("message sender lock") = message.map(str::to_owned);
+    }
+}
+
+impl MessageSender for MemoryMessageSender {
+    fn send(
+        &self,
+        workspace_id: SnowflakeId,
+        sender_id: Option<SnowflakeId>,
+        recipients: RecipientInput,
+        title: &str,
+        content: &str,
+        level: Option<&str>,
+    ) -> Result<SendMessageResult, MessageSendError> {
+        self.calls
+            .lock()
+            .expect("message sender lock")
+            .push(RecordedMessageSend {
+                workspace_id,
+                sender_id,
+                recipients: recipients.clone(),
+                title: title.to_owned(),
+                content: content.to_owned(),
+                level: level.map(str::to_owned),
+            });
+        if let Some(message) = self.failure.lock().expect("message sender lock").clone() {
+            return Err(MessageSendError::new(message));
+        }
+        let recipient_count = match &recipients {
+            RecipientInput::All => 2,
+            RecipientInput::Users(ids) => ids.len(),
+        };
+        let mut next_id = self.next_id.lock().expect("message sender lock");
+        let mut message_ids = Vec::with_capacity(recipient_count);
+        for _ in 0..recipient_count {
+            message_ids.push(SnowflakeId::from_raw(*next_id));
+            *next_id += 1;
+        }
+        Ok(SendMessageResult {
+            recipient_count,
+            message_ids,
+        })
     }
 }
 

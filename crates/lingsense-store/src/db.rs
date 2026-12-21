@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use lingsense_core::id::IdGenerator;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 
@@ -91,6 +92,14 @@ impl Database {
             applied: applied.unsigned_abs(),
             latest_version,
         })
+    }
+
+    /// 数据库当前时间（UTC）；调度租约与到期比较统一以数据库时间为准，避免节点时钟偏差。
+    pub async fn now(&self) -> Result<DateTime<Utc>, StoreError> {
+        let now: DateTime<Utc> = sqlx::query_scalar("SELECT now()")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(now)
     }
 
     /// 探测数据库连通性。

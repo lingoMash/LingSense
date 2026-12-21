@@ -6,18 +6,28 @@
 
 use std::time::Duration;
 
+use chrono::{DateTime, TimeZone, Utc};
 use futures::StreamExt;
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
 use lingsense_core::page::PageParams;
+use lingsense_schedule::FireOutcome;
 use lingsense_store::{
-    BlobClient, DataScope, Database, PgScriptKv, RoleQueryScope, RoleVisibilityFilter, StoreError,
+    BlobClient, DataScope, Database, PgScriptKv, ProbeWrite, RUN_ERROR_RUNNER_LOST,
+    RUN_STATUS_FAILED, RUN_STATUS_QUEUED, RUN_STATUS_RUNNING, RUN_STATUS_SUCCEEDED, RoleQueryScope,
+    RoleVisibilityFilter, SCHEDULE_STATUS_ACTIVE, SCHEDULE_STATUS_ARCHIVED,
+    SCHEDULE_STATUS_COMPLETED, SCHEDULE_STATUS_DRAFT, SCHEDULE_STATUS_PAUSED, StoreError,
     SysAuditEntry, SysAuditFilter, SysAuditRepository, SysDepartmentInput, SysDepartmentRepository,
     SysFileInput, SysFileRepository, SysLoginLogEntry, SysLoginLogFilter, SysLoginLogRepository,
-    SysRoleRepository, SysToolGroupStat, SysToolInput, SysToolKvRepository, SysToolReconcile,
-    SysToolRepository, SysUserInput, SysUserListFilter, SysUserRepository, SysUserUpdate,
-    SysWorkspaceRepository, TOOL_SOURCE_BUILTIN, TOOL_SOURCE_MANUAL, TOOL_STATUS_ACTIVE,
-    TOOL_STATUS_DISABLED, WorkspaceScope, WriteResult, file_object_key, pending_object_key,
+    SysModelConnectionInput, SysModelConnectionRepository, SysModelFilter, SysModelInput,
+    SysModelRepository, SysModelUpdate, SysRoleRepository, SysScheduleCounts, SysScheduleCreate,
+    SysScheduleFilter, SysScheduleInput, SysScheduleManualTrigger, SysScheduleRepository,
+    SysScheduleRunFinish, SysScheduleSnapshot, SysSchedulerLeaseRepository, SysToolGroupStat,
+    SysToolInput, SysToolKvRepository, SysToolReconcile, SysToolRepository, SysUserInput,
+    SysUserListFilter, SysUserRepository, SysUserUpdate, SysWorkspaceRepository,
+    TARGET_KIND_SCRIPT, TOOL_SOURCE_BUILTIN, TOOL_SOURCE_MANUAL, TOOL_SOURCE_SCRIPT,
+    TOOL_STATUS_ACTIVE, TOOL_STATUS_DISABLED, TRIGGER_KIND_CRON, TRIGGER_KIND_ONCE, WorkspaceScope,
+    WriteResult, file_object_key, pending_object_key,
 };
 use serde_json::json;
 use sqlx::Connection;
@@ -1917,4 +1927,2352 @@ async fn tool_repository_registers_switches_and_reconciles() {
         .execute(&mut connection)
         .await
         .expect("清理测试工作区失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn script_tool_reconcile_syncs_and_disables_without_hijacking_other_sources() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+
+    let workspace_id = next_id();
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, $2)")
+        .bind(workspace_id.as_i64())
+        .bind("script-tool-test")
+        .execute(&mut connection)
+        .await
+        .expect("创建测试工作区失败");
+
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysToolRepository::new(&database, &scope);
+    let builtin = SysToolInput {
+        code: "user_list".to_owned(),
+        name: "查询用户列表".to_owned(),
+        name_en: None,
+        description: "分页查询用户".to_owned(),
+        description_en: None,
+        parameters: json!({ "type": "object", "properties": {} }),
+        source: TOOL_SOURCE_BUILTIN.to_owned(),
+    };
+    repository
+        .reconcile_builtin(&[builtin])
+        .await
+        .expect("内置工具对账失败");
+
+    let script_tool = SysToolInput {
+        code: "demo_export".to_owned(),
+        name: "导出".to_owned(),
+        name_en: Some("Export".to_owned()),
+        description: "调用业务脚本「导出」".to_owned(),
+        description_en: Some("Invoke business script `导出`".to_owned()),
+        parameters: json!({ "type": "object", "properties": { "name": { "type": "string" } } }),
+        source: TOOL_SOURCE_SCRIPT.to_owned(),
+    };
+    let conflicting = SysToolInput {
+        code: "user_list".to_owned(),
+        name: "冲突脚本".to_owned(),
+        name_en: None,
+        description: "与内置工具冲突".to_owned(),
+        description_en: None,
+        parameters: json!({ "type": "object" }),
+        source: TOOL_SOURCE_SCRIPT.to_owned(),
+    };
+    let summary = repository
+        .reconcile_scripts(&[script_tool.clone(), conflicting])
+        .await
+        .expect("脚本工具对账失败");
+    assert_eq!(
+        summary,
+        SysToolReconcile {
+            registered: 1,
+            updated: 0,
+            disabled: 0,
+        },
+        "与内置工具重名的脚本定义应跳过"
+    );
+    let created = repository
+        .find_by_code("demo_export")
+        .await
+        .expect("查询脚本工具失败")
+        .expect("脚本工具应存在");
+    assert_eq!(created.source, TOOL_SOURCE_SCRIPT);
+    assert_eq!(created.status, TOOL_STATUS_ACTIVE);
+    let builtin_row = repository
+        .find_by_code("user_list")
+        .await
+        .expect("查询内置工具失败")
+        .expect("内置工具应存在");
+    assert_eq!(builtin_row.name, "查询用户列表", "脚本工具不得覆盖内置工具");
+
+    let mut updated = script_tool.clone();
+    updated.description = "调用业务脚本「导出」（新）".to_owned();
+    let summary = repository
+        .reconcile_scripts(&[updated])
+        .await
+        .expect("脚本工具更新对账失败");
+    assert_eq!(
+        summary,
+        SysToolReconcile {
+            registered: 0,
+            updated: 1,
+            disabled: 0,
+        }
+    );
+    let changed = repository
+        .find_by_code("demo_export")
+        .await
+        .expect("查询更新后的脚本工具失败")
+        .expect("脚本工具应存在");
+    assert_eq!(changed.description, "调用业务脚本「导出」（新）");
+    assert_eq!(changed.version, 2);
+
+    let summary = repository
+        .reconcile_scripts(&[])
+        .await
+        .expect("空目录对账失败");
+    assert_eq!(
+        summary,
+        SysToolReconcile {
+            registered: 0,
+            updated: 0,
+            disabled: 1,
+        }
+    );
+    let disabled = repository
+        .find_by_code("demo_export")
+        .await
+        .expect("查询停用后的脚本工具失败")
+        .expect("脚本工具应保留定义");
+    assert_eq!(disabled.status, TOOL_STATUS_DISABLED);
+    let builtin_row = repository
+        .find_by_code("user_list")
+        .await
+        .expect("查询内置工具失败")
+        .expect("内置工具应仍启用");
+    assert_eq!(
+        builtin_row.status, TOOL_STATUS_ACTIVE,
+        "脚本对账不得停用内置工具"
+    );
+
+    sqlx::query("DELETE FROM sys_audit_logs WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试审计失败");
+    sqlx::query("DELETE FROM sys_tools WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试工具失败");
+    sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试工作区失败");
+}
+
+fn schedule_utc(
+    year: i32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(year, month, day, hour, minute, second)
+        .unwrap()
+}
+
+fn schedule_input(name: &str) -> SysScheduleInput {
+    SysScheduleInput {
+        name: name.to_owned(),
+        description: "定时任务测试".to_owned(),
+        trigger_kind: TRIGGER_KIND_CRON.to_owned(),
+        cron_expr: Some("0 */5 * * * *".to_owned()),
+        timezone: "UTC".to_owned(),
+        run_at: None,
+        target_kind: TARGET_KIND_SCRIPT.to_owned(),
+        target_id: "demo.echo".to_owned(),
+        target_entry: Some("run".to_owned()),
+        target_args: json!({ "message": "hello" }),
+        max_parallel: 1,
+        overflow_policy: "skip".to_owned(),
+        misfire_policy: "skip".to_owned(),
+        timeout_seconds: Some(30),
+    }
+}
+
+async fn schedule_test_workspace(url: &str, label: &str) -> (SnowflakeId, sqlx::PgConnection) {
+    let workspace_id = next_id();
+    let mut connection = sqlx::PgConnection::connect(url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, $2)")
+        .bind(workspace_id.as_i64())
+        .bind(label)
+        .execute(&mut connection)
+        .await
+        .expect("创建测试工作区失败");
+    (workspace_id, connection)
+}
+
+async fn cleanup_schedule_workspace(
+    connection: &mut sqlx::PgConnection,
+    workspace_id: SnowflakeId,
+) {
+    sqlx::query("DELETE FROM sys_audit_logs WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut *connection)
+        .await
+        .expect("清理测试审计失败");
+    sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut *connection)
+        .await
+        .expect("清理测试工作区失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn schedule_repository_manages_definitions_with_optimistic_lock_and_audit() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let (workspace_id, mut connection) = schedule_test_workspace(&url, "schedule-crud").await;
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysScheduleRepository::new(&database, &scope);
+    let due = schedule_utc(2026, 12, 20, 12, 0, 0);
+    let audit = SysAuditEntry::new("test", "test.schedule");
+
+    let database_now = database.now().await.expect("读取数据库时间失败");
+    assert!(
+        database_now.timestamp_millis() > 0,
+        "数据库时间应为有效的 UTC 时间"
+    );
+
+    let draft = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("草稿任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_DRAFT.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建草稿失败");
+    assert_eq!(draft.status, SCHEDULE_STATUS_DRAFT);
+    assert_eq!(draft.version, 1);
+    assert!(draft.next_fire_at.is_none(), "草稿不应带下次触发时间");
+    assert_eq!(draft.origin, "manual");
+    assert_eq!(draft.trigger_kind, TRIGGER_KIND_CRON);
+    assert_eq!(draft.target_kind, TARGET_KIND_SCRIPT);
+    assert_eq!(draft.max_parallel, 1);
+
+    let active = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("启用任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建启用任务失败");
+    assert_eq!(active.status, SCHEDULE_STATUS_ACTIVE);
+    assert_eq!(active.next_fire_at, Some(due));
+
+    let mut changed = schedule_input("更新后的任务");
+    changed.max_parallel = 3;
+    changed.misfire_policy = "fire_once".to_owned();
+    let updated = repository
+        .update(active.id, active.version, changed, Some(due), &audit)
+        .await
+        .expect("更新任务失败");
+    let updated = match updated {
+        WriteResult::Ok(item) => item,
+        other => panic!("更新应成功，实际：{other:?}"),
+    };
+    assert_eq!(updated.name, "更新后的任务");
+    assert_eq!(updated.max_parallel, 3);
+    assert_eq!(updated.misfire_policy, "fire_once");
+    assert_eq!(updated.version, active.version + 1);
+    assert_eq!(updated.next_fire_at, Some(due));
+
+    let stale = repository
+        .update(
+            active.id,
+            active.version,
+            schedule_input("过期更新"),
+            Some(due),
+            &audit,
+        )
+        .await
+        .expect("过期更新不应是存储错误");
+    assert!(matches!(stale, WriteResult::Conflict));
+
+    let paused = repository
+        .set_status(
+            active.id,
+            updated.version,
+            SCHEDULE_STATUS_PAUSED,
+            Some(due),
+            &audit,
+        )
+        .await
+        .expect("暂停任务失败");
+    let paused = match paused {
+        WriteResult::Ok(item) => item,
+        other => panic!("暂停应成功，实际：{other:?}"),
+    };
+    assert_eq!(paused.status, SCHEDULE_STATUS_PAUSED);
+    assert!(paused.next_fire_at.is_none(), "暂停应清空下次触发时间");
+    assert_eq!(paused.version, updated.version + 1);
+
+    let draft_changed = repository
+        .update(
+            draft.id,
+            draft.version,
+            schedule_input("草稿改名"),
+            Some(due),
+            &audit,
+        )
+        .await
+        .expect("更新草稿失败");
+    let draft_changed = match draft_changed {
+        WriteResult::Ok(item) => item,
+        other => panic!("更新草稿应成功，实际：{other:?}"),
+    };
+    assert!(
+        draft_changed.next_fire_at.is_none(),
+        "非启用状态更新不应写入下次触发时间"
+    );
+
+    let archived = repository
+        .archive(active.id, paused.version, &audit)
+        .await
+        .expect("归档任务失败");
+    let archived = match archived {
+        WriteResult::Ok(item) => item,
+        other => panic!("归档应成功，实际：{other:?}"),
+    };
+    assert_eq!(archived.status, SCHEDULE_STATUS_ARCHIVED);
+    assert!(archived.next_fire_at.is_none());
+
+    let found = repository
+        .find(active.id)
+        .await
+        .expect("读取任务失败")
+        .expect("任务应存在");
+    assert_eq!(found.status, SCHEDULE_STATUS_ARCHIVED);
+    assert_eq!(found.version, paused.version + 1);
+
+    let (items, total) = repository
+        .list(
+            &SysScheduleFilter {
+                keyword: Some("草稿".to_owned()),
+                ..Default::default()
+            },
+            PageParams::new(Some(1), Some(10)),
+        )
+        .await
+        .expect("查询任务列表失败");
+    assert_eq!(total, 1);
+    assert_eq!(items[0].id, draft.id);
+
+    let (_, archived_total) = repository
+        .list(
+            &SysScheduleFilter {
+                status: Some(SCHEDULE_STATUS_ARCHIVED.to_owned()),
+                ..Default::default()
+            },
+            PageParams::new(None, None),
+        )
+        .await
+        .expect("按状态查询任务失败");
+    assert_eq!(archived_total, 1);
+
+    let counts = repository.status_counts().await.expect("统计任务失败");
+    assert_eq!(
+        counts,
+        SysScheduleCounts {
+            active: 0,
+            draft: 1,
+        }
+    );
+
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_audit_logs WHERE workspace_id = $1 AND action = 'test.schedule'",
+    )
+    .bind(workspace_id.as_i64())
+    .fetch_one(&mut connection)
+    .await
+    .expect("统计审计失败");
+    assert_eq!(
+        audits, 6,
+        "创建 2 / 更新 2 / 暂停 1 / 归档 1 应写入 6 条审计"
+    );
+
+    cleanup_schedule_workspace(&mut connection, workspace_id).await;
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn schedule_materialize_due_fires_once_and_enforces_singleton() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let (workspace_id, mut connection) = schedule_test_workspace(&url, "schedule-due").await;
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysScheduleRepository::new(&database, &scope);
+    let due = schedule_utc(2026, 12, 20, 12, 0, 0);
+    let schedule = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("每 5 分钟任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &SysAuditEntry::new("test", "test.schedule.create"),
+        )
+        .await
+        .expect("创建任务失败");
+
+    let before_due = repository
+        .list_due(schedule_utc(2026, 12, 20, 11, 59, 59), 10)
+        .await
+        .expect("查询到期任务失败");
+    assert!(before_due.is_empty(), "未到期不应出现在扫描列表");
+    let due_tasks = repository
+        .list_due(due, 10)
+        .await
+        .expect("查询到期任务失败");
+    assert_eq!(due_tasks.len(), 1);
+    assert_eq!(due_tasks[0].id, schedule.id);
+
+    let now = schedule_utc(2026, 12, 20, 12, 0, 30);
+    let fired = repository
+        .materialize_due(schedule.id, now, 60)
+        .await
+        .expect("到期处理失败");
+    let fire_id = fired.fire_id.expect("应写触发台账");
+    let run_id = fired.run_id.expect("应创建运行");
+    assert_eq!(fired.outcome, Some(FireOutcome::RunCreated));
+    assert_eq!(fired.slot_at, Some(due));
+    assert_eq!(
+        fired.next_fire_at,
+        Some(schedule_utc(2026, 12, 20, 12, 5, 0))
+    );
+
+    let after = repository
+        .find(schedule.id)
+        .await
+        .expect("读取任务失败")
+        .expect("任务应存在");
+    assert_eq!(
+        after.next_fire_at,
+        Some(schedule_utc(2026, 12, 20, 12, 5, 0))
+    );
+    assert_eq!(after.last_fired_at, Some(now));
+    assert_eq!(after.last_run_status.as_deref(), Some(RUN_STATUS_QUEUED));
+
+    let run = repository
+        .find_run(schedule.id, run_id)
+        .await
+        .expect("读取运行失败")
+        .expect("运行应存在");
+    assert_eq!(run.fire_id, fire_id);
+    assert_eq!(run.status, RUN_STATUS_QUEUED);
+    assert_eq!(run.trigger_source, "schedule");
+    assert_eq!(run.attempt, 1);
+    assert!(run.dispatched_at.is_none());
+    assert!(run.claimed_at.is_none());
+    let snapshot = SysScheduleSnapshot::from_value(&run.snapshot).expect("快照应可解析");
+    assert_eq!(
+        snapshot,
+        SysScheduleSnapshot {
+            target_kind: TARGET_KIND_SCRIPT.to_owned(),
+            target_id: "demo.echo".to_owned(),
+            target_entry: Some("run".to_owned()),
+            target_args: json!({ "message": "hello" }),
+            timeout_seconds: Some(30),
+            owner_user_id: None,
+        }
+    );
+
+    let again = repository
+        .materialize_due(schedule.id, now, 60)
+        .await
+        .expect("重复扫描失败");
+    assert_eq!(again.outcome, None, "下一次触发时间已推进，不应重复触发");
+    assert!(again.run_id.is_none());
+
+    let limited = repository
+        .materialize_due(schedule.id, schedule_utc(2026, 12, 20, 12, 5, 0), 60)
+        .await
+        .expect("单例到期处理失败");
+    assert_eq!(limited.outcome, Some(FireOutcome::SkippedOverflow));
+    assert!(limited.run_id.is_none());
+    assert_eq!(limited.slot_at, Some(schedule_utc(2026, 12, 20, 12, 5, 0)));
+    assert_eq!(
+        limited.next_fire_at,
+        Some(schedule_utc(2026, 12, 20, 12, 10, 0))
+    );
+    let (_, run_total) = repository
+        .list_runs(schedule.id, PageParams::new(None, None))
+        .await
+        .expect("查询运行失败");
+    assert_eq!(run_total, 1, "单例限制下不应创建第二个运行");
+
+    let conflict_fire = next_id();
+    sqlx::query(
+        "INSERT INTO sys_schedule_fires
+             (id, workspace_id, schedule_id, trigger_source, slot_at, outcome, reason)
+         VALUES ($1, $2, $3, 'schedule', $4, 'skipped_overflow', 'pre-existing')",
+    )
+    .bind(conflict_fire.as_i64())
+    .bind(workspace_id.as_i64())
+    .bind(schedule.id.as_i64())
+    .bind(schedule_utc(2026, 12, 20, 12, 10, 0))
+    .execute(&mut connection)
+    .await
+    .expect("预置同槽触发台账失败");
+    let conflict = repository
+        .materialize_due(schedule.id, schedule_utc(2026, 12, 20, 12, 10, 0), 60)
+        .await
+        .expect("同槽冲突兜底失败");
+    assert_eq!(conflict.outcome, None, "同槽已存在时不应重复触发");
+    assert!(conflict.run_id.is_none());
+    let after_conflict = repository
+        .find(schedule.id)
+        .await
+        .expect("读取任务失败")
+        .expect("任务应存在");
+    assert_eq!(
+        after_conflict.next_fire_at,
+        Some(schedule_utc(2026, 12, 20, 12, 15, 0)),
+        "同槽冲突后仍应推进下一次触发时间"
+    );
+    let fire_total: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sys_schedule_fires WHERE schedule_id = $1")
+            .bind(schedule.id.as_i64())
+            .fetch_one(&mut connection)
+            .await
+            .expect("统计触发台账失败");
+    assert_eq!(fire_total, 3, "12:00 触发、12:05 跳过与预置 12:10 槽位");
+
+    cleanup_schedule_workspace(&mut connection, workspace_id).await;
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn schedule_materialize_due_handles_misfire_and_once_completion() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let (workspace_id, mut connection) = schedule_test_workspace(&url, "schedule-misfire").await;
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysScheduleRepository::new(&database, &scope);
+    let due = schedule_utc(2026, 12, 20, 12, 0, 0);
+    let late = schedule_utc(2026, 12, 20, 12, 10, 30);
+    let audit = SysAuditEntry::new("test", "test.schedule");
+
+    let skip_schedule = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("错过跳过"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建任务失败");
+    let skipped = repository
+        .materialize_due(skip_schedule.id, late, 60)
+        .await
+        .expect("错过跳过处理失败");
+    assert_eq!(skipped.outcome, Some(FireOutcome::SkippedMisfire));
+    assert_eq!(skipped.slot_at, Some(due));
+    assert_eq!(
+        skipped.next_fire_at,
+        Some(schedule_utc(2026, 12, 20, 12, 15, 0))
+    );
+    assert!(skipped.run_id.is_none());
+    let (_, skip_runs) = repository
+        .list_runs(skip_schedule.id, PageParams::new(None, None))
+        .await
+        .expect("查询运行失败");
+    assert_eq!(skip_runs, 0);
+    let skip_after = repository
+        .find(skip_schedule.id)
+        .await
+        .expect("读取任务失败")
+        .expect("任务应存在");
+    assert_eq!(
+        skip_after.next_fire_at,
+        Some(schedule_utc(2026, 12, 20, 12, 15, 0))
+    );
+    assert_eq!(skip_after.last_fired_at, Some(late));
+    assert!(skip_after.last_run_status.is_none());
+
+    let mut fire_once_input = schedule_input("错过补一次");
+    fire_once_input.misfire_policy = "fire_once".to_owned();
+    let catchup_schedule = repository
+        .create(
+            SysScheduleCreate {
+                input: fire_once_input,
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建补跑任务失败");
+    let caught = repository
+        .materialize_due(catchup_schedule.id, late, 60)
+        .await
+        .expect("错过补跑处理失败");
+    assert_eq!(caught.outcome, Some(FireOutcome::RunCreated));
+    assert_eq!(caught.slot_at, Some(schedule_utc(2026, 12, 20, 12, 10, 0)));
+    assert_eq!(
+        caught.next_fire_at,
+        Some(schedule_utc(2026, 12, 20, 12, 15, 0))
+    );
+    assert!(caught.run_id.is_some());
+
+    let mut once_input = schedule_input("一次性任务");
+    once_input.trigger_kind = TRIGGER_KIND_ONCE.to_owned();
+    once_input.cron_expr = None;
+    once_input.run_at = Some(due);
+    let once_schedule = repository
+        .create(
+            SysScheduleCreate {
+                input: once_input.clone(),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建一次性任务失败");
+    let once_fired = repository
+        .materialize_due(once_schedule.id, schedule_utc(2026, 12, 20, 12, 0, 30), 60)
+        .await
+        .expect("一次性触发失败");
+    assert_eq!(once_fired.outcome, Some(FireOutcome::RunCreated));
+    assert_eq!(once_fired.slot_at, Some(due));
+    assert_eq!(once_fired.next_fire_at, None);
+    assert!(once_fired.run_id.is_some());
+    let once_after = repository
+        .find(once_schedule.id)
+        .await
+        .expect("读取一次性任务失败")
+        .expect("任务应存在");
+    assert_eq!(once_after.status, SCHEDULE_STATUS_COMPLETED);
+    assert!(once_after.next_fire_at.is_none());
+
+    let missed_schedule = repository
+        .create(
+            SysScheduleCreate {
+                input: once_input,
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建错过一次性任务失败");
+    let once_missed = repository
+        .materialize_due(missed_schedule.id, schedule_utc(2026, 12, 20, 12, 5, 0), 60)
+        .await
+        .expect("一次性错过处理失败");
+    assert_eq!(once_missed.outcome, Some(FireOutcome::SkippedMisfire));
+    assert_eq!(once_missed.next_fire_at, None);
+    assert!(once_missed.run_id.is_none());
+    let missed_after = repository
+        .find(missed_schedule.id)
+        .await
+        .expect("读取任务失败")
+        .expect("任务应存在");
+    assert_eq!(missed_after.status, SCHEDULE_STATUS_COMPLETED);
+
+    let latest = repository
+        .find(catchup_schedule.id)
+        .await
+        .expect("读取补跑任务失败")
+        .expect("任务应存在");
+    let paused = repository
+        .set_status(
+            catchup_schedule.id,
+            latest.version,
+            SCHEDULE_STATUS_PAUSED,
+            None,
+            &audit,
+        )
+        .await
+        .expect("暂停任务失败");
+    assert!(matches!(paused, WriteResult::Ok(_)));
+    let paused_result = repository
+        .materialize_due(
+            catchup_schedule.id,
+            schedule_utc(2026, 12, 20, 12, 15, 0),
+            60,
+        )
+        .await
+        .expect("暂停任务到期处理失败");
+    assert_eq!(paused_result.outcome, None, "暂停任务不应被到期处理");
+
+    cleanup_schedule_workspace(&mut connection, workspace_id).await;
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn schedule_runs_claim_heartbeat_finish_and_reap_stale() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let (workspace_id, mut connection) = schedule_test_workspace(&url, "schedule-runs").await;
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysScheduleRepository::new(&database, &scope);
+    let due = schedule_utc(2026, 12, 20, 12, 0, 0);
+    let audit = SysAuditEntry::new("test", "test.schedule");
+    let schedule = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("运行认领任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建任务失败");
+    let fired = repository
+        .materialize_due(schedule.id, schedule_utc(2026, 12, 20, 12, 0, 10), 60)
+        .await
+        .expect("到期处理失败");
+    let run_id = fired.run_id.expect("应创建运行");
+
+    let undispatched = repository
+        .list_undispatched_runs(schedule_utc(2026, 12, 20, 12, 0, 0), 10)
+        .await
+        .expect("查询待派发运行失败");
+    assert_eq!(undispatched.len(), 1);
+    assert_eq!(undispatched[0].id, run_id);
+
+    assert!(
+        repository
+            .mark_dispatched(run_id, schedule_utc(2026, 12, 20, 12, 0, 11))
+            .await
+            .expect("标记派发失败")
+    );
+    let fresh_window = repository
+        .list_undispatched_runs(schedule_utc(2026, 12, 20, 12, 0, 11), 10)
+        .await
+        .expect("查询待派发运行失败");
+    assert!(fresh_window.is_empty(), "未超过重发窗口不应重复派发");
+    let stale_window = repository
+        .list_undispatched_runs(schedule_utc(2026, 12, 20, 12, 0, 12), 10)
+        .await
+        .expect("查询待派发运行失败");
+    assert_eq!(stale_window.len(), 1, "超过重发窗口应重新派发");
+
+    let claim_at = schedule_utc(2026, 12, 20, 12, 0, 12);
+    let lease_until = schedule_utc(2026, 12, 20, 12, 0, 42);
+    let claimed = repository
+        .claim_queued_run(run_id, "runner-a", claim_at, lease_until)
+        .await
+        .expect("认领运行失败")
+        .expect("应认领成功");
+    assert_eq!(claimed.status, RUN_STATUS_RUNNING);
+    assert_eq!(claimed.runner_id.as_deref(), Some("runner-a"));
+    assert_eq!(claimed.claimed_at, Some(claim_at));
+    assert_eq!(claimed.started_at, Some(claim_at));
+    assert_eq!(claimed.lease_expires_at, Some(lease_until));
+    assert_eq!(claimed.snapshot, {
+        let run = repository
+            .find_run(schedule.id, run_id)
+            .await
+            .expect("读取运行失败")
+            .expect("运行应存在");
+        run.snapshot
+    });
+
+    let second_claim = repository
+        .claim_queued_run(
+            run_id,
+            "runner-b",
+            schedule_utc(2026, 12, 20, 12, 0, 13),
+            schedule_utc(2026, 12, 20, 12, 0, 43),
+        )
+        .await
+        .expect("重复认领失败");
+    assert!(second_claim.is_none(), "已认领的运行不应被再次认领");
+
+    assert!(
+        !repository
+            .heartbeat_run(
+                run_id,
+                "runner-b",
+                schedule_utc(2026, 12, 20, 12, 0, 22),
+                schedule_utc(2026, 12, 20, 12, 0, 52),
+            )
+            .await
+            .expect("心跳失败")
+    );
+    let renewed_lease = schedule_utc(2026, 12, 20, 12, 0, 52);
+    assert!(
+        repository
+            .heartbeat_run(
+                run_id,
+                "runner-a",
+                schedule_utc(2026, 12, 20, 12, 0, 22),
+                renewed_lease,
+            )
+            .await
+            .expect("心跳失败")
+    );
+    let after_heartbeat = repository
+        .find_run(schedule.id, run_id)
+        .await
+        .expect("读取运行失败")
+        .expect("运行应存在");
+    assert_eq!(after_heartbeat.lease_expires_at, Some(renewed_lease));
+
+    let finish = SysScheduleRunFinish {
+        status: RUN_STATUS_SUCCEEDED.to_owned(),
+        result: Some(json!({ "ok": true })),
+        logs: Some("done".to_owned()),
+        error_code: None,
+        error_message: None,
+        duration_ms: Some(120),
+        finished_at: schedule_utc(2026, 12, 20, 12, 0, 40),
+    };
+    assert!(
+        !repository
+            .finish_run(run_id, "runner-b", &finish)
+            .await
+            .expect("错误 runner 收尾失败")
+    );
+    assert!(
+        repository
+            .finish_run(run_id, "runner-a", &finish)
+            .await
+            .expect("收尾失败")
+    );
+    let finished = repository
+        .find_run(schedule.id, run_id)
+        .await
+        .expect("读取运行失败")
+        .expect("运行应存在");
+    assert_eq!(finished.status, RUN_STATUS_SUCCEEDED);
+    assert_eq!(finished.result, Some(json!({ "ok": true })));
+    assert_eq!(finished.logs.as_deref(), Some("done"));
+    assert_eq!(finished.duration_ms, Some(120));
+    assert_eq!(finished.finished_at, Some(finish.finished_at));
+    assert!(finished.lease_expires_at.is_none());
+    let finished_schedule = repository
+        .find(schedule.id)
+        .await
+        .expect("读取任务失败")
+        .expect("任务应存在");
+    assert_eq!(
+        finished_schedule.last_run_status.as_deref(),
+        Some(RUN_STATUS_SUCCEEDED)
+    );
+    assert!(
+        !repository
+            .finish_run(run_id, "runner-a", &finish)
+            .await
+            .expect("重复收尾失败"),
+        "已终态运行不应被再次收尾"
+    );
+
+    let stale_schedule = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("失联任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建失联任务失败");
+    let stale_run = repository
+        .materialize_due(stale_schedule.id, schedule_utc(2026, 12, 20, 12, 0, 10), 60)
+        .await
+        .expect("到期处理失败")
+        .run_id
+        .expect("应创建运行");
+    assert!(
+        repository
+            .claim_queued_run(
+                stale_run,
+                "runner-b",
+                schedule_utc(2026, 12, 20, 12, 0, 12),
+                schedule_utc(2026, 12, 20, 12, 0, 20),
+            )
+            .await
+            .expect("认领失联运行失败")
+            .is_some()
+    );
+    let fresh_schedule = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("存活任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建存活任务失败");
+    let fresh_run = repository
+        .materialize_due(fresh_schedule.id, schedule_utc(2026, 12, 20, 12, 0, 10), 60)
+        .await
+        .expect("到期处理失败")
+        .run_id
+        .expect("应创建运行");
+    let fresh_lease = schedule_utc(2026, 12, 20, 12, 1, 0);
+    assert!(
+        repository
+            .claim_queued_run(
+                fresh_run,
+                "runner-c",
+                schedule_utc(2026, 12, 20, 12, 0, 12),
+                fresh_lease,
+            )
+            .await
+            .expect("认领存活运行失败")
+            .is_some()
+    );
+
+    let reap_now = schedule_utc(2026, 12, 20, 12, 0, 30);
+    let reaped = repository
+        .reap_stale_runs(reap_now)
+        .await
+        .expect("回收失联运行失败");
+    assert_eq!(reaped, 1);
+    let stale_after = repository
+        .find_run(stale_schedule.id, stale_run)
+        .await
+        .expect("读取失联运行失败")
+        .expect("运行应存在");
+    assert_eq!(stale_after.status, RUN_STATUS_FAILED);
+    assert_eq!(
+        stale_after.error_code.as_deref(),
+        Some(RUN_ERROR_RUNNER_LOST)
+    );
+    assert_eq!(
+        stale_after.error_message.as_deref(),
+        Some("runner lease expired")
+    );
+    assert_eq!(stale_after.finished_at, Some(reap_now));
+    assert!(stale_after.lease_expires_at.is_none());
+    let stale_schedule_after = repository
+        .find(stale_schedule.id)
+        .await
+        .expect("读取失联任务失败")
+        .expect("任务应存在");
+    assert_eq!(
+        stale_schedule_after.last_run_status.as_deref(),
+        Some(RUN_STATUS_FAILED)
+    );
+    let fresh_after = repository
+        .find_run(fresh_schedule.id, fresh_run)
+        .await
+        .expect("读取存活运行失败")
+        .expect("运行应存在");
+    assert_eq!(fresh_after.status, RUN_STATUS_RUNNING);
+    assert_eq!(fresh_after.lease_expires_at, Some(fresh_lease));
+    assert_eq!(
+        repository
+            .reap_stale_runs(reap_now)
+            .await
+            .expect("重复回收失败"),
+        0
+    );
+    assert!(
+        !repository
+            .finish_run(stale_run, "runner-b", &finish)
+            .await
+            .expect("回收后收尾失败"),
+        "回收后的运行不应被原 runner 覆盖结果"
+    );
+
+    cleanup_schedule_workspace(&mut connection, workspace_id).await;
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn schedule_manual_trigger_respects_status_and_concurrency() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let (workspace_id, mut connection) = schedule_test_workspace(&url, "schedule-manual").await;
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysScheduleRepository::new(&database, &scope);
+    let base = schedule_utc(2026, 12, 20, 12, 0, 0);
+    let audit = SysAuditEntry::new("test", "test.schedule");
+    let manual_audit = SysAuditEntry::new("test", "test.schedule.manual");
+
+    let active = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("手动触发任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(schedule_utc(2026, 12, 20, 13, 0, 0)),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建任务失败");
+    let first = repository
+        .create_manual_run(active.id, base, &manual_audit)
+        .await
+        .expect("首次手动触发失败");
+    let (first_fire, first_run) = match first {
+        SysScheduleManualTrigger::Created { fire_id, run_id } => (fire_id, run_id),
+        other => panic!("首次手动触发应成功，实际：{other:?}"),
+    };
+    let fire_row: (String, Option<DateTime<Utc>>, String) = sqlx::query_as(
+        "SELECT trigger_source, slot_at, outcome FROM sys_schedule_fires WHERE id = $1",
+    )
+    .bind(first_fire.as_i64())
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询手动触发台账失败");
+    assert_eq!(fire_row.0, "manual");
+    assert!(fire_row.1.is_none());
+    assert_eq!(fire_row.2, "run_created");
+    let first_run_row = repository
+        .find_run(active.id, first_run)
+        .await
+        .expect("读取运行失败")
+        .expect("运行应存在");
+    assert_eq!(first_run_row.trigger_source, "manual");
+    assert_eq!(first_run_row.status, RUN_STATUS_QUEUED);
+
+    let limited = repository
+        .create_manual_run(
+            active.id,
+            base + chrono::Duration::seconds(1),
+            &manual_audit,
+        )
+        .await
+        .expect("并发门禁手动触发失败");
+    let limited_fire = match limited {
+        SysScheduleManualTrigger::ConcurrencyLimited {
+            fire_id,
+            active_runs,
+        } => {
+            assert_eq!(active_runs, 1);
+            fire_id
+        }
+        other => panic!("并发超限应被拒绝，实际：{other:?}"),
+    };
+    let rejected_row: (String, Option<String>) =
+        sqlx::query_as("SELECT outcome, reason FROM sys_schedule_fires WHERE id = $1")
+            .bind(limited_fire.as_i64())
+            .fetch_one(&mut connection)
+            .await
+            .expect("查询拒绝台账失败");
+    assert_eq!(rejected_row.0, "rejected");
+    assert_eq!(rejected_row.1.as_deref(), Some("concurrency_limit"));
+
+    let claim_at = base + chrono::Duration::seconds(10);
+    let lease_until = base + chrono::Duration::seconds(40);
+    assert!(
+        repository
+            .claim_queued_run(first_run, "runner-a", claim_at, lease_until)
+            .await
+            .expect("认领运行失败")
+            .is_some()
+    );
+    assert!(
+        repository
+            .finish_run(
+                first_run,
+                "runner-a",
+                &SysScheduleRunFinish {
+                    status: RUN_STATUS_SUCCEEDED.to_owned(),
+                    result: None,
+                    logs: None,
+                    error_code: None,
+                    error_message: None,
+                    duration_ms: Some(5),
+                    finished_at: claim_at + chrono::Duration::seconds(5),
+                },
+            )
+            .await
+            .expect("收尾运行失败")
+    );
+    let third = repository
+        .create_manual_run(
+            active.id,
+            base + chrono::Duration::seconds(20),
+            &manual_audit,
+        )
+        .await
+        .expect("释放容量后手动触发失败");
+    let third_run = match third {
+        SysScheduleManualTrigger::Created { run_id, .. } => run_id,
+        other => panic!("释放容量后手动触发应成功，实际：{other:?}"),
+    };
+    assert_ne!(third_run, first_run);
+
+    let (runs, run_total) = repository
+        .list_runs(active.id, PageParams::new(Some(1), Some(10)))
+        .await
+        .expect("查询运行历史失败");
+    assert_eq!(run_total, 2);
+    assert_eq!(runs[0].id, third_run);
+    assert_eq!(runs[1].id, first_run);
+
+    let mut parallel_input = schedule_input("并行上限二");
+    parallel_input.max_parallel = 2;
+    let parallel = repository
+        .create(
+            SysScheduleCreate {
+                input: parallel_input,
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(schedule_utc(2026, 12, 21, 0, 0, 0)),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建并行任务失败");
+    assert!(matches!(
+        repository
+            .create_manual_run(parallel.id, base, &manual_audit)
+            .await
+            .expect("并行任务首次手动触发失败"),
+        SysScheduleManualTrigger::Created { .. }
+    ));
+    assert!(matches!(
+        repository
+            .create_manual_run(parallel.id, base, &manual_audit)
+            .await
+            .expect("并行任务第二次手动触发失败"),
+        SysScheduleManualTrigger::Created { .. }
+    ));
+    let parallel_limited = repository
+        .create_manual_run(parallel.id, base, &manual_audit)
+        .await
+        .expect("并行任务第三次手动触发失败");
+    assert!(matches!(
+        parallel_limited,
+        SysScheduleManualTrigger::ConcurrencyLimited { active_runs: 2, .. }
+    ));
+
+    let draft = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("草稿任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_DRAFT.to_owned(),
+                next_fire_at: None,
+            },
+            &audit,
+        )
+        .await
+        .expect("创建草稿任务失败");
+    assert_eq!(
+        repository
+            .create_manual_run(draft.id, base, &manual_audit)
+            .await
+            .expect("草稿手动触发查询失败"),
+        SysScheduleManualTrigger::InvalidStatus {
+            status: SCHEDULE_STATUS_DRAFT.to_owned(),
+        }
+    );
+
+    let paused_source = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("暂停任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(schedule_utc(2026, 12, 21, 0, 0, 0)),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建暂停任务失败");
+    let paused = repository
+        .set_status(
+            paused_source.id,
+            paused_source.version,
+            SCHEDULE_STATUS_PAUSED,
+            None,
+            &audit,
+        )
+        .await
+        .expect("暂停任务失败");
+    assert!(matches!(paused, WriteResult::Ok(_)));
+    assert!(matches!(
+        repository
+            .create_manual_run(paused_source.id, base, &manual_audit)
+            .await
+            .expect("暂停任务手动触发失败"),
+        SysScheduleManualTrigger::Created { .. }
+    ));
+
+    let archived_source = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("归档任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(schedule_utc(2026, 12, 21, 0, 0, 0)),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建归档任务失败");
+    let archived = repository
+        .archive(archived_source.id, archived_source.version, &audit)
+        .await
+        .expect("归档任务失败");
+    assert!(matches!(archived, WriteResult::Ok(_)));
+    assert_eq!(
+        repository
+            .create_manual_run(archived_source.id, base, &manual_audit)
+            .await
+            .expect("归档任务手动触发查询失败"),
+        SysScheduleManualTrigger::InvalidStatus {
+            status: SCHEDULE_STATUS_ARCHIVED.to_owned(),
+        }
+    );
+
+    assert_eq!(
+        repository
+            .create_manual_run(next_id(), base, &manual_audit)
+            .await
+            .expect("缺失任务手动触发查询失败"),
+        SysScheduleManualTrigger::NotFound
+    );
+
+    let manual_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_audit_logs
+         WHERE workspace_id = $1 AND action = 'test.schedule.manual'",
+    )
+    .bind(workspace_id.as_i64())
+    .fetch_one(&mut connection)
+    .await
+    .expect("统计手动触发审计失败");
+    assert_eq!(
+        manual_audits, 7,
+        "成功 / 拒绝与并行、暂停任务共 7 次手动触发应写审计"
+    );
+
+    cleanup_schedule_workspace(&mut connection, workspace_id).await;
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn scheduler_lease_acquires_renews_takes_over_and_expires() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let mut connection = sqlx::PgConnection::connect(&url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    let lease_name = format!("test-lease-{}", next_id());
+    let leases = SysSchedulerLeaseRepository::new(&database);
+    let base = schedule_utc(2026, 12, 20, 12, 0, 0);
+    let after = |seconds: i64| base + chrono::Duration::seconds(seconds);
+
+    assert!(
+        leases
+            .try_acquire_or_renew(&lease_name, "holder-a", base, after(10))
+            .await
+            .expect("holder-a 首次获取失败")
+    );
+    assert!(
+        !leases
+            .try_acquire_or_renew(&lease_name, "holder-b", after(1), after(11))
+            .await
+            .expect("holder-b 未过期抢租失败")
+    );
+    assert!(
+        leases
+            .try_acquire_or_renew(&lease_name, "holder-a", after(3), after(13))
+            .await
+            .expect("holder-a 续租失败")
+    );
+    let row: (String, DateTime<Utc>, DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
+        "SELECT holder_id, acquired_at, renewed_at, expires_at
+         FROM sys_scheduler_leases WHERE name = $1",
+    )
+    .bind(&lease_name)
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询租约失败");
+    assert_eq!(row.0, "holder-a");
+    assert_eq!(row.1, base, "未过期续租应保留原 acquired_at");
+    assert_eq!(row.2, after(3));
+    assert_eq!(row.3, after(13));
+
+    assert!(
+        leases
+            .try_acquire_or_renew(&lease_name, "holder-b", after(20), after(30))
+            .await
+            .expect("holder-b 过期接管失败")
+    );
+    let row: (String, DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
+        "SELECT holder_id, acquired_at, expires_at FROM sys_scheduler_leases WHERE name = $1",
+    )
+    .bind(&lease_name)
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询租约失败");
+    assert_eq!(row.0, "holder-b");
+    assert_eq!(row.1, after(20), "接管应重置 acquired_at");
+    assert_eq!(row.2, after(30));
+
+    assert!(
+        leases
+            .try_acquire_or_renew(&lease_name, "holder-b", after(40), after(50))
+            .await
+            .expect("holder-b 过期后重取失败")
+    );
+    let acquired: DateTime<Utc> =
+        sqlx::query_scalar("SELECT acquired_at FROM sys_scheduler_leases WHERE name = $1")
+            .bind(&lease_name)
+            .fetch_one(&mut connection)
+            .await
+            .expect("查询租约失败");
+    assert_eq!(acquired, after(40), "过期后重取应视为新任期");
+
+    sqlx::query("DELETE FROM sys_scheduler_leases WHERE name = $1")
+        .bind(&lease_name)
+        .execute(&mut connection)
+        .await
+        .expect("清理测试租约失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn schedule_purge_fires_keeps_active_runs_and_cascades_terminal() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let (workspace_id, mut connection) = schedule_test_workspace(&url, "schedule-purge").await;
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysScheduleRepository::new(&database, &scope);
+    let due = schedule_utc(2026, 12, 20, 12, 0, 0);
+    let audit = SysAuditEntry::new("test", "test.schedule");
+    let cutoff = Utc::now() - chrono::Duration::days(1);
+
+    let schedule = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("清理任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建任务失败");
+    let fired = repository
+        .materialize_due(schedule.id, schedule_utc(2026, 12, 20, 12, 0, 10), 60)
+        .await
+        .expect("到期处理失败");
+    let fire_id = fired.fire_id.expect("应写触发台账");
+    let run_id = fired.run_id.expect("应创建运行");
+    sqlx::query(
+        "UPDATE sys_schedule_fires SET created_at = now() - interval '10 days' WHERE id = $1",
+    )
+    .bind(fire_id.as_i64())
+    .execute(&mut connection)
+    .await
+    .expect("回填旧触发时间失败");
+
+    assert_eq!(
+        repository
+            .purge_fires_before(cutoff)
+            .await
+            .expect("清理触发台账失败"),
+        0,
+        "仍有排队运行保护的触发台账不应清理"
+    );
+
+    assert!(
+        repository
+            .claim_queued_run(
+                run_id,
+                "runner-a",
+                schedule_utc(2026, 12, 20, 12, 0, 12),
+                schedule_utc(2026, 12, 20, 12, 0, 42),
+            )
+            .await
+            .expect("认领运行失败")
+            .is_some()
+    );
+    assert!(
+        repository
+            .finish_run(
+                run_id,
+                "runner-a",
+                &SysScheduleRunFinish {
+                    status: RUN_STATUS_SUCCEEDED.to_owned(),
+                    result: None,
+                    logs: None,
+                    error_code: None,
+                    error_message: None,
+                    duration_ms: Some(10),
+                    finished_at: schedule_utc(2026, 12, 20, 12, 0, 20),
+                },
+            )
+            .await
+            .expect("收尾运行失败")
+    );
+    assert_eq!(
+        repository
+            .purge_fires_before(cutoff)
+            .await
+            .expect("清理触发台账失败"),
+        1
+    );
+    let remaining_fires: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sys_schedule_fires WHERE schedule_id = $1")
+            .bind(schedule.id.as_i64())
+            .fetch_one(&mut connection)
+            .await
+            .expect("统计触发台账失败");
+    let remaining_runs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM sys_schedule_runs WHERE schedule_id = $1")
+            .bind(schedule.id.as_i64())
+            .fetch_one(&mut connection)
+            .await
+            .expect("统计运行台账失败");
+    assert_eq!((remaining_fires, remaining_runs), (0, 0));
+
+    let recent_schedule = repository
+        .create(
+            SysScheduleCreate {
+                input: schedule_input("近期任务"),
+                origin: "manual".to_owned(),
+                status: SCHEDULE_STATUS_ACTIVE.to_owned(),
+                next_fire_at: Some(due),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建近期任务失败");
+    let recent_fire = repository
+        .materialize_due(
+            recent_schedule.id,
+            schedule_utc(2026, 12, 20, 12, 0, 10),
+            60,
+        )
+        .await
+        .expect("到期处理失败")
+        .fire_id
+        .expect("应写触发台账");
+    assert_eq!(
+        repository
+            .purge_fires_before(cutoff)
+            .await
+            .expect("清理触发台账失败"),
+        0,
+        "保留期内的触发台账不应清理"
+    );
+    let recent_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sys_schedule_fires WHERE id = $1)")
+            .bind(recent_fire.as_i64())
+            .fetch_one(&mut connection)
+            .await
+            .expect("查询触发台账失败");
+    assert!(recent_exists);
+
+    cleanup_schedule_workspace(&mut connection, workspace_id).await;
+}
+
+fn model_connection_input(
+    name: &str,
+    vendor: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+) -> SysModelConnectionInput {
+    SysModelConnectionInput {
+        name: name.to_owned(),
+        vendor: vendor.to_owned(),
+        format: "openai".to_owned(),
+        base_url: base_url.to_owned(),
+        api_key: api_key.map(str::to_owned),
+        timeout_ms: 60_000,
+    }
+}
+
+async fn cleanup_model_workspace(connection: &mut sqlx::PgConnection, workspace_id: SnowflakeId) {
+    sqlx::query("DELETE FROM sys_audit_logs WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut *connection)
+        .await
+        .expect("清理测试审计失败");
+    sqlx::query("DELETE FROM sys_models WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut *connection)
+        .await
+        .expect("清理测试模型失败");
+    sqlx::query("DELETE FROM sys_model_connections WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut *connection)
+        .await
+        .expect("清理测试连接失败");
+    sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut *connection)
+        .await
+        .expect("清理测试工作区失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn model_connection_repository_manages_connections_with_masks_and_optimistic_lock() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let (workspace_id, mut connection) = schedule_test_workspace(&url, "model-connection").await;
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysModelConnectionRepository::new(&database, &scope);
+    let audit = SysAuditEntry::new("test", "test.model.connection");
+
+    // 创建：显式凭据只回掩码。
+    let created = repository
+        .create(
+            model_connection_input(
+                "default",
+                "openai",
+                "https://api.openai.com/v1",
+                Some("sk-abcdefgh1234"),
+            ),
+            &audit,
+        )
+        .await
+        .expect("创建连接失败");
+    assert_eq!(created.status, "active");
+    assert_eq!(created.probe_state, "unknown");
+    assert!(created.has_api_key);
+    assert_eq!(created.api_key_masked.as_deref(), Some("sk-****1234"));
+    assert_eq!(created.version, 1);
+
+    // 创建：免认证连接允许空密钥，名称 trim 后落库。
+    let local = repository
+        .create(
+            model_connection_input(" local ", "ollama", "http://localhost:11434/v1", None),
+            &audit,
+        )
+        .await
+        .expect("创建本地连接失败");
+    assert_eq!(local.name, "local");
+    assert!(!local.has_api_key);
+    assert!(local.api_key_masked.is_none());
+
+    // 重名冲突。
+    let duplicate = repository
+        .create(
+            model_connection_input(
+                "default",
+                "openai",
+                "https://api.openai.com/v1",
+                Some("sk-other-12345678"),
+            ),
+            &audit,
+        )
+        .await;
+    assert!(
+        matches!(duplicate, Err(StoreError::Conflict(_))),
+        "重名应返回冲突"
+    );
+
+    // 列表筛选：关键字与状态。
+    let (all, total) = repository
+        .list(None, None, PageParams::new(Some(1), Some(10)))
+        .await
+        .expect("查询连接列表失败");
+    assert_eq!(total, 2);
+    assert_eq!(all.len(), 2);
+    let (matched, total) = repository
+        .list(Some("ollama"), None, PageParams::new(None, None))
+        .await
+        .expect("按供应商筛选失败");
+    assert_eq!(total, 1);
+    assert_eq!(matched[0].name, "local");
+    let (disabled, total) = repository
+        .list(None, Some("disabled"), PageParams::new(None, None))
+        .await
+        .expect("按状态筛选失败");
+    assert_eq!(total, 0);
+    assert!(disabled.is_empty());
+
+    // 更新：空串凭据保留原值；版本递增。
+    let mut renamed = model_connection_input(
+        "default-renamed",
+        "openai",
+        "https://proxy.example.com/v1",
+        Some(""),
+    );
+    renamed.timeout_ms = 45_000;
+    let updated = repository
+        .update(created.id, created.version, renamed, &audit)
+        .await
+        .expect("更新连接失败");
+    let updated = match updated {
+        WriteResult::Ok(item) => item,
+        other => panic!("更新应成功，实际：{other:?}"),
+    };
+    assert_eq!(updated.name, "default-renamed");
+    assert_eq!(updated.base_url, "https://proxy.example.com/v1");
+    assert_eq!(updated.timeout_ms, 45_000);
+    assert_eq!(updated.version, created.version + 1);
+    assert!(updated.has_api_key, "留空凭据应保留原值");
+    assert_eq!(updated.api_key_masked.as_deref(), Some("sk-****1234"));
+
+    // 乐观锁冲突。
+    let stale = repository
+        .update(
+            created.id,
+            created.version,
+            model_connection_input(
+                "stale",
+                "openai",
+                "https://api.openai.com/v1",
+                Some("sk-stale-12345678"),
+            ),
+            &audit,
+        )
+        .await
+        .expect("过期更新不应是存储错误");
+    assert!(matches!(stale, WriteResult::Conflict));
+
+    // 启停。
+    let disabled = repository
+        .set_status(created.id, updated.version, "disabled", &audit)
+        .await
+        .expect("停用连接失败");
+    let disabled = match disabled {
+        WriteResult::Ok(item) => item,
+        other => panic!("停用应成功，实际：{other:?}"),
+    };
+    assert_eq!(disabled.status, "disabled");
+    assert_eq!(disabled.version, updated.version + 1);
+
+    // 其下存在模型时禁止删除。
+    let model_id = next_id();
+    sqlx::query(
+        "INSERT INTO sys_models (id, workspace_id, connection_id, model, model_type)
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(model_id.as_i64())
+    .bind(workspace_id.as_i64())
+    .bind(created.id.as_i64())
+    .bind("gpt-4o-mini")
+    .bind("chat")
+    .execute(&mut connection)
+    .await
+    .expect("写入测试模型失败");
+    let blocked = repository
+        .delete(created.id, &audit)
+        .await
+        .expect("删除冲突不应是存储错误");
+    assert!(
+        matches!(blocked, WriteResult::Conflict),
+        "连接下存在模型时应拒绝删除"
+    );
+
+    // 删除模型后可删除连接。
+    sqlx::query("DELETE FROM sys_models WHERE id = $1")
+        .bind(model_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试模型失败");
+    let deleted = repository
+        .delete(created.id, &audit)
+        .await
+        .expect("删除连接失败");
+    assert!(matches!(deleted, WriteResult::Ok(())));
+    assert!(
+        repository
+            .find(created.id)
+            .await
+            .expect("查询失败")
+            .is_none()
+    );
+
+    let missing = repository
+        .delete(created.id, &audit)
+        .await
+        .expect("删除不存在不应是存储错误");
+    assert!(matches!(missing, WriteResult::NotFound));
+
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_audit_logs WHERE workspace_id = $1 AND action = $2",
+    )
+    .bind(workspace_id.as_i64())
+    .bind("test.model.connection")
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询审计日志失败");
+    assert_eq!(
+        audit_count, 5,
+        "创建 2 次 + 更新 1 次 + 停用 1 次 + 删除 1 次"
+    );
+
+    cleanup_model_workspace(&mut connection, workspace_id).await;
+}
+
+/// 为测试工作区补种 `model_type` 字典（含启用与停用条目）；默认库的种子仅属于默认工作区。
+async fn seed_model_type_dict(connection: &mut sqlx::PgConnection, workspace_id: SnowflakeId) {
+    let type_id = next_id();
+    sqlx::query(
+        "INSERT INTO sys_dict_types (id, workspace_id, code, name, status, is_system)
+         VALUES ($1, $2, 'model_type', '模型类型', 'active', false)",
+    )
+    .bind(type_id.as_i64())
+    .bind(workspace_id.as_i64())
+    .execute(&mut *connection)
+    .await
+    .expect("写入模型类型字典失败");
+    for (value, label, status, sort) in [
+        ("chat", "对话", "active", 10_i32),
+        ("embedding", "嵌入", "active", 20_i32),
+        ("legacy", "旧类型", "disabled", 30_i32),
+    ] {
+        let item_id = next_id();
+        sqlx::query(
+            "INSERT INTO sys_dict_items
+                 (id, workspace_id, type_id, label, value, tag_type, sort, status, is_system)
+             VALUES ($1, $2, $3, $4, $5, 'default', $6, $7, false)",
+        )
+        .bind(item_id.as_i64())
+        .bind(workspace_id.as_i64())
+        .bind(type_id.as_i64())
+        .bind(label)
+        .bind(value)
+        .bind(sort)
+        .bind(status)
+        .execute(&mut *connection)
+        .await
+        .expect("写入模型类型字典项失败");
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let (workspace_id, mut connection) = schedule_test_workspace(&url, "model-registry").await;
+    seed_model_type_dict(&mut connection, workspace_id).await;
+    let scope = WorkspaceScope::new(workspace_id);
+    let connections = SysModelConnectionRepository::new(&database, &scope);
+    let models = SysModelRepository::new(&database, &scope);
+    let conn_audit = SysAuditEntry::new("test", "test.model.connection");
+    let audit = SysAuditEntry::new("test", "test.model");
+
+    let owner_conn = connections
+        .create(
+            model_connection_input(
+                "vendor-a",
+                "openai",
+                "https://api.openai.com/v1",
+                Some("sk-test-123456"),
+            ),
+            &conn_audit,
+        )
+        .await
+        .expect("创建连接失败");
+    let second_conn = connections
+        .create(
+            model_connection_input("vendor-b", "ollama", "http://localhost:11434/v1", None),
+            &conn_audit,
+        )
+        .await
+        .expect("创建第二个连接失败");
+
+    // 创建：模型标识与类型 trim 后落库，默认值正确。
+    let created = models
+        .create(
+            SysModelInput {
+                connection_id: owner_conn.id,
+                model: " gpt-4o-mini ".to_owned(),
+                model_type: " chat ".to_owned(),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建模型失败");
+    assert_eq!(created.model, "gpt-4o-mini");
+    assert_eq!(created.model_type, "chat");
+    assert_eq!(created.connection_id, owner_conn.id);
+    assert_eq!(created.status, "active");
+    assert_eq!(created.probe_state, "unknown");
+    assert!(created.probe_latency_ms.is_none());
+    assert!(created.probe_at.is_none());
+    assert_eq!(created.capability_overrides, json!({}));
+    assert_eq!(created.version, 1);
+
+    // 模型标识连接内唯一；跨连接允许同名。
+    let duplicate = models
+        .create(
+            SysModelInput {
+                connection_id: owner_conn.id,
+                model: "gpt-4o-mini".to_owned(),
+                model_type: "chat".to_owned(),
+            },
+            &audit,
+        )
+        .await;
+    assert!(
+        matches!(duplicate, Err(StoreError::Conflict(_))),
+        "同连接重名应冲突"
+    );
+    let other = models
+        .create(
+            SysModelInput {
+                connection_id: second_conn.id,
+                model: "gpt-4o-mini".to_owned(),
+                model_type: "chat".to_owned(),
+            },
+            &audit,
+        )
+        .await
+        .expect("跨连接允许相同模型标识");
+    assert_eq!(other.connection_id, second_conn.id);
+
+    // 模型类型必须取字典中启用的条目；连接必须存在。
+    for (model, model_type) in [("legacy-model", "legacy"), ("unknown-model", "vision")] {
+        let rejected = models
+            .create(
+                SysModelInput {
+                    connection_id: owner_conn.id,
+                    model: model.to_owned(),
+                    model_type: model_type.to_owned(),
+                },
+                &audit,
+            )
+            .await;
+        assert!(
+            matches!(rejected, Err(StoreError::Invalid(_))),
+            "模型类型 `{model_type}` 应被拒绝"
+        );
+    }
+    let missing_conn = models
+        .create(
+            SysModelInput {
+                connection_id: next_id(),
+                model: "orphan".to_owned(),
+                model_type: "chat".to_owned(),
+            },
+            &audit,
+        )
+        .await;
+    assert!(
+        matches!(missing_conn, Err(StoreError::Invalid(_))),
+        "不存在的连接应被拒绝"
+    );
+
+    // 列表筛选：连接、关键字（忽略大小写）、类型、状态。
+    let (all, total) = models
+        .list(
+            &SysModelFilter::default(),
+            PageParams::new(Some(1), Some(10)),
+        )
+        .await
+        .expect("查询模型列表失败");
+    assert_eq!(total, 2);
+    assert_eq!(all.len(), 2);
+    let (by_conn, total) = models
+        .list(
+            &SysModelFilter {
+                connection_id: Some(owner_conn.id),
+                ..Default::default()
+            },
+            PageParams::new(None, None),
+        )
+        .await
+        .expect("按连接筛选失败");
+    assert_eq!(total, 1);
+    assert_eq!(by_conn[0].id, created.id);
+    let (by_keyword, total) = models
+        .list(
+            &SysModelFilter {
+                keyword: Some("4O-MINI".to_owned()),
+                ..Default::default()
+            },
+            PageParams::new(None, None),
+        )
+        .await
+        .expect("按关键字筛选失败");
+    assert_eq!(total, 2);
+    assert_eq!(by_keyword.len(), 2);
+    let (by_type, total) = models
+        .list(
+            &SysModelFilter {
+                model_type: Some("embedding".to_owned()),
+                ..Default::default()
+            },
+            PageParams::new(None, None),
+        )
+        .await
+        .expect("按类型筛选失败");
+    assert_eq!(total, 0);
+    assert!(by_type.is_empty());
+    let (by_status, total) = models
+        .list(
+            &SysModelFilter {
+                status: Some("disabled".to_owned()),
+                ..Default::default()
+            },
+            PageParams::new(None, None),
+        )
+        .await
+        .expect("按状态筛选失败");
+    assert_eq!(total, 0);
+    assert!(by_status.is_empty());
+
+    // 更新：改名与类型，版本递增；过期版本与重名冲突。
+    let updated = models
+        .update(
+            created.id,
+            created.version,
+            SysModelUpdate {
+                model: " gpt-4o ".to_owned(),
+                model_type: "embedding".to_owned(),
+            },
+            &audit,
+        )
+        .await
+        .expect("更新模型失败");
+    let updated = match updated {
+        WriteResult::Ok(item) => item,
+        other => panic!("更新应成功，实际：{other:?}"),
+    };
+    assert_eq!(updated.model, "gpt-4o");
+    assert_eq!(updated.model_type, "embedding");
+    assert_eq!(updated.version, created.version + 1);
+
+    let stale = models
+        .update(
+            created.id,
+            created.version,
+            SysModelUpdate {
+                model: "stale".to_owned(),
+                model_type: "chat".to_owned(),
+            },
+            &audit,
+        )
+        .await
+        .expect("过期更新不应是存储错误");
+    assert!(matches!(stale, WriteResult::Conflict));
+
+    let conflict_model = models
+        .create(
+            SysModelInput {
+                connection_id: owner_conn.id,
+                model: "dup-model".to_owned(),
+                model_type: "chat".to_owned(),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建重名测试模型失败");
+    let rename_conflict = models
+        .update(
+            updated.id,
+            updated.version,
+            SysModelUpdate {
+                model: "dup-model".to_owned(),
+                model_type: "embedding".to_owned(),
+            },
+            &audit,
+        )
+        .await;
+    assert!(
+        matches!(rename_conflict, Err(StoreError::Conflict(_))),
+        "更新为同连接下已有模型标识应冲突"
+    );
+
+    // 启停与乐观锁。
+    let disabled = models
+        .set_status(updated.id, updated.version, "disabled", &audit)
+        .await
+        .expect("停用模型失败");
+    let disabled = match disabled {
+        WriteResult::Ok(item) => item,
+        other => panic!("停用应成功，实际：{other:?}"),
+    };
+    assert_eq!(disabled.status, "disabled");
+    assert_eq!(disabled.version, updated.version + 1);
+    let stale_status = models
+        .set_status(updated.id, updated.version, "active", &audit)
+        .await
+        .expect("过期启停不应是存储错误");
+    assert!(matches!(stale_status, WriteResult::Conflict));
+
+    // 连接下存在模型时禁止删除连接；模型删除后可删除连接。
+    let blocked = connections
+        .delete(owner_conn.id, &conn_audit)
+        .await
+        .expect("删除冲突不应是存储错误");
+    assert!(matches!(blocked, WriteResult::Conflict));
+
+    let deleted = models
+        .delete(conflict_model.id, &audit)
+        .await
+        .expect("删除模型失败");
+    assert!(matches!(deleted, WriteResult::Ok(())));
+    let deleted = models
+        .delete(updated.id, &audit)
+        .await
+        .expect("删除模型失败");
+    assert!(matches!(deleted, WriteResult::Ok(())));
+    assert!(
+        models
+            .find(updated.id)
+            .await
+            .expect("查询模型失败")
+            .is_none()
+    );
+    let missing = models
+        .delete(updated.id, &audit)
+        .await
+        .expect("删除不存在不应是存储错误");
+    assert!(matches!(missing, WriteResult::NotFound));
+
+    let removed_conn = connections
+        .delete(owner_conn.id, &conn_audit)
+        .await
+        .expect("删除空连接失败");
+    assert!(matches!(removed_conn, WriteResult::Ok(())));
+
+    // 审计：创建 3 次 + 更新 1 次 + 停用 1 次 + 删除 2 次。
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_audit_logs WHERE workspace_id = $1 AND action = $2",
+    )
+    .bind(workspace_id.as_i64())
+    .bind("test.model")
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询审计日志失败");
+    assert_eq!(audit_count, 7);
+
+    cleanup_model_workspace(&mut connection, workspace_id).await;
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn model_probe_target_and_writeback_preserve_version() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let (workspace_id, mut connection) = schedule_test_workspace(&url, "model-probe").await;
+    seed_model_type_dict(&mut connection, workspace_id).await;
+    let scope = WorkspaceScope::new(workspace_id);
+    let audit = SysAuditEntry::new("test", "test.model.probe");
+    let connections = SysModelConnectionRepository::new(&database, &scope);
+    let models = SysModelRepository::new(&database, &scope);
+
+    let created = connections
+        .create(
+            model_connection_input(
+                "default",
+                "openai",
+                "http://127.0.0.1:9/v1",
+                Some("sk-abcdefgh1234"),
+            ),
+            &audit,
+        )
+        .await
+        .expect("创建连接失败");
+
+    // 探活目标携带明文凭据，但调试输出必须脱敏。
+    let target = connections
+        .find_target(created.id)
+        .await
+        .expect("读取探活目标失败")
+        .expect("探活目标应存在");
+    assert_eq!(target.format, "openai");
+    assert_eq!(target.base_url, "http://127.0.0.1:9/v1");
+    assert_eq!(target.api_key, "sk-abcdefgh1234");
+    assert_eq!(target.timeout_ms, 60_000);
+    assert!(!format!("{target:?}").contains("sk-abcdefgh1234"));
+    assert!(
+        connections
+            .find_target(next_id())
+            .await
+            .expect("读取不存在连接失败")
+            .is_none()
+    );
+
+    // 回退模型只取启用状态；停用模型被跳过。
+    assert!(
+        models
+            .first_active_model(created.id)
+            .await
+            .expect("查询回退模型失败")
+            .is_none()
+    );
+    models
+        .create(
+            SysModelInput {
+                connection_id: created.id,
+                model: "gpt-4o-mini".to_owned(),
+                model_type: "chat".to_owned(),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建启用模型失败");
+    let disabled = models
+        .create(
+            SysModelInput {
+                connection_id: created.id,
+                model: "disabled-model".to_owned(),
+                model_type: "chat".to_owned(),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建待停用模型失败");
+    models
+        .set_status(disabled.id, disabled.version, "disabled", &audit)
+        .await
+        .expect("停用模型失败");
+    let fallback = models
+        .first_active_model(created.id)
+        .await
+        .expect("查询回退模型失败");
+    assert_eq!(fallback.as_deref(), Some("gpt-4o-mini"));
+
+    // 回写不可达结果：写入结论、原因、耗时、摘要与时间，版本不变。
+    let failed = ProbeWrite {
+        state: "unreachable",
+        reason: Some("auth_failed"),
+        latency_ms: 42,
+        error: Some("HTTP 401: unauthorized"),
+    };
+    let updated = match connections
+        .set_probe(created.id, &failed, &audit)
+        .await
+        .expect("回写探活结果失败")
+    {
+        WriteResult::Ok(item) => item,
+        other => panic!("回写应成功，实际：{other:?}"),
+    };
+    assert_eq!(updated.probe_state, "unreachable");
+    assert_eq!(updated.probe_reason.as_deref(), Some("auth_failed"));
+    assert_eq!(updated.probe_latency_ms, Some(42));
+    assert_eq!(
+        updated.probe_error.as_deref(),
+        Some("HTTP 401: unauthorized")
+    );
+    assert!(updated.probe_at.is_some());
+    assert_eq!(
+        updated.version, created.version,
+        "探活回写不应递增乐观锁版本"
+    );
+
+    // 再次回写可达：清空原因与错误摘要。
+    let reachable = ProbeWrite {
+        state: "reachable",
+        reason: None,
+        latency_ms: 7,
+        error: None,
+    };
+    let updated = match connections
+        .set_probe(created.id, &reachable, &audit)
+        .await
+        .expect("回写可达结果失败")
+    {
+        WriteResult::Ok(item) => item,
+        other => panic!("回写应成功，实际：{other:?}"),
+    };
+    assert_eq!(updated.probe_state, "reachable");
+    assert!(updated.probe_reason.is_none());
+    assert_eq!(updated.probe_latency_ms, Some(7));
+    assert!(updated.probe_error.is_none());
+
+    // 不存在的连接返回 NotFound，且不产生审计。
+    let missing = connections
+        .set_probe(next_id(), &reachable, &audit)
+        .await
+        .expect("回写不存在连接不应是存储错误");
+    assert!(matches!(missing, WriteResult::NotFound));
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_audit_logs WHERE workspace_id = $1 AND action = $2",
+    )
+    .bind(workspace_id.as_i64())
+    .bind("test.model.probe")
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询审计日志失败");
+    assert_eq!(audit_count, 2, "两次成功回写各记一条审计，未命中不记");
+
+    cleanup_model_workspace(&mut connection, workspace_id).await;
+}
+
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn model_probe_writeback_preserves_version() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let (workspace_id, mut connection) = schedule_test_workspace(&url, "model-writeback").await;
+    seed_model_type_dict(&mut connection, workspace_id).await;
+    let scope = WorkspaceScope::new(workspace_id);
+    let audit = SysAuditEntry::new("test", "test.model.writeback");
+    let connections = SysModelConnectionRepository::new(&database, &scope);
+    let models = SysModelRepository::new(&database, &scope);
+    let owner = connections
+        .create(
+            model_connection_input(
+                "owner",
+                "openai",
+                "http://127.0.0.1:9/v1",
+                Some("sk-abcdefgh1234"),
+            ),
+            &audit,
+        )
+        .await
+        .expect("创建连接失败");
+    let created = models
+        .create(
+            SysModelInput {
+                connection_id: owner.id,
+                model: "gpt-4o-mini".to_owned(),
+                model_type: "chat".to_owned(),
+            },
+            &audit,
+        )
+        .await
+        .expect("创建模型失败");
+
+    let failed = ProbeWrite {
+        state: "auth_reachable",
+        reason: Some("model_not_found"),
+        latency_ms: 35,
+        error: Some("HTTP 404: model not found"),
+    };
+    let updated = match models
+        .set_probe(created.id, &failed, &audit)
+        .await
+        .expect("回写模型探活失败")
+    {
+        WriteResult::Ok(item) => item,
+        other => panic!("回写应成功，实际：{other:?}"),
+    };
+    assert_eq!(updated.probe_state, "auth_reachable");
+    assert_eq!(updated.probe_reason.as_deref(), Some("model_not_found"));
+    assert_eq!(updated.probe_latency_ms, Some(35));
+    assert_eq!(
+        updated.probe_error.as_deref(),
+        Some("HTTP 404: model not found")
+    );
+    assert!(updated.probe_at.is_some());
+    assert_eq!(
+        updated.version, created.version,
+        "探活回写不应递增乐观锁版本"
+    );
+
+    let answerable = ProbeWrite {
+        state: "answerable",
+        reason: None,
+        latency_ms: 12,
+        error: None,
+    };
+    let updated = match models
+        .set_probe(created.id, &answerable, &audit)
+        .await
+        .expect("回写可答失败")
+    {
+        WriteResult::Ok(item) => item,
+        other => panic!("回写应成功，实际：{other:?}"),
+    };
+    assert_eq!(updated.probe_state, "answerable");
+    assert!(updated.probe_reason.is_none());
+    assert_eq!(updated.probe_latency_ms, Some(12));
+    assert!(updated.probe_error.is_none());
+
+    // 列表返回最新探活结果。
+    let (listed, _total) = models
+        .list(
+            &SysModelFilter {
+                connection_id: Some(owner.id),
+                ..Default::default()
+            },
+            PageParams::new(None, None),
+        )
+        .await
+        .expect("查询模型列表失败");
+    assert_eq!(listed[0].probe_state, "answerable");
+    assert!(listed[0].probe_reason.is_none());
+    assert_eq!(listed[0].probe_latency_ms, Some(12));
+
+    // 不存在的模型返回 NotFound，且不产生审计。
+    let missing = models
+        .set_probe(next_id(), &answerable, &audit)
+        .await
+        .expect("回写不存在模型不应是存储错误");
+    assert!(matches!(missing, WriteResult::NotFound));
+    let audit_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_audit_logs WHERE workspace_id = $1 AND action = $2",
+    )
+    .bind(workspace_id.as_i64())
+    .bind("test.model.writeback")
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询审计日志失败");
+    assert_eq!(audit_count, 2, "两次成功回写各记一条审计，未命中不记");
+
+    cleanup_model_workspace(&mut connection, workspace_id).await;
 }

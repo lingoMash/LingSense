@@ -1,0 +1,9 @@
+kind = "script"
+id = "schedule_demo"
+name = "定时任务示例"
+name_en = "Schedule Demo"
+version = "0.1.0"
+description = "演示定时任务：记录触发日志并返回调用参数，用于验证定时任务调度链路。"
+description_en = "Demonstrates scheduled tasks: logs the trigger and echoes arguments."
+load_order = 20
+exposure = ["schedule"]

@@ -9,8 +9,8 @@ use std::time::Instant;
 
 use axum::body::{Body, HttpBody, to_bytes};
 use axum::extract::Request;
-use axum::http::HeaderMap;
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
 use serde_json::{Map, Value};
@@ -49,6 +49,21 @@ pub async fn layer(request: Request, next: Next) -> Response {
     let response = next.run(request).await;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let status = response.status();
+    // 101 升级响应不能缓冲响应体，否则会破坏 WebSocket 握手；只记占位说明。
+    if status == StatusCode::SWITCHING_PROTOCOLS {
+        tracing::debug!(
+            request_id = %request_id,
+            method = %method,
+            path = %path,
+            query = %query,
+            params = %params,
+            status = status.as_u16(),
+            response = "<upgrade>",
+            elapsed_ms,
+            "frontend request logged"
+        );
+        return response;
+    }
     let (parts, body) = response.into_parts();
     let (response_body, body) = capture_body(&parts.headers, body).await;
     let response = Response::from_parts(parts, body);

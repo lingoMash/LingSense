@@ -13,7 +13,7 @@
     "web_files": 137,
     "commits": 15,
     "first_commit": "2026-12-12",
-    "builtin_tools": 23,
+    "builtin_tools": 100,
     "data_scope_modes": 5
   },
   "comparables": [
@@ -93,7 +93,7 @@
       "name": "LingSense",
       "group": "受治理的扩展底座（空白位）",
       "build": "Rhai 脚本包（manifest + main.rhai + schema.sql）声明式扩展",
-      "governance": "RBAC + 5 种数据范围 + 审计 + 可选 SM2/SM3/SM4；页面 / API / 脚本入口 / Agent 工具共用权限码；23 个内置工具复用同一 HTTP 处理链",
+      "governance": "RBAC + 5 种数据范围 + 审计 + 可选 SM2/SM3/SM4；页面 / API / 脚本入口 / Agent 工具共用权限码；100 个内置工具复用同一 HTTP 处理链",
       "license_deploy": "Apache-2.0（仓库声明）；私有化自托管；尚未公开发布（无 git remote）",
       "signal": "v0.1.0；约 3.7 万行 Rust / 12 crates；137 个前端文件；15 次提交（2026-12-12 至 2026-12-17）",
       "implication": "差异化资产已落地；短板是生态冷启动与 Agent 运行时完成度"

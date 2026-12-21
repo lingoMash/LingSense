@@ -13,7 +13,7 @@ use lingsense_api::whitelist::UrlWhitelist;
 use lingsense_auth::{
     AuthSettings, DefaultAuthService, RedisSessionStore, hash_password, validate_password,
 };
-use lingsense_core::config::{AppConfig, ModelConfig, ScriptsConfig};
+use lingsense_core::config::{AppConfig, ModelConfig, ScheduleConfig, ScriptsConfig};
 use lingsense_core::id::IdGenerator;
 use lingsense_llm::{ChatModel, OpenAiChatModel, OpenAiModelConfig};
 use lingsense_mq::Nats;
@@ -65,6 +65,7 @@ async fn main() -> Result<()> {
         elapsed_ms = started.elapsed().as_millis() as u64,
         "database migrations applied"
     );
+    seed_model_from_config(&database, &config.model).await;
 
     let redis = RedisOps::connect(&config.redis.url)
         .await
@@ -90,7 +91,7 @@ async fn main() -> Result<()> {
     lingsense_api::tool_builtin::register_builtin_tools(&tools)
         .context("failed to register built-in tools")?;
     reconcile_builtin_tools(&database, &tools).await?;
-    let sessions = Arc::new(RedisSessionStore::new(redis));
+    let sessions = Arc::new(RedisSessionStore::new(redis.clone()));
     let auth: Arc<dyn lingsense_auth::AuthService> = Arc::new(DefaultAuthService::new(
         database.clone(),
         sessions,
@@ -177,11 +178,39 @@ async fn main() -> Result<()> {
         None
     };
 
+    let realtime_ticket_store = Arc::new(lingsense_api::realtime::ticket::RedisTicketStore::new(
+        redis.clone(),
+    ));
+    let realtime_backend = Arc::new(lingsense_api::realtime::backend::RedisNatsBackend::new(
+        redis.clone(),
+        nats.clone(),
+    ));
+    let realtime = Arc::new(lingsense_api::realtime::RealtimeGateway::new(
+        auth.clone(),
+        database.id_generator(),
+        lingsense_api::realtime::RealtimeOptions {
+            allowed_origins: config.realtime.allowed_origins.clone(),
+            ..Default::default()
+        },
+        realtime_ticket_store,
+        realtime_backend,
+    ));
+    let _fanout_task =
+        lingsense_api::realtime::spawn_fanout_listener(realtime.clone(), nats.clone())
+            .await
+            .context("failed to subscribe realtime NATS fanout")?;
+
     let script_limits = ScriptLimits {
         timeout_ms: config.scripts.timeout_ms,
         max_operations: config.scripts.max_operations,
         ..ScriptLimits::default()
     };
+    // 消息服务在事务提交后经实时网关推送 message.created；发送端口与脚本运行时共享同一实例。
+    let messages = Arc::new(
+        lingsense_api::message::MessageService::new(database.clone()).with_notifier(Arc::new(
+            lingsense_api::message::RealtimeMessageNotifier::new(realtime.clone()),
+        )),
+    );
     let script_workspace = WorkspaceScope::bootstrap().workspace_id();
     let script_file_folder = file_folder_segments(&config.scripts.file_folder);
     let script_publish_folder =
@@ -219,6 +248,10 @@ async fn main() -> Result<()> {
     .with_db(Arc::new(PgScriptDb::new(
         database.clone(),
         tokio::runtime::Handle::current(),
+    )))
+    .with_message(Arc::new(lingsense_api::message::ScriptMessageSender::new(
+        Arc::clone(&messages),
+        tokio::runtime::Handle::current(),
     )));
     // 系统脚本在启动时装配菜单/页面，可能调用同步 Host API，因此放到阻塞线程池。
     let load_config = script_config.clone();
@@ -226,6 +259,14 @@ async fn main() -> Result<()> {
         .await
         .context("script loading task failed")?
         .context("failed to load Rhai scripts")?;
+    // 暴露 api 通道的业务脚本自动登记为 Agent 工具（source = script）。
+    lingsense_api::scripts::reconcile_script_tools(
+        &database,
+        &WorkspaceScope::bootstrap(),
+        &scripts,
+    )
+    .await
+    .context("failed to reconcile script tools")?;
 
     let crypto = if config.crypto.sm2_private_key.trim().is_empty() {
         tracing::info!("communication encryption disabled; crypto.sm2_private_key is empty");
@@ -250,6 +291,20 @@ async fn main() -> Result<()> {
         Some(context)
     };
 
+    let script_host = Arc::new(lingsense_rhai::ScriptHost::new(script_config, scripts));
+    let schedule_tasks =
+        Arc::new(lingsense_api::schedule_tasks::BuiltinScheduleTaskRegistry::new());
+    let schedule = lingsense_api::schedule_runtime::ScheduleRuntime::start(
+        lingsense_api::schedule_runtime::ScheduleRuntimeDeps {
+            database: database.clone(),
+            nats: nats.clone(),
+            auth: auth.clone(),
+            scripts: script_host.clone(),
+            builtin_tasks: schedule_tasks.clone(),
+        },
+        config.schedule.clone(),
+        config.id.node_id,
+    );
     let state = AppState {
         database,
         cache,
@@ -258,7 +313,7 @@ async fn main() -> Result<()> {
         vector,
         graph,
         search,
-        scripts: Arc::new(lingsense_rhai::ScriptHost::new(script_config, scripts)),
+        scripts: script_host,
         tools,
         crypto,
         auth: auth.clone(),
@@ -270,6 +325,10 @@ async fn main() -> Result<()> {
         script_file_folder,
         script_local_dir,
         script_source_is_dir,
+        realtime,
+        messages,
+        schedule: schedule.clone(),
+        schedule_tasks,
         metrics: lingsense_api::metrics::install(),
     };
     let spike_state = spike::SpikeState {
@@ -295,7 +354,32 @@ async fn main() -> Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await
     .context("HTTP server exited with an error")?;
+    schedule.shutdown().await;
     Ok(())
+}
+
+/// 首次启动种子导入 `[model]` 配置：空表且配置完整时导入默认连接与对话模型。
+///
+/// 配置不完整、已有连接或导入失败只记录日志，不阻止服务启动。
+async fn seed_model_from_config(database: &Database, model: &ModelConfig) {
+    use lingsense_api::model_seed::{SeedOutcome, import_model_seed};
+
+    let scope = WorkspaceScope::bootstrap();
+    match import_model_seed(database, &scope, model).await {
+        Ok(SeedOutcome::Imported {
+            connection_id,
+            model_id,
+        }) => tracing::info!(
+            connection_id = connection_id.as_i64(),
+            model_id = model_id.as_i64(),
+            "model connection seeded from [model] config"
+        ),
+        Ok(SeedOutcome::SkippedExisting) => {
+            tracing::info!("model seed skipped: connections already exist");
+        }
+        Ok(SeedOutcome::SkippedInvalidConfig(_)) => {}
+        Err(error) => tracing::warn!(error = %error, "model seed import failed"),
+    }
 }
 
 /// 把内置工具注册表对账到持久化工具表：补登缺失项、同步定义变更、停用已下线项。
@@ -587,6 +671,56 @@ fn apply_env(config: &mut AppConfig) -> Result<()> {
             .parse()
             .context("SCRIPTS_MAX_OPERATIONS must be a number")?;
     }
+    if let Ok(value) = std::env::var("SCHEDULE_ENABLED") {
+        config.schedule.enabled = value
+            .parse()
+            .context("SCHEDULE_ENABLED must be true or false")?;
+    }
+    if let Ok(value) = std::env::var("SCHEDULE_SCAN_INTERVAL_MS") {
+        config.schedule.scan_interval_ms = value
+            .parse()
+            .context("SCHEDULE_SCAN_INTERVAL_MS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("SCHEDULE_MISFIRE_GRACE_SECONDS") {
+        config.schedule.misfire_grace_seconds = value
+            .parse()
+            .context("SCHEDULE_MISFIRE_GRACE_SECONDS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("SCHEDULE_LEASE_TTL_SECONDS") {
+        config.schedule.lease_ttl_seconds = value
+            .parse()
+            .context("SCHEDULE_LEASE_TTL_SECONDS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("SCHEDULE_LEASE_RENEW_INTERVAL_MS") {
+        config.schedule.lease_renew_interval_ms = value
+            .parse()
+            .context("SCHEDULE_LEASE_RENEW_INTERVAL_MS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("SCHEDULE_FIRE_RETENTION_DAYS") {
+        config.schedule.fire_retention_days = value
+            .parse()
+            .context("SCHEDULE_FIRE_RETENTION_DAYS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("SCHEDULE_RUN_LEASE_TTL_SECONDS") {
+        config.schedule.run_lease_ttl_seconds = value
+            .parse()
+            .context("SCHEDULE_RUN_LEASE_TTL_SECONDS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("SCHEDULE_RUN_HEARTBEAT_INTERVAL_MS") {
+        config.schedule.run_heartbeat_interval_ms = value
+            .parse()
+            .context("SCHEDULE_RUN_HEARTBEAT_INTERVAL_MS must be a number")?;
+    }
+    if let Ok(value) = std::env::var("SCHEDULE_WORKER_CONCURRENCY") {
+        config.schedule.worker_concurrency = value
+            .parse()
+            .context("SCHEDULE_WORKER_CONCURRENCY must be a number")?;
+    }
+    if let Ok(value) = std::env::var("SCHEDULE_MAX_LOG_BYTES") {
+        config.schedule.max_log_bytes = value
+            .parse()
+            .context("SCHEDULE_MAX_LOG_BYTES must be a number")?;
+    }
     if let Ok(value) = std::env::var("AUTH_SESSION_TTL_MINUTES") {
         config.auth.session_ttl_minutes = value
             .parse()
@@ -609,6 +743,9 @@ fn apply_env(config: &mut AppConfig) -> Result<()> {
     }
     if let Ok(value) = std::env::var("AUTH_URL_WHITELIST") {
         config.auth.url_whitelist = comma_list(&value);
+    }
+    if let Ok(value) = std::env::var("REALTIME_ALLOWED_ORIGINS") {
+        config.realtime.allowed_origins = comma_list(&value);
     }
     Ok(())
 }
@@ -667,6 +804,52 @@ fn validate(config: &AppConfig) -> Result<()> {
         bail!("search.url is empty: set config/config.toml or MEILISEARCH_URL");
     }
     validate_scripts(&config.scripts)?;
+    validate_schedule(&config.schedule)?;
+    lingsense_api::realtime::validate_allowed_origins(&config.realtime.allowed_origins)
+        .map_err(|error| anyhow::anyhow!("realtime.allowed_origins is invalid: {error}"))?;
+    Ok(())
+}
+
+/// 校验定时任务调度配置：周期非零，租约续期不超过有效期一半，清理保留期有界。
+fn validate_schedule(schedule: &ScheduleConfig) -> Result<()> {
+    if schedule.scan_interval_ms == 0 {
+        bail!("schedule.scan_interval_ms must be greater than 0");
+    }
+    if schedule.lease_ttl_seconds == 0 || schedule.lease_ttl_seconds > 3_600 {
+        bail!("schedule.lease_ttl_seconds must be between 1 and 3600");
+    }
+    if schedule.lease_renew_interval_ms == 0 {
+        bail!("schedule.lease_renew_interval_ms must be greater than 0");
+    }
+    if schedule.lease_renew_interval_ms.saturating_mul(2)
+        > schedule.lease_ttl_seconds.saturating_mul(1_000)
+    {
+        bail!(
+            "schedule.lease_renew_interval_ms must be at most half of schedule.lease_ttl_seconds"
+        );
+    }
+    if schedule.fire_retention_days == 0 || schedule.fire_retention_days > 36_500 {
+        bail!("schedule.fire_retention_days must be between 1 and 36500");
+    }
+    if schedule.run_lease_ttl_seconds == 0 || schedule.run_lease_ttl_seconds > 3_600 {
+        bail!("schedule.run_lease_ttl_seconds must be between 1 and 3600");
+    }
+    if schedule.run_heartbeat_interval_ms == 0 {
+        bail!("schedule.run_heartbeat_interval_ms must be greater than 0");
+    }
+    if schedule.run_heartbeat_interval_ms.saturating_mul(2)
+        > schedule.run_lease_ttl_seconds.saturating_mul(1_000)
+    {
+        bail!(
+            "schedule.run_heartbeat_interval_ms must be at most half of schedule.run_lease_ttl_seconds"
+        );
+    }
+    if schedule.worker_concurrency == 0 || schedule.worker_concurrency > 64 {
+        bail!("schedule.worker_concurrency must be between 1 and 64");
+    }
+    if schedule.max_log_bytes == 0 || schedule.max_log_bytes > 10 * 1024 * 1024 {
+        bail!("schedule.max_log_bytes must be between 1 and 10485760");
+    }
     Ok(())
 }
 
@@ -778,9 +961,12 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    use lingsense_core::config::ScriptsConfig;
+    use lingsense_core::config::{ScheduleConfig, ScriptsConfig};
 
-    use super::{valid_file_folder, valid_log_level, valid_script_source, validate_scripts};
+    use super::{
+        valid_file_folder, valid_log_level, valid_script_source, validate_schedule,
+        validate_scripts,
+    };
 
     #[test]
     fn accepts_only_known_log_levels() {
@@ -849,5 +1035,63 @@ mod tests {
             validate_scripts(&config).is_err(),
             "dir 来源要求 scripts.dir 非空"
         );
+    }
+
+    #[test]
+    fn validate_schedule_enforces_bounds_and_lease_window() {
+        let mut config = ScheduleConfig::default();
+        assert!(validate_schedule(&config).is_ok());
+
+        config.scan_interval_ms = 0;
+        assert!(validate_schedule(&config).is_err());
+
+        config = ScheduleConfig::default();
+        config.lease_ttl_seconds = 0;
+        assert!(validate_schedule(&config).is_err());
+        config.lease_ttl_seconds = 3_601;
+        assert!(validate_schedule(&config).is_err());
+
+        config = ScheduleConfig::default();
+        config.lease_renew_interval_ms = 5_000;
+        assert!(
+            validate_schedule(&config).is_ok(),
+            "续期间隔恰好为有效期一半应允许"
+        );
+        config.lease_renew_interval_ms = 5_001;
+        assert!(validate_schedule(&config).is_err());
+        config.lease_renew_interval_ms = 0;
+        assert!(validate_schedule(&config).is_err());
+
+        config = ScheduleConfig::default();
+        config.fire_retention_days = 0;
+        assert!(validate_schedule(&config).is_err());
+        config.fire_retention_days = 36_501;
+        assert!(validate_schedule(&config).is_err());
+
+        config = ScheduleConfig::default();
+        config.run_lease_ttl_seconds = 0;
+        assert!(validate_schedule(&config).is_err());
+        config.run_lease_ttl_seconds = 30;
+        config.run_heartbeat_interval_ms = 15_000;
+        assert!(
+            validate_schedule(&config).is_ok(),
+            "心跳间隔恰好为运行租约一半应允许"
+        );
+        config.run_heartbeat_interval_ms = 15_001;
+        assert!(validate_schedule(&config).is_err());
+        config.run_heartbeat_interval_ms = 0;
+        assert!(validate_schedule(&config).is_err());
+
+        config = ScheduleConfig::default();
+        config.worker_concurrency = 0;
+        assert!(validate_schedule(&config).is_err());
+        config.worker_concurrency = 65;
+        assert!(validate_schedule(&config).is_err());
+
+        config = ScheduleConfig::default();
+        config.max_log_bytes = 0;
+        assert!(validate_schedule(&config).is_err());
+        config.max_log_bytes = 10 * 1024 * 1024 + 1;
+        assert!(validate_schedule(&config).is_err());
     }
 }

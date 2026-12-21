@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-locale="zh">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>文档中心｜LingSense 开发与部署指南 · LingoMesh</title>
+  <meta name="description"
+    content="LingSense 官方文档中心：开发指南覆盖本地环境、配置、Rust 后端与 Vue 3 管理台启动、Rhai 脚本与提交前检查；部署指南覆盖 Docker Compose 私有化部署、国密加密、备份升级与健康检查。">
+  <meta name="keywords"
+    content="LingSense 文档,LingSense 开发指南,LingSense 部署指南,LingoMesh,Rust,Axum,Rhai,Vue 3,Docker Compose,私有化部署,国密,SM2,RBAC">
+  <meta name="author" content="LingoMesh">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
+  <meta name="theme-color" content="#0a2342">
+  <meta name="color-scheme" content="light">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+
+  <link rel="canonical" href="https://www.lingomesh.top/docs/">
+  <link rel="alternate" hreflang="zh-CN" href="https://www.lingomesh.top/docs/">
+  <link rel="alternate" hreflang="en" href="https://www.lingomesh.top/en/docs/">
+  <link rel="alternate" hreflang="x-default" href="https://www.lingomesh.top/docs/">
+
+  <link rel="icon" href="/assets/img/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/img/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="/assets/img/favicon-64.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/img/favicon-180.png">
+  <link rel="manifest" href="/site.webmanifest">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="LingSense · LingoMesh">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:title" content="LingSense 文档中心｜开发与部署指南">
+  <meta property="og:description"
+    content="两篇官方指南覆盖从本地开发到生产部署：环境准备、Rust 后端与 Vue 3 管理台、Rhai 脚本、Docker Compose 部署、国密加密、备份升级。">
+  <meta property="og:url" content="https://www.lingomesh.top/docs/">
+  <meta property="og:image" content="https://www.lingomesh.top/assets/img/og-cover.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="LingoMesh LingSense 文档中心 — 开发与部署指南">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="LingSense 文档中心｜开发与部署指南">
+  <meta name="twitter:description"
+    content="两篇官方指南覆盖从本地开发到生产部署：开发指南与部署指南。">
+  <meta name="twitter:image" content="https://www.lingomesh.top/assets/img/og-cover.png">
+  <meta name="twitter:image:alt" content="LingoMesh LingSense 文档中心 — 开发与部署指南">
+
+  <link rel="stylesheet" href="/assets/css/style.css">
+  <link rel="stylesheet" href="/assets/css/docs.css">
+  <script src="/assets/js/locale.js"></script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://www.lingomesh.top/#organization",
+        "name": "LingoMesh",
+        "url": "https://www.lingomesh.top/",
+        "logo": {
+          "@type": "ImageObject",
+          "url": "https://www.lingomesh.top/assets/img/logo.png",
+          "width": 390,
+          "height": 290
+        }
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://www.lingomesh.top/#website",
+        "url": "https://www.lingomesh.top/",
+        "name": "LingSense",
+        "alternateName": "LingoMesh LingSense",
+        "inLanguage": "zh-CN",
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" }
+      },
+      {
+        "@type": "CollectionPage",
+        "@id": "https://www.lingomesh.top/docs/#webpage",
+        "url": "https://www.lingomesh.top/docs/",
+        "name": "LingSense 文档中心",
+        "description": "LingSense 官方文档中心：开发指南覆盖本地环境、配置、Rust 后端与 Vue 3 管理台启动、Rhai 脚本与提交前检查；部署指南覆盖 Docker Compose 私有化部署、国密加密、备份升级与健康检查。",
+        "inLanguage": "zh-CN",
+        "isPartOf": { "@id": "https://www.lingomesh.top/#website" },
+        "about": { "@id": "https://www.lingomesh.top/#software" },
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" },
+        "mainEntity": {
+          "@type": "ItemList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "name": "开发指南",
+              "url": "https://www.lingomesh.top/docs/development/"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "name": "部署指南",
+              "url": "https://www.lingomesh.top/docs/deployment/"
+            }
+          ]
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": "https://www.lingomesh.top/docs/#breadcrumb",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "LingSense 首页",
+            "item": "https://www.lingomesh.top/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "文档中心",
+            "item": "https://www.lingomesh.top/docs/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <script>
+    document.documentElement.classList.add('js')
+  </script>
+</head>
+
+<body id="top">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="LingoMesh · LingSense 首页">
+        <img class="brand-logo" src="/assets/img/logo.png" alt="LingoMesh 标志" width="78" height="58">
+        <span class="brand-sep" aria-hidden="true"></span>
+        <span class="brand-product">LingSense</span>
+      </a>
+
+      <div class="header-tools">
+        <nav class="site-nav" id="siteNav" aria-label="主导航">
+          <a href="/#features">核心能力</a>
+          <a href="/#how">扩展机制</a>
+          <a href="/#architecture">架构</a>
+          <a href="/docs/" aria-current="page">文档</a>
+          <a href="/#faq">常见问题</a>
+          <a class="btn btn-primary btn-sm nav-cta" href="/#quickstart">快速开始</a>
+        </nav>
+
+        <a class="lang-switch" href="/en/docs/" hreflang="en" lang="en" data-lang-switch data-lang="en"
+          aria-label="Switch to English">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3.5 12h17M12 3c2.5 2.4 3.8 5.5 3.8 9s-1.3 6.6-3.8 9c-2.5-2.4-3.8-5.5-3.8-9S9.5 5.4 12 3z" />
+          </svg>
+          EN
+        </a>
+
+        <button class="nav-toggle" type="button" aria-controls="siteNav" aria-expanded="false" aria-label="打开导航菜单"
+          data-label-open="打开导航菜单" data-label-close="关闭导航菜单">
+          <svg class="icon icon-menu" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+          <svg class="icon icon-close" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="doc-main">
+    <section class="doc-hero" aria-labelledby="doc-title">
+      <div class="container">
+        <nav class="breadcrumbs" aria-label="面包屑">
+          <ol>
+            <li><a href="/">首页</a></li>
+            <li aria-current="page">文档中心</li>
+          </ol>
+        </nav>
+        <p class="eyebrow">DOCUMENTATION</p>
+        <h1 id="doc-title">LingSense 文档中心</h1>
+        <p class="doc-lead">
+          这里提供 LingSense 官方开发与部署文档。无论你是在本地把平台跑起来、编写第一个 Rhai 脚本包，还是把平台私有化部署到服务器，都可以从下面两篇指南开始。
+        </p>
+        <ul class="doc-facts" aria-label="文档信息">
+          <li><span>适用版本</span><strong>v0.1.0</strong></li>
+          <li><span>更新时间</span><strong>2026-12-18</strong></li>
+          <li><span>文档语言</span><strong>简体中文 · English</strong></li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="container doc-layout">
+      <aside class="doc-sidebar">
+        <nav class="doc-toc" aria-label="本页目录">
+          <p class="doc-toc-title">本页目录</p>
+          <ol>
+            <li><a href="#guides">指南入口</a></li>
+            <li><a href="#quick-commands">常用命令速查</a></li>
+            <li><a href="#facts">版本与关键事实</a></li>
+            <li><a href="#more">延伸阅读</a></li>
+          </ol>
+          <p class="doc-toc-title">相关文档</p>
+          <ul class="doc-toc-links">
+            <li><a href="/docs/development/">开发指南</a></li>
+            <li><a href="/docs/deployment/">部署指南</a></li>
+            <li><a href="/en/docs/" hreflang="en">English Docs</a></li>
+          </ul>
+        </nav>
+      </aside>
+
+      <article class="doc-content">
+        <section id="guides" aria-labelledby="guides-title">
+          <h2 id="guides-title">指南入口</h2>
+          <p>两篇文档分别面向日常开发与上线运维，事实均来自仓库当前代码、配置与部署编排（v0.1.0）。</p>
+
+          <div class="doc-cards">
+            <a class="doc-card" href="/docs/development/">
+              <span class="doc-card-tag">DEVELOPMENT GUIDE</span>
+              <h3>开发指南</h3>
+              <p>准备 Rust 1.100.0、Node.js 20+ 与 pnpm，启动本地 PostgreSQL、Redis、NATS 与 MinIO，运行后端与管理控制台，编写 Rhai 脚本并完成提交前检查。</p>
+              <ul class="doc-card-list">
+                <li>环境要求</li>
+                <li>本地基础设施</li>
+                <li>配置优先级</li>
+                <li>后端与管理台</li>
+                <li>Rhai 脚本</li>
+                <li>二次开发 Skills</li>
+                <li>提交前检查</li>
+              </ul>
+              <span class="doc-card-cta">阅读开发指南 →</span>
+            </a>
+
+            <a class="doc-card" href="/docs/deployment/">
+              <span class="doc-card-tag">DEPLOYMENT GUIDE</span>
+              <h3>部署指南</h3>
+              <p>使用根目录 <code>docker-compose.yml</code> 一键部署后端与 Nginx 前端，配置生产环境变量、TLS 反向代理、国密 SM2 传输加密、健康检查、备份与升级。</p>
+              <ul class="doc-card-list">
+                <li>Docker Compose</li>
+                <li>生产环境变量</li>
+                <li>数据卷</li>
+                <li>TLS 与反向代理</li>
+                <li>国密 SM2</li>
+                <li>备份与升级</li>
+              </ul>
+              <span class="doc-card-cta">阅读部署指南 →</span>
+            </a>
+          </div>
+        </section>
+
+        <section id="quick-commands" aria-labelledby="quick-commands-title">
+          <h2 id="quick-commands-title">常用命令速查</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>场景</th>
+                  <th>命令</th>
+                  <th>详情</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>启动本地基础设施</td>
+                  <td><code>docker compose -f docker/compose.yaml up -d</code></td>
+                  <td><a href="/docs/development/#infrastructure">开发指南</a></td>
+                </tr>
+                <tr>
+                  <td>启动后端</td>
+                  <td><code>cargo run -p lingsense-server</code></td>
+                  <td><a href="/docs/development/#backend">开发指南</a></td>
+                </tr>
+                <tr>
+                  <td>启动管理控制台</td>
+                  <td><code>cd web &amp;&amp; pnpm install &amp;&amp; pnpm dev</code></td>
+                  <td><a href="/docs/development/#frontend">开发指南</a></td>
+                </tr>
+                <tr>
+                  <td>同时启停前后端</td>
+                  <td><code>node scripts/dev.mjs start all</code></td>
+                  <td><a href="/docs/development/#frontend">开发指南</a></td>
+                </tr>
+                <tr>
+                  <td>全栈部署（生产）</td>
+                  <td><code>docker compose up -d --build</code></td>
+                  <td><a href="/docs/deployment/#quickstart">部署指南</a></td>
+                </tr>
+                <tr>
+                  <td>依赖就绪检查</td>
+                  <td><code>curl -fsS http://&lt;主机&gt;:&lt;HTTP_PORT&gt;/readyz</code></td>
+                  <td><a href="/docs/deployment/#services">部署指南</a></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="facts" aria-labelledby="facts-title">
+          <h2 id="facts-title">版本与关键事实</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>项目</th>
+                  <th>当前值</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>产品版本</td>
+                  <td>v0.1.0（活跃开发中）</td>
+                </tr>
+                <tr>
+                  <td>开源许可</td>
+                  <td>Apache License 2.0</td>
+                </tr>
+                <tr>
+                  <td>服务端</td>
+                  <td>Rust 1.100.0 · Axum 0.8</td>
+                </tr>
+                <tr>
+                  <td>管理控制台</td>
+                  <td>Vue 3 · Vite 7 · Naive UI · Pinia</td>
+                </tr>
+                <tr>
+                  <td>基础设施</td>
+                  <td>PostgreSQL · Redis · NATS（JetStream）· MinIO/S3</td>
+                </tr>
+                <tr>
+                  <td>部署形态</td>
+                  <td>私有化部署；单一后端二进制 + 前端静态资源</td>
+                </tr>
+                <tr>
+                  <td>默认入口</td>
+                  <td>开发环境 <code>http://127.0.0.1:9980</code>（Vite 代理后端 <code>8088</code>）；Compose 部署
+                    <code>http://&lt;主机&gt;:&lt;HTTP_PORT&gt;</code>（默认 80）</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="more" aria-labelledby="more-title">
+          <h2 id="more-title">延伸阅读</h2>
+          <ul>
+            <li><a href="/#features">核心能力</a>：九个已实现模块，从认证与 RBAC 到 Rhai 脚本、Script Studio 与可观测性。</li>
+            <li><a href="/#security">安全治理</a>：统一权限码空间、五种数据范围、授权快照热刷新与审计。</li>
+            <li><a href="/#architecture">架构与技术栈</a>：Rust 工作区分层与模块职责。</li>
+            <li><a href="/#faq">常见问题</a>：产品定位、扩展方式、权限模型、私有化与国密、AI 能力边界。</li>
+            <li><a href="/llms.txt">llms.txt</a>：面向 AI 阅读的产品与文档摘要。</li>
+          </ul>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-top">
+      <div class="footer-brand">
+        <a class="footer-logo" href="/" aria-label="返回 LingSense 首页">
+          <img src="/assets/img/logo.png" width="130" height="97" alt="LingoMesh 标志" loading="lazy" decoding="async">
+        </a>
+        <p>LingoMesh · LingSense<br>Rust 原生的权限内建脚本化扩展底座。</p>
+      </div>
+
+      <nav class="footer-col" aria-label="页脚产品导航">
+        <h3>产品</h3>
+        <ul>
+          <li><a href="/#features">核心能力</a></li>
+          <li><a href="/#how">扩展机制</a></li>
+          <li><a href="/#preview">产品界面</a></li>
+          <li><a href="/#architecture">架构与技术栈</a></li>
+        </ul>
+      </nav>
+
+      <nav class="footer-col" aria-label="页脚资源导航">
+        <h3>资源</h3>
+        <ul>
+          <li><a href="/docs/">文档中心</a></li>
+          <li><a href="/docs/development/">开发指南</a></li>
+          <li><a href="/docs/deployment/">部署指南</a></li>
+          <li><a href="/#quickstart">快速开始</a></li>
+          <li><a href="/#faq">常见问题</a></li>
+          <li><a href="/llms.txt">llms.txt（面向 AI 阅读）</a></li>
+        </ul>
+      </nav>
+    </div>
+
+    <div class="container footer-bottom">
+      <p>© 2026 LingoMesh · LingSense · Apache-2.0 License</p>
+      <p class="footer-beian">
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">黔ICP备2025061132号</a>
+      </p>
+    </div>
+  </footer>
+
+  <script src="/assets/js/main.js" defer></script>
+</body>
+
+</html>

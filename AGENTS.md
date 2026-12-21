@@ -21,3 +21,4 @@
 - **项目概览与贡献指南** — 入门、构建与贡献流程读 [README.md](README.md)、[README.zh-CN.md](README.zh-CN.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。
 - **脚本扩展标准**（清单、加载顺序、Host API、菜单/页面注册、跨脚本调用）— 编写或修改 `scripts/` 时以 `crates/lingsense-rhai` 的模块文档与 [manifest.rs](crates/lingsense-rhai/src/manifest.rs)、[host.rs](crates/lingsense-rhai/src/host.rs) 为准。
 - **权限模型**（成员、角色、权限码、数据范围、审计）— 实现权限判定前读 [docs/authz.md](docs/authz.md)，并以迁移与代码为准。
+- **二次开发 Skills**（脚本包 / 后端 Rust / 前端 Vue）— 扩展平台或编写脚本包前读 [.agents/skills/lingsense-script-package/SKILL.md](.agents/skills/lingsense-script-package/SKILL.md)、[.agents/skills/lingsense-backend-dev/SKILL.md](.agents/skills/lingsense-backend-dev/SKILL.md)、[.agents/skills/lingsense-frontend-dev/SKILL.md](.agents/skills/lingsense-frontend-dev/SKILL.md)。

@@ -1,14 +1,11 @@
-//! LLM 协议库的依赖边界检查。
+//! LLM 协议库的依赖边界检查（模块允许清单式，见 ADR 0006）。
 //!
-//! 约定：只有 `lingsense-llm` 可以直接引用该协议库，且只允许
-//! completion、streaming、providers、tool、telemetry 五个模块。本测试把这条纪律
-//! 变成门禁：
+//! 约定：
+//! 1. 只有 `lingsense-llm` 可以依赖 `rig-core`，其他 crate 的 `Cargo.toml` 与源码均不得出现；
+//! 2. `lingsense-llm` 内只有列出的适配模块可以引用 `rig_core`，新增模块默认没有权限；
+//! 3. 适配模块之外的源码（含公共接口与集成测试）不得引用 rig，rig 类型不外泄。
 //!
-//! 1. 其他 crate 的 `Cargo.toml` 不得声明该依赖；
-//! 2. 其他 crate 的源码不得出现该库的代码引用；
-//! 3. 本 crate 源码不得引用被禁模块。
-//!
-//! 检查基于逐行扫描并忽略行注释；块注释与字符串中的同名字样不参与判定。
+//! 检查基于逐行扫描并忽略行注释；边界测试自身不在扫描范围内。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,14 +13,21 @@ use std::path::{Path, PathBuf};
 /// 唯一允许直接依赖该协议库的 crate。
 const LLM_CRATE: &str = "lingsense-llm";
 
-/// `lingsense-llm` 内禁止引用的模块。
-const FORBIDDEN_MODULES: &[&str] = &["catalog", "conversation", "effect", "loaders", "serve"];
-
 /// 依赖在 `Cargo.toml` 中的写法。
 const DEPENDENCY_NAME: &str = "rig-core";
 
 /// 依赖在 Rust 源码中的写法。
 const CRATE_PATH: &str = "rig_core";
+
+/// `lingsense-llm` 内允许引用 rig 的适配模块（相对 `src/` 的路径）。
+const ALLOWED_ADAPTER_MODULES: &[&str] = &[
+    "error.rs",     // 错误映射
+    "provider.rs",  // 供应商清单适配
+    "openai.rs",    // OpenAI 兼容对话适配
+    "anthropic.rs", // Anthropic Messages 对话适配
+    "gemini.rs",    // Gemini GenerateContent 对话适配
+    "stream.rs",    // 协议流归一化与观测
+];
 
 /// 定位 workspace 的 `crates/` 目录。
 fn crates_dir() -> PathBuf {
@@ -53,31 +57,14 @@ fn code_part(line: &str) -> &str {
     line.split("//").next().unwrap_or_default()
 }
 
-/// 判断一行代码是否引用了指定模块。
-fn references_module(code: &str, module: &str) -> bool {
-    if code.contains(&format!("{CRATE_PATH}::{module}")) {
-        return true;
-    }
-    let Some((_, tail)) = code.split_once(&format!("{CRATE_PATH}::{{")) else {
-        return false;
-    };
-    let group = tail.split(['}', '{']).next().unwrap_or_default();
-    group
-        .split(',')
-        .any(|item| item.trim().split("::").next() == Some(module))
-}
-
-/// 列出一行代码引用的被禁模块。
-fn forbidden_modules_in(code: &str) -> Vec<&'static str> {
-    FORBIDDEN_MODULES
-        .iter()
-        .copied()
-        .filter(|module| references_module(code, module))
-        .collect()
+/// 一行代码是否以标识符形式引用了 rig。
+fn references_rig(code: &str) -> bool {
+    code.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+        .any(|token| token == CRATE_PATH)
 }
 
 #[test]
-fn rig_core_is_confined_to_llm_crate() {
+fn rig_core_is_confined_to_llm_adapters() {
     let crates = crates_dir();
     let entries =
         fs::read_dir(&crates).unwrap_or_else(|err| panic!("读取 {} 失败: {err}", crates.display()));
@@ -111,21 +98,36 @@ fn rig_core_is_confined_to_llm_crate() {
         collect_rust_files(&crate_dir.join("tests"), &mut files);
 
         for file in files {
+            // 边界测试自身需要引用 rig 证明允许模块可达，不计入扫描。
+            if file
+                .file_name()
+                .is_some_and(|name| name == "rig_core_boundary.rs")
+            {
+                continue;
+            }
             scanned += 1;
+            let relative_to_src = file
+                .strip_prefix(crate_dir.join("src"))
+                .ok()
+                .map(|path| path.to_string_lossy().replace('\\', "/"));
+            let allowed = is_llm
+                && relative_to_src
+                    .as_deref()
+                    .is_some_and(|rel| ALLOWED_ADAPTER_MODULES.contains(&rel));
+            if allowed {
+                continue;
+            }
             let text = fs::read_to_string(&file)
                 .unwrap_or_else(|err| panic!("读取 {} 失败: {err}", file.display()));
             for (index, raw) in text.lines().enumerate() {
                 let code = code_part(raw);
-                if !code.contains(CRATE_PATH) {
-                    continue;
-                }
-                let location = format!("{}:{}", file.display(), index + 1);
-                if is_llm {
-                    for module in forbidden_modules_in(code) {
-                        violations.push(format!("{location} 引用了被禁模块 {module}"));
-                    }
-                } else {
-                    violations.push(format!("{location} 在 {crate_name} 中引用了 {CRATE_PATH}"));
+                if code.contains(CRATE_PATH) && references_rig(code) {
+                    let location = format!("{}:{}", file.display(), index + 1);
+                    violations.push(if is_llm {
+                        format!("{location} 位于允许清单之外的模块，不得引用 {CRATE_PATH}")
+                    } else {
+                        format!("{location} 在 {crate_name} 中引用了 {CRATE_PATH}")
+                    });
                 }
             }
         }

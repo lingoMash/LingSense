@@ -44,6 +44,13 @@ impl AuthService for StubAuth {
         }
     }
 
+    async fn authenticate_session(
+        &self,
+        _session_token_hash: &str,
+    ) -> Result<Principal, AuthError> {
+        Err(AuthError::Unauthenticated)
+    }
+
     async fn logout(&self, _principal: &Principal) -> Result<(), AuthError> {
         Err(AuthError::Unauthenticated)
     }
@@ -61,6 +68,14 @@ impl AuthService for StubAuth {
     }
 
     async fn refresh_principal(&self, _principal: &Principal) -> Result<Principal, AuthError> {
+        Err(AuthError::Unauthenticated)
+    }
+
+    async fn principal_for_user(
+        &self,
+        _workspace_id: SnowflakeId,
+        _user_id: SnowflakeId,
+    ) -> Result<Principal, AuthError> {
         Err(AuthError::Unauthenticated)
     }
 

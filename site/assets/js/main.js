@@ -121,12 +121,15 @@
     button.addEventListener('click', async () => {
       const card = button.closest('.code-card')
       const step = button.closest('.qs-card')
+      const docCode = button.closest('.doc-code')
       let text = ''
       if (card) {
         const panel = card.querySelector('.code-panel:not([hidden]) code')
         text = panel?.textContent ?? ''
       } else if (step) {
         text = step.querySelector('.qs-code code')?.textContent ?? ''
+      } else if (docCode) {
+        text = docCode.querySelector('pre code')?.textContent ?? ''
       }
       if (text && (await copyText(text))) flashCopied(button)
     })

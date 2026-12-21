@@ -126,6 +126,44 @@ impl ToolCode {
     pub const SYS_ONLINE_READ: Self = Self(Cow::Borrowed("sys_online_read"));
     /// 强制下线在线会话。
     pub const SYS_ONLINE_KICK: Self = Self(Cow::Borrowed("sys_online_kick"));
+    /// 查看定时任务。
+    pub const SYS_SCHEDULE_READ: Self = Self(Cow::Borrowed("sys_schedule_read"));
+    /// 新增定时任务。
+    pub const SYS_SCHEDULE_CREATE: Self = Self(Cow::Borrowed("sys_schedule_create"));
+    /// 编辑定时任务。
+    pub const SYS_SCHEDULE_UPDATE: Self = Self(Cow::Borrowed("sys_schedule_update"));
+    /// 删除（归档）定时任务。
+    pub const SYS_SCHEDULE_DELETE: Self = Self(Cow::Borrowed("sys_schedule_delete"));
+    /// 启停定时任务。
+    pub const SYS_SCHEDULE_STATUS: Self = Self(Cow::Borrowed("sys_schedule_status"));
+    /// 立即执行定时任务。
+    pub const SYS_SCHEDULE_RUN: Self = Self(Cow::Borrowed("sys_schedule_run"));
+    /// 查看模型管理。
+    pub const SYS_MODEL_READ: Self = Self(Cow::Borrowed("sys_model_read"));
+    /// 新增供应商连接。
+    pub const SYS_MODEL_CONNECTION_CREATE: Self =
+        Self(Cow::Borrowed("sys_model_connection_create"));
+    /// 编辑供应商连接。
+    pub const SYS_MODEL_CONNECTION_UPDATE: Self =
+        Self(Cow::Borrowed("sys_model_connection_update"));
+    /// 删除供应商连接。
+    pub const SYS_MODEL_CONNECTION_DELETE: Self =
+        Self(Cow::Borrowed("sys_model_connection_delete"));
+    /// 启停供应商连接。
+    pub const SYS_MODEL_CONNECTION_STATUS: Self =
+        Self(Cow::Borrowed("sys_model_connection_status"));
+    /// 测试供应商连接。
+    pub const SYS_MODEL_CONNECTION_PROBE: Self = Self(Cow::Borrowed("sys_model_connection_probe"));
+    /// 新增模型。
+    pub const SYS_MODEL_CREATE: Self = Self(Cow::Borrowed("sys_model_create"));
+    /// 编辑模型。
+    pub const SYS_MODEL_UPDATE: Self = Self(Cow::Borrowed("sys_model_update"));
+    /// 删除模型。
+    pub const SYS_MODEL_DELETE: Self = Self(Cow::Borrowed("sys_model_delete"));
+    /// 启停模型。
+    pub const SYS_MODEL_STATUS: Self = Self(Cow::Borrowed("sys_model_status"));
+    /// 模型探活与批量巡检。
+    pub const SYS_MODEL_PROBE: Self = Self(Cow::Borrowed("sys_model_probe"));
     /// 查看与下载文件。
     pub const SYS_FILE_READ: Self = Self(Cow::Borrowed("sys_file_read"));
     /// 上传文件。

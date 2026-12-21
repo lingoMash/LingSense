@@ -158,6 +158,11 @@ pub trait AuthService: Send + Sync {
     /// 校验凭据并返回主体快照；Axum extractor 只调用这个方法。
     async fn authenticate(&self, credential: Credential<'_>) -> Result<Principal, AuthError>;
 
+    /// 按会话令牌哈希复核会话仍然有效，并返回最新权限快照。
+    ///
+    /// 实时通道票据只携带令牌哈希，握手与连接巡检依赖该方法确认会话存在、未过期且账号仍启用。
+    async fn authenticate_session(&self, session_token_hash: &str) -> Result<Principal, AuthError>;
+
     /// 注销当前会话。
     async fn logout(&self, principal: &Principal) -> Result<(), AuthError>;
 
@@ -169,6 +174,16 @@ pub trait AuthService: Send + Sync {
 
     /// 重新加载角色与工具授权，返回新的主体快照；`/api/v1/me` 使用。
     async fn refresh_principal(&self, principal: &Principal) -> Result<Principal, AuthError>;
+
+    /// 按用户 ID 加载当前生效的主体快照（不依赖会话）；用于以任务所有者身份执行。
+    ///
+    /// 用户不存在或不属于该工作区时返回 `Unauthenticated`，已停用返回 `AccountDisabled`；
+    /// 返回快照的会话字段为空占位，只用于权限 / 数据范围判定。
+    async fn principal_for_user(
+        &self,
+        workspace_id: SnowflakeId,
+        user_id: SnowflakeId,
+    ) -> Result<Principal, AuthError>;
 
     /// 列出全部在线会话，按登录时间倒序。
     ///

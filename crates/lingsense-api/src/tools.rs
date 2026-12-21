@@ -2,7 +2,8 @@
 //!
 //! 注册只描述能力，不产生授权；授权仍由角色菜单 / 工具码独立完成。
 //! 内置工具由 `lingsense-tool` 的进程内注册接口登记，启动时经仓储对账写入
-//! `sys_tools`。
+//! `sys_tools`；暴露 `api` 通道的业务脚本随运行时装载/重载对账写入
+//! `sys_tools`（source = script），调用时按脚本工具码鉴权并经默认入口执行。
 
 use std::collections::BTreeMap;
 
@@ -17,7 +18,7 @@ use lingsense_core::id::SnowflakeId;
 use lingsense_core::time::to_millis;
 use lingsense_store::{
     SysAuditEntry, SysTool, SysToolInput, SysToolRepository, TOOL_SOURCE_MANUAL,
-    TOOL_STATUS_ACTIVE, WorkspaceScope, WriteResult,
+    TOOL_SOURCE_SCRIPT, TOOL_STATUS_ACTIVE, WorkspaceScope, WriteResult,
 };
 use lingsense_tool::{ToolDefinition, ToolDefinitionError};
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,7 @@ use crate::error::{ApiError, ApiJson};
 use crate::locale::RequestLocale;
 use crate::query::{ApiQuery, ListQuery, PageResponse};
 use crate::request_id::RequestId;
+use crate::scripts;
 use crate::tool_builtin;
 
 /// 工具管理路由。
@@ -62,7 +64,7 @@ pub struct ToolDto {
     /// 参数 JSON Schema。
     #[schema(value_type = Object)]
     pub parameters: Value,
-    /// 来源：builtin / manual。
+    /// 来源：builtin / manual / script。
     pub source: String,
     /// 状态：active / disabled。
     pub status: String,
@@ -156,7 +158,8 @@ fn default_arguments() -> Value {
 
 /// 当前主体可调用的工具清单。
 ///
-/// 只返回启用状态且当前主体拥有对应权限码的内置工具。
+/// 只返回启用状态且当前主体可调用的工具：需要权限码的内置工具按权限码过滤，
+/// 仅要求已认证的内置工具对任意登录主体可见，脚本工具按脚本工具码过滤。
 #[utoipa::path(
     get,
     path = "/api/v1/tools",
@@ -176,13 +179,24 @@ pub async fn list_available_tools(
         .map_err(|error| map_store(&request_id, locale, error))?;
     let tools = items
         .into_iter()
-        .filter(|item| {
-            tool_builtin::required_permission(&item.code)
-                .is_some_and(|permission| principal.has_tool(&permission))
-        })
+        .filter(|item| tool_visible(&principal, item))
         .map(tool_dto)
         .collect();
     Ok(Json(tools))
+}
+
+/// 当前主体是否可调用该工具：脚本来源校验脚本工具码，其余按内置访问要求判定。
+fn tool_visible(principal: &Principal, item: &SysTool) -> bool {
+    if item.source == TOOL_SOURCE_SCRIPT {
+        return ToolCode::for_script(item.code.clone()).is_ok_and(|tool| principal.has_tool(&tool));
+    }
+    match tool_builtin::access(&item.code) {
+        Some(tool_builtin::BuiltinAccess::Permission(permission)) => {
+            principal.has_tool(&permission)
+        }
+        Some(tool_builtin::BuiltinAccess::Authenticated) => true,
+        None => false,
+    }
 }
 
 /// 调用工具。
@@ -214,15 +228,27 @@ pub async fn invoke_tool(
         return Err(ApiError::new(&request_id, ErrorCode::Conflict, locale)
             .with_details(json!({ "reason": "tool_disabled", "tool": tool.code })));
     }
-    let result = tool_builtin::execute(
-        &state,
-        &principal,
-        &request_id,
-        locale,
-        &tool.code,
-        payload.arguments,
-    )
-    .await?;
+    let result = if tool.source == TOOL_SOURCE_SCRIPT {
+        scripts::invoke_script_tool(
+            &state,
+            &principal,
+            &request_id,
+            locale,
+            &tool.code,
+            payload.arguments,
+        )
+        .await?
+    } else {
+        tool_builtin::execute(
+            &state,
+            &principal,
+            &request_id,
+            locale,
+            &tool.code,
+            payload.arguments,
+        )
+        .await?
+    };
     Ok(Json(result))
 }
 
@@ -371,6 +397,24 @@ fn group_rank(group: &str) -> usize {
         "dept" => 1,
         "menu" => 2,
         "dict" => 3,
+        "role" => 4,
+        "position" => 5,
+        "param" => 6,
+        "audit" => 7,
+        "login" => 8,
+        "online" => 9,
+        "infra" => 10,
+        "schedule" => 11,
+        "file" => 12,
+        "script" => 13,
+        "tool" => 14,
+        "auth" => 15,
+        "crypto" => 16,
+        "ui" => 17,
+        "health" => 18,
+        "metrics" => 19,
+        "openapi" => 20,
+        "test" => 21,
         "other" => 99,
         _ => 50,
     }

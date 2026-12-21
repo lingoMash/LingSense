@@ -132,6 +132,7 @@ pnpm dev
 ## 文档
 
 - [快速开始（macOS / Linux / Windows）](docs/getting-started.md)
+- [二次开发 Skills（脚本包 / 后端 / 前端）](docs/getting-started.md#secondary-dev-skills)
 - [权限模型与权限码目录](docs/authz.md)
 - [管理控制台（web/）](web/README.md)
 - [贡献指南](CONTRIBUTING.md)

@@ -42,6 +42,8 @@ pub enum Exposure {
     Api,
     /// 前端页面。
     Frontend,
+    /// 定时任务调度执行。
+    Schedule,
 }
 
 impl Exposure {
@@ -50,6 +52,7 @@ impl Exposure {
         match self {
             Self::Api => "api",
             Self::Frontend => "frontend",
+            Self::Schedule => "schedule",
         }
     }
 }
@@ -62,6 +65,8 @@ pub struct ScriptPermissions {
     pub kv: bool,
     /// 是否允许 `db.*` Host API；开启即视为全库信任边界。
     pub db: bool,
+    /// 是否允许 `message.send` Host API。
+    pub message: bool,
 }
 
 /// 入口级按钮权限声明；发布时按此在页面菜单下登记按钮权限节点。
@@ -75,6 +80,15 @@ pub struct EntryPermission {
     /// 英文按钮名称；缺省回退中文。
     #[serde(default)]
     pub name_en: Option<String>,
+}
+
+/// 脚本作为 Agent 工具时的声明；仅业务脚本暴露 `api` 通道时生效。
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptToolManifest {
+    /// 参数 JSON Schema；缺省为空对象 Schema。
+    #[serde(default)]
+    pub parameters: Option<serde_json::Value>,
 }
 
 /// 脚本清单。
@@ -128,6 +142,9 @@ pub struct ScriptManifest {
     /// 入口级按钮权限：入口名 -> 权限声明；未声明的入口只校验脚本工具码。
     #[serde(default)]
     pub entry_permissions: BTreeMap<String, EntryPermission>,
+    /// Agent 工具声明；仅业务脚本暴露 `api` 通道时生效。
+    #[serde(default)]
+    pub tool: Option<ScriptToolManifest>,
     /// 限额覆盖。
     #[serde(default)]
     pub limits: ManifestLimits,
@@ -266,8 +283,35 @@ impl ScriptManifest {
         {
             return Err("limits.max_operations must be within 1..=10000000".to_owned());
         }
+        if let Some(tool) = &self.tool {
+            if self.kind != ScriptKind::Script {
+                return Err("tool is only allowed for business scripts".to_owned());
+            }
+            if let Some(parameters) = &tool.parameters {
+                validate_tool_parameters(parameters)?;
+            }
+        }
         Ok(())
     }
+}
+
+/// 校验 `[tool].parameters`：必须是 JSON 对象 Schema，且序列化后不超过 64 KiB。
+fn validate_tool_parameters(parameters: &serde_json::Value) -> Result<(), String> {
+    let Some(object) = parameters.as_object() else {
+        return Err("tool.parameters must be a JSON Schema object".to_owned());
+    };
+    if let Some(kind) = object.get("type")
+        && kind.as_str() != Some("object")
+    {
+        return Err("tool.parameters type must be `object`".to_owned());
+    }
+    let bytes = serde_json::to_vec(parameters)
+        .map(|bytes| bytes.len())
+        .unwrap_or(usize::MAX);
+    if bytes > 64 * 1024 {
+        return Err("tool.parameters must be within 64 KiB".to_owned());
+    }
+    Ok(())
 }
 
 /// 校验脚本 ID：直接复用为工具码，必须满足 LLM 函数名约束。
@@ -338,7 +382,6 @@ pub fn validate_function_name(value: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn manifest(id: &str) -> ScriptManifest {
         ScriptManifest {
             kind: ScriptKind::Script,
@@ -358,6 +401,7 @@ mod tests {
             require_encryption: true,
             permissions: ScriptPermissions::default(),
             entry_permissions: BTreeMap::new(),
+            tool: None,
             limits: ManifestLimits::default(),
         }
     }
@@ -484,6 +528,7 @@ mod tests {
         let parsed = ScriptManifest::parse(Path::new("manifest.toml"), base).expect("parse");
         assert!(!parsed.permissions.kv);
         assert!(!parsed.permissions.db);
+        assert!(!parsed.permissions.message);
 
         let with_db = ScriptManifest::parse(
             Path::new("manifest.toml"),
@@ -492,6 +537,16 @@ mod tests {
         .expect("parse with db");
         assert!(with_db.permissions.db);
         assert!(!with_db.permissions.kv);
+        assert!(!with_db.permissions.message);
+
+        let with_message = ScriptManifest::parse(
+            Path::new("manifest.toml"),
+            &format!("{base}permissions = {{ message = true }}\n"),
+        )
+        .expect("parse with message");
+        assert!(with_message.permissions.message);
+        assert!(!with_message.permissions.kv);
+        assert!(!with_message.permissions.db);
     }
 
     #[test]
@@ -515,5 +570,64 @@ mod tests {
             script.sql = Some(name.to_owned());
             assert!(script.validate().is_err(), "用例：{name}");
         }
+    }
+
+    #[test]
+    fn parses_optional_tool_section() {
+        let text = r#"
+kind = "script"
+id = "demo_tool"
+name = "工具脚本"
+version = "0.1.0"
+exposure = ["api"]
+
+[tool.parameters]
+type = "object"
+required = ["name"]
+
+[tool.parameters.properties.name]
+type = "string"
+"#;
+        let script =
+            ScriptManifest::parse(Path::new("manifest.toml"), text).expect("parse tool section");
+        assert!(script.validate().is_ok());
+        let tool = script.tool.expect("tool section");
+        let parameters = tool.parameters.expect("parameters");
+        assert_eq!(parameters["type"], "object");
+        assert_eq!(parameters["required"][0], "name");
+        assert_eq!(parameters["properties"]["name"]["type"], "string");
+    }
+
+    #[test]
+    fn validates_tool_declaration() {
+        let mut script = manifest("demo_tool");
+        script.exposure = vec![Exposure::Api];
+        script.tool = Some(ScriptToolManifest {
+            parameters: Some(serde_json::json!({
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"]
+            })),
+        });
+        assert!(script.validate().is_ok());
+
+        let mut system = script.clone();
+        system.kind = ScriptKind::System;
+        assert!(system.validate().is_err(), "系统脚本不能声明 [tool]");
+
+        let mut not_object = script.clone();
+        not_object.tool = Some(ScriptToolManifest {
+            parameters: Some(serde_json::json!("string")),
+        });
+        assert!(
+            not_object.validate().is_err(),
+            "参数 Schema 必须是 JSON 对象"
+        );
+
+        let mut wrong_type = script;
+        wrong_type.tool = Some(ScriptToolManifest {
+            parameters: Some(serde_json::json!({ "type": "string" })),
+        });
+        assert!(wrong_type.validate().is_err(), "type 只能是 object");
     }
 }

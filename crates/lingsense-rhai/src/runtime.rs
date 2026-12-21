@@ -9,6 +9,7 @@ use std::time::Instant;
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
+use lingsense_core::message::MessageSender;
 use lingsense_core::script_context::ScriptCaller;
 use lingsense_core::script_db::{ScriptDb, ScriptSqlBatch};
 use lingsense_core::script_source::ScriptPackageSource;
@@ -38,6 +39,8 @@ pub struct ScriptRuntimeConfig {
     pub kv: Option<Arc<dyn KvStore>>,
     /// 数据库实现；为 `None` 时装载期 SQL 与 `db.*` 返回错误。
     pub db: Option<Arc<dyn ScriptDb>>,
+    /// 站内消息发送实现；为 `None` 时 `message.send` 返回错误。
+    pub message: Option<Arc<dyn MessageSender>>,
 }
 
 impl ScriptRuntimeConfig {
@@ -70,6 +73,7 @@ impl ScriptRuntimeConfig {
             limits,
             kv: None,
             db: None,
+            message: None,
         }
     }
 
@@ -82,6 +86,12 @@ impl ScriptRuntimeConfig {
     /// 注入脚本数据库实现。
     pub fn with_db(mut self, db: Arc<dyn ScriptDb>) -> Self {
         self.db = Some(db);
+        self
+    }
+
+    /// 注入站内消息发送实现。
+    pub fn with_message(mut self, message: Arc<dyn MessageSender>) -> Self {
+        self.message = Some(message);
         self
     }
 }
@@ -158,6 +168,7 @@ impl ScriptRuntime {
             config.ids,
             config.kv.clone(),
             config.db.clone(),
+            config.message.clone(),
         ));
         let engine = Arc::new(host::build_engine(Arc::clone(&env)));
         let _ = env.engine.set(Arc::downgrade(&engine));
@@ -644,6 +655,7 @@ mod tests {
             require_encryption: true,
             permissions: Default::default(),
             entry_permissions: BTreeMap::new(),
+            tool: None,
             limits: Default::default(),
         }
     }

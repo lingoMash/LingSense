@@ -30,8 +30,13 @@ export function setupRouterGuard(router: Router) {
       if (!authStore.userInfo?.user) {
         await authStore.loadMe()
       }
-      if (!routeStore.isInitAuthRoute)
-        await routeStore.initAuthRoute()
+      if (!routeStore.isInitAuthRoute) {
+        const ready = await routeStore.initAuthRoute()
+        if (!ready) {
+          next(false)
+          return
+        }
+      }
       next({ path: routeStore.firstPagePath })
       return
     }
@@ -59,7 +64,11 @@ export function setupRouterGuard(router: Router) {
     }
 
     if (!routeStore.isInitAuthRoute) {
-      await routeStore.initAuthRoute()
+      const ready = await routeStore.initAuthRoute()
+      if (!ready) {
+        next(false)
+        return
+      }
       if (to.name === '404') {
         next({
           path: to.fullPath,
@@ -69,6 +78,12 @@ export function setupRouterGuard(router: Router) {
         })
         return
       }
+    }
+
+    // 已有可访问页面时访问 403 页直接回首页，避免残留错误页无法恢复。
+    if (to.name === '403' && routeStore.firstPagePath && routeStore.firstPagePath !== '/403') {
+      next({ path: routeStore.firstPagePath, replace: true })
+      return
     }
 
     // 平台存在但当前用户未获授权的页面按 403 处理，与真正不存在的路径区分。

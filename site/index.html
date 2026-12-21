@@ -100,7 +100,7 @@
           "Schema 驱动业务页面与入口级按钮权限码",
           "脚本 SQL 事务重放与 db.query / db.exec 行级数据范围裁剪",
           "MinIO/S3 文件库：内容共享、鉴权下载与发布目录权限保护",
-          "23 个内置受权工具，统一权限判定、数据范围与审计",
+          "100 个内置受权工具，统一权限判定、数据范围与审计",
           "可选 SM2 + SM4 + SM3 传输加密、Argon2id 密码哈希与登录失败限流",
           "healthz、readyz、Prometheus metrics、OpenAPI 与结构化 JSON 日志"
         ],
@@ -155,7 +155,7 @@
             "name": "支持哪些 AI 能力？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "当前版本提供受权工具注册表（23 个内置工具，调用复用权限判定、数据范围与审计）与 OpenAI 兼容的 ChatModel 流式适配（预览）。Agent 运行时、MCP 与定时调度仍处于规划阶段，尚未随 v0.1.0 交付。"
+              "text": "当前版本提供受权工具注册表（100 个内置工具，调用复用权限判定、数据范围与审计）与 OpenAI 兼容的 ChatModel 流式适配（预览）。Agent 运行时、MCP 与定时调度仍处于规划阶段，尚未随 v0.1.0 交付。"
             }
           },
           {
@@ -194,6 +194,7 @@
           <a href="#preview">产品界面</a>
           <a href="#security">安全治理</a>
           <a href="#architecture">架构</a>
+          <a href="/docs/">文档</a>
           <a href="#faq">常见问题</a>
           <a class="btn btn-primary btn-sm nav-cta" href="#quickstart">快速开始</a>
         </nav>
@@ -276,7 +277,7 @@
           <dl class="hero-stats">
             <div class="stat">
               <dt class="stat-label">内置受权工具</dt>
-              <dd class="stat-value">23<span>个</span></dd>
+              <dd class="stat-value">100<span>个</span></dd>
             </div>
             <div class="stat">
               <dt class="stat-label">数据范围模式</dt>
@@ -497,9 +498,9 @@
               <span class="feature-index" aria-hidden="true">07</span>
             </div>
             <h3>受权工具注册表</h3>
-            <p>23 个内置工具覆盖用户、部门、菜单与字典的查询和增删改；<code>/api/v1/tools</code> 只向拥有对应权限码的主体展示，调用复用同一套权限判定、数据范围裁剪与审计。</p>
+            <p>100 个内置工具覆盖用户、部门、菜单、字典、角色、岗位、参数、日志、在线会话、基础设施监控、定时任务、文件库、脚本管理、脚本功能页面、工具管理、认证、界面导航、健康观测与测试演示；<code>/api/v1/tools</code> 只向拥有对应权限码的主体展示，调用复用同一套权限判定、数据范围裁剪与审计。</p>
             <ul class="tag-list" aria-label="关键特性">
-              <li>23 个内置工具</li>
+              <li>100 个内置工具</li>
               <li>Invoke API</li>
               <li>统一审计</li>
             </ul>
@@ -995,7 +996,8 @@ pnpm dev</code></pre>
             <circle cx="12" cy="12" r="9" />
             <path d="M12 11v5M12 8h.01" />
           </svg>
-          配置优先级：进程环境变量 &gt; <code>.env</code> &gt; <code>config/config.toml</code>；凭据只从环境变量或 <code>.env</code> 读取。
+          配置优先级：进程环境变量 &gt; <code>.env</code> &gt; <code>config/config.toml</code>；凭据只从环境变量或 <code>.env</code> 读取。进一步阅读
+          <a href="/docs/development/">开发指南</a> 与 <a href="/docs/deployment/">部署指南</a>。
         </p>
       </div>
     </section>
@@ -1077,7 +1079,7 @@ pnpm dev</code></pre>
               </svg>
             </summary>
             <div class="faq-answer">
-              <p>当前版本提供受权工具注册表（23 个内置工具，调用复用权限判定、数据范围与审计）与 OpenAI 兼容的 ChatModel 流式适配（预览）。Agent 运行时、MCP 与定时调度仍处于规划阶段，尚未随 v0.1.0 交付。</p>
+              <p>当前版本提供受权工具注册表（100 个内置工具，调用复用权限判定、数据范围与审计）与 OpenAI 兼容的 ChatModel 流式适配（预览）。Agent 运行时、MCP 与定时调度仍处于规划阶段，尚未随 v0.1.0 交付。</p>
             </div>
           </details>
 
@@ -1137,6 +1139,9 @@ pnpm dev</code></pre>
         <h3>资源</h3>
         <ul>
           <li><a href="#quickstart">快速开始</a></li>
+          <li><a href="/docs/">文档中心</a></li>
+          <li><a href="/docs/development/">开发指南</a></li>
+          <li><a href="/docs/deployment/">部署指南</a></li>
           <li><a href="#security">安全治理</a></li>
           <li><a href="#faq">常见问题</a></li>
           <li><a href="llms.txt">llms.txt（面向 AI 阅读）</a></li>

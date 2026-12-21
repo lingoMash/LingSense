@@ -3,7 +3,7 @@
 /* 角色数据库表字段 */
 namespace Entity {
   interface Message {
-    id: number
+    id: string
     type: 0 | 1 | 2
     title: string
     icon: string

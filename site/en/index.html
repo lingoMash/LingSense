@@ -101,7 +101,7 @@
           "Schema-driven business pages and entry-level button permission codes",
           "Script SQL transaction replay and row-level data-scope clipping in db.query / db.exec",
           "MinIO/S3 file library with content sharing, authenticated downloads and protected publish folders",
-          "23 built-in governed tools sharing authorization, data-scope clipping and audit",
+          "100 built-in governed tools sharing authorization, data-scope clipping and audit",
           "Optional SM2 + SM4 + SM3 transport encryption, Argon2id password hashing and login rate limiting",
           "healthz, readyz, Prometheus metrics, OpenAPI and structured JSON logs"
         ],
@@ -156,7 +156,7 @@
             "name": "What AI capabilities are included?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "The current release provides a governed tool registry (23 built-in tools whose invocations reuse permission checks, data scopes and audit) and an OpenAI-compatible ChatModel streaming adapter (preview). Agent runtime, MCP and scheduled jobs are still planned and not shipped with v0.1.0."
+              "text": "The current release provides a governed tool registry (100 built-in tools whose invocations reuse permission checks, data scopes and audit) and an OpenAI-compatible ChatModel streaming adapter (preview). Agent runtime, MCP and scheduled jobs are still planned and not shipped with v0.1.0."
             }
           },
           {
@@ -195,6 +195,7 @@
           <a href="#preview">Tour</a>
           <a href="#security">Security</a>
           <a href="#architecture">Architecture</a>
+          <a href="/en/docs/">Docs</a>
           <a href="#faq">FAQ</a>
           <a class="btn btn-primary btn-sm nav-cta" href="#quickstart">Quick Start</a>
         </nav>
@@ -277,7 +278,7 @@
           <dl class="hero-stats">
             <div class="stat">
               <dt class="stat-label">Governed tools</dt>
-              <dd class="stat-value">23</dd>
+              <dd class="stat-value">100</dd>
             </div>
             <div class="stat">
               <dt class="stat-label">Data scopes</dt>
@@ -498,9 +499,9 @@
               <span class="feature-index" aria-hidden="true">07</span>
             </div>
             <h3>Governed tool registry</h3>
-            <p>23 built-in tools cover queries and mutations for users, departments, menus and dictionaries. <code>/api/v1/tools</code> lists only tools the caller has permission codes for; invocation reuses the same authorization, data-scope clipping and audit.</p>
+            <p>100 built-in tools cover users, departments, menus, dictionaries, roles, positions, parameters, logs, online sessions, infrastructure monitoring, scheduled jobs, the file library, script management, script pages, tool management, authentication, UI navigation, health observability and test demos. <code>/api/v1/tools</code> lists only tools the caller has permission codes for; invocation reuses the same authorization, data-scope clipping and audit.</p>
             <ul class="tag-list" aria-label="Key features">
-              <li>23 built-in tools</li>
+              <li>100 built-in tools</li>
               <li>Invoke API</li>
               <li>Unified audit</li>
             </ul>
@@ -996,7 +997,8 @@ pnpm dev</code></pre>
             <circle cx="12" cy="12" r="9" />
             <path d="M12 11v5M12 8h.01" />
           </svg>
-          Configuration precedence: process environment &gt; <code>.env</code> &gt; <code>config/config.toml</code>. Credentials are read only from the environment or <code>.env</code>.
+          Configuration precedence: process environment &gt; <code>.env</code> &gt; <code>config/config.toml</code>. Credentials are read only from the environment or <code>.env</code>. Read the
+          <a href="/en/docs/development/">Development Guide</a> and <a href="/en/docs/deployment/">Deployment Guide</a> for more.
         </p>
       </div>
     </section>
@@ -1078,7 +1080,7 @@ pnpm dev</code></pre>
               </svg>
             </summary>
             <div class="faq-answer">
-              <p>The current release provides a governed tool registry (23 built-in tools whose invocations reuse permission checks, data scopes and audit) and an OpenAI-compatible ChatModel streaming adapter (preview). Agent runtime, MCP and scheduled jobs are still planned and not shipped with v0.1.0.</p>
+              <p>The current release provides a governed tool registry (100 built-in tools whose invocations reuse permission checks, data scopes and audit) and an OpenAI-compatible ChatModel streaming adapter (preview). Agent runtime, MCP and scheduled jobs are still planned and not shipped with v0.1.0.</p>
             </div>
           </details>
 
@@ -1138,6 +1140,9 @@ pnpm dev</code></pre>
         <h3>Resources</h3>
         <ul>
           <li><a href="#quickstart">Quick Start</a></li>
+          <li><a href="/en/docs/">Docs</a></li>
+          <li><a href="/en/docs/development/">Development Guide</a></li>
+          <li><a href="/en/docs/deployment/">Deployment Guide</a></li>
           <li><a href="#security">Security</a></li>
           <li><a href="#faq">FAQ</a></li>
           <li><a href="llms.txt">llms.txt (for AI readers)</a></li>

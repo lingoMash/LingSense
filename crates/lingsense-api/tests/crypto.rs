@@ -598,6 +598,52 @@ async fn script_business_encryption_switch_controls_enforcement() {
 }
 
 #[tokio::test]
+async fn realtime_upgrade_path_skips_required_encryption() {
+    async fn upgrading() -> impl IntoResponse {
+        (StatusCode::SWITCHING_PROTOCOLS, "ws-upgrade")
+    }
+
+    let ids = IdGenerator::new(0).expect("valid node id");
+    let layer_state = LayerState {
+        context: Some(
+            context().with_required_paths(vec!["/api/v1/ws".to_owned(), "/api/v1/*".to_owned()]),
+        ),
+        scripts: None,
+    };
+    let router = Router::new()
+        .route("/api/v1/ws", get(upgrading))
+        .layer(middleware::from_fn(envelope::layer))
+        .layer(middleware::from_fn_with_state(layer_state, crypto::layer))
+        .layer(middleware::from_fn_with_state(ids, request_id::layer));
+
+    // 即使强制加密路径覆盖了 /api/v1/ws（乃至整个 /api/v1/*），升级请求仍按明文放行。
+    let response = send(
+        &router,
+        Request::builder()
+            .uri("/api/v1/ws?ticket=abc")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+    assert!(response.headers().get(ENCRYPTED_HEADER).is_none());
+    assert_eq!(body_bytes(response).await, b"ws-upgrade");
+
+    // 其余 /api/v1 路径仍按配置强制加密。
+    let response = send(
+        &router,
+        Request::builder()
+            .uri("/api/v1/other")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let json: Value = serde_json::from_slice(&body_bytes(response).await).unwrap();
+    assert_eq!(json["details"]["reason"], "encryption_required");
+}
+
+#[tokio::test]
 async fn rejects_encrypted_request_when_key_is_not_configured() {
     let encrypted_body = encrypted_request_body(r#"{"name":"alice"}"#);
     let response = send(

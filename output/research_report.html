@@ -29,7 +29,7 @@
       <ul>
         <li><strong>赛道要避开正面竞争。</strong> 通用 Agent 搭建平台高增但拥挤：Dify 约 14.2 万 GitHub stars（2026-05），FastGPT 约 2.93 万 stars 且官网称已有 1,000+ 私有化部署案例，n8n 估值 $5.2B（2026-05），Retool 约 $120M ARR（2025-10）。更关键的是，字节「扣子」在 2025 年拿下中国智能体开发平台公有云市场 19.3% 份额第一之后，仍在 2026-10-29 公告企业版将于 2027-12-31 全面下线——画布式搭建的独立付费逻辑正在被大模型能力和通用助手从两端挤压。</li>
         <li><strong>楔子是已经闭环的脚本扩展平台。</strong> 一个脚本包由 <code>manifest.toml</code>、<code>main.rhai</code> 与可选 <code>schema.sql</code> 组成；Script Studio 支持脚手架生成、三件套在线编辑（校验失败回滚磁盘）、重载、发布与下线，发布产物可写入文件库并由多实例共享。它解决的是「不改平台源码就能交付受控扩展」。</li>
-        <li><strong>第二曲线是把工具注册表升级为 Agent 治理平面。</strong> 代码里已有 23 个内置工具（用户、部门、菜单、字典的查询与增删改），通过 <code>/api/v1/tools</code> 只向拥有对应权限码的主体展示，通过 <code>/api/v1/tools/{tool_id}/invoke</code> 复用人、脚本与页面共用的权限判定、五种数据范围裁剪与审计。缺的不是权限模型，而是一个模型规划与执行循环。</li>
+        <li><strong>第二曲线是把工具注册表升级为 Agent 治理平面。</strong> 代码里已有 100 个内置工具（用户、部门、菜单、字典、角色、岗位、参数、日志、在线会话、基础设施监控、定时任务、文件库、脚本管理、脚本功能页面、工具管理、认证、界面导航、健康观测与测试演示），通过 <code>/api/v1/tools</code> 只向拥有对应权限码的主体展示，通过 <code>/api/v1/tools/{tool_id}/invoke</code> 复用人、脚本与页面共用的权限判定、五种数据范围裁剪与审计。缺的不是权限模型，而是一个模型规划与执行循环。</li>
         <li><strong>不要把自己讲成「MCP 平台」或「Agent 运行时平台」。</strong> 截至 2026-12-17，<code>lingsense-mcp</code> 只有 4 行桩代码，<code>lingsense-runtime</code> 与 <code>lingsense-schedule</code> 各 3 行，模型接入仅有 443 行 OpenAI 兼容流式适配和一个标注为 S05 spike 的 <code>/spike/chat</code> 验证通道。对外叙事若跑在交付前面，开源首发的第一批 issue 就会击穿定位。</li>
       </ul>
 
@@ -154,7 +154,7 @@
               <tr>
                 <td><strong>LingSense</strong><br/>受治理的扩展底座</td>
                 <td>Rhai 脚本包（manifest + main.rhai + schema.sql）声明式扩展</td>
-                <td>RBAC + 5 种数据范围 + 审计 + 可选 SM2/SM3/SM4；页面 / API / 脚本 / 工具共用权限码；23 个内置工具复用同一处理链</td>
+                <td>RBAC + 5 种数据范围 + 审计 + 可选 SM2/SM3/SM4；页面 / API / 脚本 / 工具共用权限码；100 个内置工具复用同一处理链</td>
                 <td>Apache-2.0（仓库声明）；私有化自托管；尚未公开发布</td>
                 <td>v0.1.0；约 3.7 万行 Rust / 12 crates；15 次提交（2026-12-12 至 2026-12-17）</td>
                 <td>差异化明确；短板是生态冷启动与 Agent 运行时完成度</td>
@@ -247,7 +247,7 @@
       <div class="doc-metrics">
         <div class="doc-metric"><span>Rust 代码规模</span><strong>37,172 行</strong><small>12 个 crate，不含测试与依赖</small></div>
         <div class="doc-metric"><span>前端代码规模</span><strong>5,250 行</strong><small>137 个 .vue / .ts 文件</small></div>
-        <div class="doc-metric"><span>内置受权工具</span><strong>23 个</strong><small>用户 / 部门 / 菜单 / 字典</small></div>
+        <div class="doc-metric"><span>内置受权工具</span><strong>100 个</strong><small>用户 / 部门 / 菜单 / 字典 / 角色 / 岗位 / 参数 / 日志 / 在线会话 / 基础设施监控 / 定时任务 / 文件库 / 脚本管理 / 脚本功能页面 / 工具管理 / 认证 / 界面导航 / 健康观测 / 测试演示</small></div>
         <div class="doc-metric"><span>数据范围模式</span><strong>5 种</strong><small>all / custom / dept / dept_and_children / self</small></div>
       </div>
 
@@ -317,7 +317,7 @@ flowchart TD
               <tr>
                 <td>工具注册表</td>
                 <td>Agent 可调用工具</td>
-                <td>已实现：23 个内置工具；<code>/api/v1/tools</code> 只返回当前主体有权限码的启用工具；<code>/api/v1/tools/{tool_id}/invoke</code> 复用 HTTP 处理函数，继承权限、数据范围与审计</td>
+                <td>已实现：100 个内置工具；<code>/api/v1/tools</code> 只返回当前主体有权限码的启用工具；<code>/api/v1/tools/{tool_id}/invoke</code> 复用 HTTP 处理函数，继承权限、数据范围与审计</td>
                 <td>差异化种子：人机共用权限平面</td>
               </tr>
               <tr>

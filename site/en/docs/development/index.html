@@ -1,0 +1,954 @@
+<!DOCTYPE html>
+<html lang="en" data-locale="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Development Guide | Run LingSense Locally &amp; Engineering Checks · LingoMesh</title>
+  <meta name="description"
+    content="LingSense development guide: start PostgreSQL, Redis, NATS and MinIO with Docker Compose, configure .env, run the Rust/Axum backend and Vue 3 admin console, author Rhai scripts, and run formatting, Clippy, test and web build checks.">
+  <meta name="keywords"
+    content="LingSense development guide,local development,Rust,Axum,Rhai scripts,Vue 3 admin console,Docker Compose,Cargo,pnpm,engineering conventions,LingoMesh">
+  <meta name="author" content="LingoMesh">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
+  <meta name="theme-color" content="#0a2342">
+  <meta name="color-scheme" content="light">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+
+  <link rel="canonical" href="https://www.lingomesh.top/en/docs/development/">
+  <link rel="alternate" hreflang="zh-CN" href="https://www.lingomesh.top/docs/development/">
+  <link rel="alternate" hreflang="en" href="https://www.lingomesh.top/en/docs/development/">
+  <link rel="alternate" hreflang="x-default" href="https://www.lingomesh.top/docs/development/">
+
+  <link rel="icon" href="/assets/img/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/img/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="/assets/img/favicon-64.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/img/favicon-180.png">
+  <link rel="manifest" href="/site.webmanifest">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="LingSense · LingoMesh">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta property="og:title" content="LingSense Development Guide | Local Setup &amp; Engineering Checks">
+  <meta property="og:description"
+    content="Set up a LingSense development environment from scratch: start PostgreSQL, Redis, NATS and MinIO, configure .env, run the Rust backend and Vue 3 admin console, and run the same checks as CI.">
+  <meta property="og:url" content="https://www.lingomesh.top/en/docs/development/">
+  <meta property="og:image" content="https://www.lingomesh.top/assets/img/og-cover-en.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="LingoMesh LingSense Development Guide — Local Setup and Engineering Checks">
+  <meta property="article:published_time" content="2026-12-18T00:00:00+08:00">
+  <meta property="article:modified_time" content="2026-12-18T00:00:00+08:00">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="LingSense Development Guide | Local Setup &amp; Engineering Checks">
+  <meta name="twitter:description"
+    content="Set up a LingSense development environment from scratch, run the Rust backend and Vue 3 admin console, and run the same checks as CI.">
+  <meta name="twitter:image" content="https://www.lingomesh.top/assets/img/og-cover-en.png">
+  <meta name="twitter:image:alt" content="LingoMesh LingSense Development Guide — Local Setup and Engineering Checks">
+
+  <link rel="stylesheet" href="/assets/css/style.css">
+  <link rel="stylesheet" href="/assets/css/docs.css">
+  <script src="/assets/js/locale.js"></script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://www.lingomesh.top/#organization",
+        "name": "LingoMesh",
+        "url": "https://www.lingomesh.top/",
+        "logo": {
+          "@type": "ImageObject",
+          "url": "https://www.lingomesh.top/assets/img/logo.png",
+          "width": 390,
+          "height": 290
+        }
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://www.lingomesh.top/en/#website",
+        "url": "https://www.lingomesh.top/en/",
+        "name": "LingSense",
+        "alternateName": "LingoMesh LingSense",
+        "inLanguage": "en",
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" }
+      },
+      {
+        "@type": "TechArticle",
+        "@id": "https://www.lingomesh.top/en/docs/development/#article",
+        "headline": "LingSense Development Guide: Local Setup and Engineering Checks",
+        "description": "Set up a LingSense development environment from scratch: start PostgreSQL, Redis, NATS and MinIO with Docker Compose, configure .env, run the Rust/Axum backend and Vue 3 admin console, author Rhai scripts, and run formatting, Clippy, test and web build checks.",
+        "inLanguage": "en",
+        "datePublished": "2026-12-18",
+        "dateModified": "2026-12-18",
+        "mainEntityOfPage": {
+          "@type": "WebPage",
+          "@id": "https://www.lingomesh.top/en/docs/development/"
+        },
+        "author": { "@id": "https://www.lingomesh.top/#organization" },
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" },
+        "about": { "@id": "https://www.lingomesh.top/en/#software" },
+        "isPartOf": { "@id": "https://www.lingomesh.top/en/#website" },
+        "keywords": "LingSense, development guide, Rust, Axum, Rhai, Vue 3, Docker Compose, Cargo, pnpm"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": "https://www.lingomesh.top/en/docs/development/#breadcrumb",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "LingSense Home",
+            "item": "https://www.lingomesh.top/en/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Docs",
+            "item": "https://www.lingomesh.top/en/docs/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Development Guide",
+            "item": "https://www.lingomesh.top/en/docs/development/"
+          }
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://www.lingomesh.top/en/docs/development/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What tools does the development environment need?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Rust 1.100.0 (pinned by rust-toolchain.toml), Node.js 20+ with pnpm, and Docker with Compose to run PostgreSQL, Redis, NATS and MinIO."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Where is configuration read from, and what is the precedence?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "From highest to lowest: process environment variables, .env and config/config.toml. The backend reads .env from its working directory and ignores a missing file; database, Redis, NATS, object storage and model credentials are read only from the environment or .env and never written to config/config.toml."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What happens on the first backend start?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The backend connects to PostgreSQL and runs database migrations; when no active super administrator exists it creates the bootstrap administrator from BOOTSTRAP_ADMIN_USERNAME and BOOTSTRAP_ADMIN_PASSWORD (or the sys.user.init_password system parameter); then it reconciles built-in tools, loads Rhai scripts, ensures the NATS JetStream stream exists and probes MinIO and other dependencies."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I start backend and frontend together and inspect logs?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Run node scripts/dev.mjs start all from the repository root; node scripts/dev.mjs status shows status; PIDs and logs go to .run/ with logs at .run/logs/backend.log and .run/logs/frontend.log; node scripts/dev.mjs stop all stops both."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Which checks should I run before opening a PR?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "On the Rust side run cargo fmt --all --check, cargo clippy --workspace --all-targets -- -D warnings and cargo test --workspace; when changing web/ also run pnpm lint and pnpm build. CI repeats the same Rust gates on every push and pull request."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <script>
+    document.documentElement.classList.add('js')
+  </script>
+</head>
+
+<body id="top">
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a class="brand" href="/en/" aria-label="LingoMesh · LingSense home">
+        <img class="brand-logo" src="/assets/img/logo.png" alt="LingoMesh logo" width="78" height="58">
+        <span class="brand-sep" aria-hidden="true"></span>
+        <span class="brand-product">LingSense</span>
+      </a>
+
+      <div class="header-tools">
+        <nav class="site-nav" id="siteNav" aria-label="Main navigation">
+          <a href="/en/#features">Capabilities</a>
+          <a href="/en/#how">How It Works</a>
+          <a href="/en/#architecture">Architecture</a>
+          <a href="/en/docs/" aria-current="page">Docs</a>
+          <a href="/en/#faq">FAQ</a>
+          <a class="btn btn-primary btn-sm nav-cta" href="/en/#quickstart">Quick Start</a>
+        </nav>
+
+        <a class="lang-switch" href="/docs/development/" hreflang="zh-CN" lang="zh-CN" data-lang-switch data-lang="zh"
+          aria-label="切换到中文">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3.5 12h17M12 3c2.5 2.4 3.8 5.5 3.8 9s-1.3 6.6-3.8 9c-2.5-2.4-3.8-5.5-3.8-9S9.5 5.4 12 3z" />
+          </svg>
+          中文
+        </a>
+
+        <button class="nav-toggle" type="button" aria-controls="siteNav" aria-expanded="false" aria-label="Open navigation menu"
+          data-label-open="Open navigation menu" data-label-close="Close navigation menu">
+          <svg class="icon icon-menu" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+          <svg class="icon icon-close" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="doc-main">
+    <section class="doc-hero" aria-labelledby="doc-title">
+      <div class="container">
+        <nav class="breadcrumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="/en/">Home</a></li>
+            <li><a href="/en/docs/">Docs</a></li>
+            <li aria-current="page">Development Guide</li>
+          </ol>
+        </nav>
+        <p class="eyebrow">DEVELOPMENT GUIDE</p>
+        <h1 id="doc-title">Development Guide: Run and Iterate on LingSense Locally</h1>
+        <p class="doc-lead">
+          This guide walks through a complete LingSense development setup from scratch: install the toolchain, start PostgreSQL, Redis, NATS
+          and MinIO, configure <code>.env</code>, run the Rust/Axum backend and the Vue 3 admin console, and run the same checks CI runs before
+          you open a pull request.
+        </p>
+        <ul class="doc-facts" aria-label="Document facts">
+          <li><span>Version</span><strong>v0.1.0</strong></li>
+          <li><span>Updated</span><strong>2026-12-18</strong></li>
+          <li><span>Stack</span><strong>Rust 1.100.0 · Vue 3</strong></li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="container doc-layout">
+      <aside class="doc-sidebar">
+        <nav class="doc-toc" aria-label="On this page">
+          <p class="doc-toc-title">On this page</p>
+          <ol>
+            <li><a href="#overview">Overview &amp; repository layout</a></li>
+            <li><a href="#prerequisites">Prerequisites</a></li>
+            <li><a href="#infrastructure">Start infrastructure</a></li>
+            <li><a href="#configure">Configure environment</a></li>
+            <li><a href="#backend">Run the backend</a></li>
+            <li><a href="#frontend">Run the admin console</a></li>
+            <li><a href="#scripts">Author Rhai scripts</a></li>
+            <li><a href="#skills">Secondary development skills</a></li>
+            <li><a href="#checks">Pre-commit checks &amp; conventions</a></li>
+            <li><a href="#faq">FAQ</a></li>
+          </ol>
+          <p class="doc-toc-title">Related docs</p>
+          <ul class="doc-toc-links">
+            <li><a href="/en/docs/deployment/">Deployment Guide</a></li>
+            <li><a href="/en/docs/">Docs</a></li>
+            <li><a href="/en/#architecture">Architecture &amp; stack</a></li>
+          </ul>
+        </nav>
+      </aside>
+
+      <article class="doc-content">
+        <section id="overview" aria-labelledby="overview-title">
+          <h2 id="overview-title">Overview &amp; repository layout</h2>
+          <p>
+            LingSense consists of one Rust/Axum backend binary and one Vue 3 admin console. Local development also needs PostgreSQL, Redis,
+            NATS (with JetStream) and MinIO/S3 as infrastructure; the repository ships <code>docker/compose.yaml</code>, so a single command
+            brings up every dependency.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Path</th>
+                  <th>Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>crates/</code></td>
+                  <td>Rust workspace (12 crates): <code>lingsense-server</code> binary entrypoint and wiring, <code>lingsense-api</code> HTTP
+                    layer, <code>lingsense-auth</code> authentication and authorization, <code>lingsense-store</code> data access,
+                    <code>lingsense-rhai</code> script runtime, and more.</td>
+                </tr>
+                <tr>
+                  <td><code>web/</code></td>
+                  <td>Vue 3 + Vite + TypeScript + Naive UI admin console; dev server on port <code>9980</code>.</td>
+                </tr>
+                <tr>
+                  <td><code>scripts/</code></td>
+                  <td>Rhai system and demo scripts; loaded from here when <code>SCRIPTS_SOURCE=dir</code> (the default).</td>
+                </tr>
+                <tr>
+                  <td><code>config/config.toml</code></td>
+                  <td>Baseline configuration; per-machine differences and credentials are overridden through <code>.env</code> or process
+                    environment variables.</td>
+                </tr>
+                <tr>
+                  <td><code>.env.example</code></td>
+                  <td>Template listing every environment variable the backend supports; copy it to <code>.env</code> and adjust.</td>
+                </tr>
+                <tr>
+                  <td><code>docker/compose.yaml</code></td>
+                  <td>Local development infrastructure: PostgreSQL, Redis, NATS, MinIO and the one-shot bucket task.</td>
+                </tr>
+                <tr>
+                  <td><code>docker-compose.yml</code></td>
+                  <td>Full-stack deployment orchestration: backend image, Nginx frontend image and all infrastructure. See the
+                    <a href="/en/docs/deployment/">Deployment Guide</a>.</td>
+                </tr>
+                <tr>
+                  <td><code>docs/</code>, <code>site/</code></td>
+                  <td>Project docs and the static official website (<code>/</code> Chinese, <code>/en/</code> English).</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout">
+            <span class="callout-title">Extensions usually need no platform source changes</span>
+            <p>Business extensions ship as script packages (<code>manifest.toml</code>, <code>main.rhai</code> and an optional
+              <code>schema.sql</code>) that you scaffold, edit, validate and publish in Script Studio inside the admin console. When you do
+              change platform code, follow the <a href="#checks">pre-commit checks and conventions</a> below.</p>
+          </div>
+        </section>
+
+        <section id="prerequisites" aria-labelledby="prerequisites-title">
+          <h2 id="prerequisites-title">Prerequisites</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tool</th>
+                  <th>Version and notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Rust</td>
+                  <td><strong>1.100.0</strong>, pinned by <code>rust-toolchain.toml</code> at the repository root (includes the
+                    <code>rustfmt</code> and <code>clippy</code> components); the workspace uses edition 2024.</td>
+                </tr>
+                <tr>
+                  <td>Node.js</td>
+                  <td><strong>20+</strong> to run and build the admin console.</td>
+                </tr>
+                <tr>
+                  <td>pnpm</td>
+                  <td>Package manager; <code>web/docker/Dockerfile</code> uses <code>pnpm@10.24.0</code> to install the lockfile.</td>
+                </tr>
+                <tr>
+                  <td>Docker &amp; Compose</td>
+                  <td>To run local PostgreSQL, Redis, NATS and MinIO.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>macOS / Linux</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy commands">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code># Install Rust (rustup selects 1.100.0 from rust-toolchain.toml inside the repo)
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+
+# After installing Node.js 20+, enable pnpm
+corepack enable
+corepack prepare pnpm@latest --activate
+
+# Install Docker Engine / Docker Desktop and Compose from the official docs</code></pre>
+          </div>
+
+          <h3>Windows</h3>
+          <p>Use PowerShell or Git Bash:</p>
+          <ul>
+            <li>Install <a href="https://rustup.rs/" target="_blank" rel="noopener noreferrer">rustup</a>, select the
+              <code>stable-x86_64-pc-windows-msvc</code> toolchain, and install the "Desktop development with C++" workload from Visual Studio
+              Build Tools.</li>
+            <li>Install <a href="https://nodejs.org/" target="_blank" rel="noopener noreferrer">Node.js LTS</a> and run
+              <code>corepack enable</code> to turn on pnpm.</li>
+            <li>Install Docker Desktop with the WSL 2 backend.</li>
+          </ul>
+        </section>
+
+        <section id="infrastructure" aria-labelledby="infrastructure-title">
+          <h2 id="infrastructure-title">1. Start infrastructure</h2>
+          <p>From the repository root, start local PostgreSQL, Redis, NATS and MinIO:</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy commands">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>docker compose -f docker/compose.yaml up -d
+docker compose -f docker/compose.yaml ps</code></pre>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Service</th>
+                  <th>Local port</th>
+                  <th>Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>PostgreSQL 18.7</td>
+                  <td><code>5432</code></td>
+                  <td>Primary database <code>lingsense</code></td>
+                </tr>
+                <tr>
+                  <td>Redis 8.12.2</td>
+                  <td><code>6379</code></td>
+                  <td>Sessions and cache</td>
+                </tr>
+                <tr>
+                  <td>NATS 2.15.3</td>
+                  <td><code>4222</code> / <code>8222</code></td>
+                  <td>Messaging and JetStream (data persisted under <code>/data</code>)</td>
+                </tr>
+                <tr>
+                  <td>MinIO</td>
+                  <td><code>9000</code> / <code>9001</code></td>
+                  <td>S3-compatible object storage; <code>9001</code> is the console</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            The one-shot <code>minio-init</code> container creates the private bucket <code>lingsense</code> and applies the CORS
+            configuration from <code>docker/minio/cors.json</code>. If infrastructure runs on another host, override the connection URLs in
+            <code>.env</code> (see the next section).
+          </p>
+        </section>
+
+        <section id="configure" aria-labelledby="configure-title">
+          <h2 id="configure-title">2. Configure environment</h2>
+          <p>Copy the environment template:</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy command">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>cp .env.example .env</code></pre>
+          </div>
+          <p>In <code>.env</code>, set at least the object storage credentials and the bootstrap super administrator:</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">.env</span>
+              <button class="copy-btn" type="button" aria-label="Copy sample configuration">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code># Matches the local defaults in docker/compose.yaml
+S3_ACCESS_KEY=lemon
+S3_SECRET_KEY=lingsense-dev-secret
+
+# Bootstrap super administrator (read only when no active super admin exists)
+BOOTSTRAP_ADMIN_USERNAME=admin
+BOOTSTRAP_ADMIN_PASSWORD=&lt;8-64 chars, at least one letter and one digit, no whitespace&gt;</code></pre>
+          </div>
+          <p>
+            Precedence is <strong>process environment &gt; <code>.env</code> &gt; <code>config/config.toml</code></strong>. The backend reads
+            <code>.env</code> from its working directory; a missing file is ignored and a parse error aborts startup. Database, Redis, NATS,
+            object storage and model credentials are read only from the environment or <code>.env</code> and are never written to
+            <code>config/config.toml</code>.
+          </p>
+          <p>If infrastructure runs on another host (for example WSL on Windows or a remote dev machine), override the URLs in <code>.env</code>:</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">.env</span>
+              <button class="copy-btn" type="button" aria-label="Copy sample configuration">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>DATABASE_URL=postgres://lemon:lemon@&lt;host&gt;:5432/lingsense
+REDIS_URL=redis://:123123@&lt;host&gt;:6379
+NATS_URL=nats://lemon:lemon@&lt;host&gt;:4222
+S3_ENDPOINT=http://&lt;host&gt;:9000</code></pre>
+          </div>
+
+          <h3>Common environment variables</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Group</th>
+                  <th>Variables</th>
+                  <th>Default</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Server</td>
+                  <td><code>BIND_ADDR</code></td>
+                  <td><code>0.0.0.0:8088</code></td>
+                  <td>Backend listen address; open <code>http://127.0.0.1:8088</code> locally</td>
+                </tr>
+                <tr>
+                  <td>Logging</td>
+                  <td><code>LOG_LEVEL</code></td>
+                  <td><code>info</code></td>
+                  <td><code>trace</code> / <code>debug</code> / <code>info</code> / <code>warn</code> / <code>error</code> /
+                    <code>off</code>; <code>debug</code> also logs frontend submissions (sensitive fields masked)</td>
+                </tr>
+                <tr>
+                  <td>Database</td>
+                  <td><code>DATABASE_URL</code>, <code>DATABASE_MAX_CONNECTIONS</code></td>
+                  <td><code>postgres://lemon:lemon@localhost:5432/lingsense</code>, <code>10</code></td>
+                  <td>PostgreSQL connection and pool size</td>
+                </tr>
+                <tr>
+                  <td>Cache</td>
+                  <td><code>REDIS_URL</code>, <code>REDIS_CACHE_TTL_SECONDS</code></td>
+                  <td><code>redis://:123123@localhost:6379</code>, <code>300</code></td>
+                  <td>Sessions and business cache; sessions ignore the cache TTL</td>
+                </tr>
+                <tr>
+                  <td>Messaging</td>
+                  <td><code>NATS_URL</code>, <code>NATS_STREAM</code></td>
+                  <td><code>nats://lemon:lemon@localhost:4222</code>, <code>LINGSENSE_RUNS</code></td>
+                  <td>NATS address and JetStream stream name</td>
+                </tr>
+                <tr>
+                  <td>Object storage</td>
+                  <td><code>S3_ENDPOINT</code>, <code>S3_BUCKET</code></td>
+                  <td><code>http://localhost:9000</code>, <code>lingsense</code></td>
+                  <td>MinIO or S3-compatible endpoint and bucket; <code>S3_ACCESS_KEY</code> and <code>S3_SECRET_KEY</code> come only from
+                    the environment</td>
+                </tr>
+                <tr>
+                  <td>Scripts</td>
+                  <td><code>SCRIPTS_SOURCE</code>, <code>SCRIPTS_DIR</code>, <code>SCRIPTS_TIMEOUT_MS</code>, <code>SCRIPTS_MAX_OPERATIONS</code></td>
+                  <td><code>dir</code>, <code>scripts</code>, <code>5000</code>, <code>200000</code></td>
+                  <td>Script source, directory and per-call limits</td>
+                </tr>
+                <tr>
+                  <td>Auth</td>
+                  <td><code>AUTH_SESSION_TTL_MINUTES</code>, <code>AUTH_REMEMBER_TTL_DAYS</code>, <code>AUTH_LOGIN_MAX_FAILURES</code></td>
+                  <td><code>720</code>, <code>30</code>, <code>5</code></td>
+                  <td>Session lifetime, remember-me days and login failure limit (window defaults to 15 minutes)</td>
+                </tr>
+                <tr>
+                  <td>Model</td>
+                  <td><code>MODEL_PROVIDER</code>, <code>MODEL_BASE_URL</code>, <code>MODEL_NAME</code></td>
+                  <td><code>openai</code>, <code>https://api.openai.com/v1</code>, <code>gpt-4o-mini</code></td>
+                  <td>Model chat stays disabled while <code>MODEL_API_KEY</code> is empty</td>
+                </tr>
+                <tr>
+                  <td>Optional services</td>
+                  <td><code>QDRANT_ENABLED</code>, <code>MEMGRAPH_ENABLED</code>, <code>MEILISEARCH_ENABLED</code></td>
+                  <td><code>false</code></td>
+                  <td>Off by default; enable and configure URLs and keys as needed</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            See <code>.env.example</code> at the repository root for the complete variable list, SM transport encryption
+            (<code>CRYPTO_SM2_PRIVATE_KEY</code>) and the login-free URL whitelist (<code>AUTH_URL_WHITELIST</code>).
+          </p>
+        </section>
+
+        <section id="backend" aria-labelledby="backend-title">
+          <h2 id="backend-title">3. Run the backend</h2>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy commands">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>cargo run -p lingsense-server
+# Listens on 0.0.0.0:8088 by default; open http://127.0.0.1:8088 locally</code></pre>
+          </div>
+          <p>On startup the backend:</p>
+          <ol>
+            <li>connects to PostgreSQL and runs database migrations;</li>
+            <li>when no active super administrator exists, creates the bootstrap super administrator from
+              <code>BOOTSTRAP_ADMIN_USERNAME</code> and <code>BOOTSTRAP_ADMIN_PASSWORD</code> (or the <code>sys.user.init_password</code>
+              system parameter);</li>
+            <li>reconciles the built-in tool registry into the database: registers missing tools, syncs changed definitions and disables
+              retired ones;</li>
+            <li>connects to Redis and NATS, ensures the JetStream stream exists and probes MinIO; connects to Qdrant, Memgraph and Meilisearch
+              only when enabled;</li>
+            <li>compiles and assembles the Rhai scripts under <code>scripts/</code> in <code>manifest.toml</code> <code>load_order</code>.</li>
+          </ol>
+          <p>Useful operational and debugging endpoints:</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Endpoint</th>
+                  <th>Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>/healthz</code></td>
+                  <td>Liveness probe</td>
+                </tr>
+                <tr>
+                  <td><code>/readyz</code></td>
+                  <td>Dependency readiness probe</td>
+                </tr>
+                <tr>
+                  <td><code>/metrics</code></td>
+                  <td>Prometheus metrics</td>
+                </tr>
+                <tr>
+                  <td><code>/api-docs/openapi.json</code></td>
+                  <td>OpenAPI document</td>
+                </tr>
+                <tr>
+                  <td><code>/api/v1/...</code></td>
+                  <td>Business API; success envelope <code>{ code, data, requestId }</code>, failure envelope
+                    <code>{ code, error_code, message, requestId, retryable }</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="frontend" aria-labelledby="frontend-title">
+          <h2 id="frontend-title">4. Run the admin console</h2>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy commands">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>cd web
+pnpm install
+pnpm dev
+# http://127.0.0.1:9980</code></pre>
+          </div>
+          <p>
+            Open <code>http://127.0.0.1:9980</code> and sign in with the bootstrap administrator. The Vite dev server proxies
+            <code>/api</code>, <code>/healthz</code>, <code>/readyz</code>, <code>/spike</code>, <code>/metrics</code> and
+            <code>/api-docs</code> to <code>VITE_API_TARGET</code> (default <code>http://127.0.0.1:8088</code>).
+          </p>
+          <p>You can also manage both processes from the repository root with one script:</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy commands">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>node scripts/dev.mjs start all      # start backend and frontend
+node scripts/dev.mjs status
+node scripts/dev.mjs stop all</code></pre>
+          </div>
+          <p>
+            PIDs and logs go to <code>.run/</code>: backend logs at <code>.run/logs/backend.log</code> and frontend logs at
+            <code>.run/logs/frontend.log</code>. Override runtime settings with <code>BIND_ADDR</code>, <code>FRONTEND_PORT</code> (default
+            <code>9980</code>) and <code>LINGSENSE_RUN</code> (default <code>.run</code>).
+          </p>
+          <h3>Build and check the frontend</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy commands">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>cd web
+pnpm lint    # eslint + vue-tsc --noEmit
+pnpm build   # outputs to web/dist/</code></pre>
+          </div>
+        </section>
+
+        <section id="scripts" aria-labelledby="scripts-title">
+          <h2 id="scripts-title">Author Rhai scripts</h2>
+          <p>
+            Business extensions ship as <strong>script packages</strong> made of <code>manifest.toml</code> (the single author contract
+            declaring <code>id</code>, <code>entries</code>, <code>load_order</code>, <code>requires</code>, <code>exposure</code>,
+            <code>permissions</code>, <code>entry_permissions</code> and limits), <code>main.rhai</code> and an optional
+            <code>schema.sql</code>. You normally use Script Studio in the admin console to generate a scaffold, edit all three files online,
+            validate with rollback on failure, canary-preview and publish, without touching platform source.
+          </p>
+          <ul>
+            <li>Local debugging uses <code>SCRIPTS_SOURCE=dir</code> by default; the backend loads system and business scripts from
+              <code>SCRIPTS_DIR</code> (default <code>scripts</code>).</li>
+            <li>A script ID is its tool code; entry button permissions declared in <code>entry_permissions</code> are registered with the
+              script ID as prefix. Grant those codes to a role after signing in to use them from pages and the Invoke API.</li>
+            <li>When multiple instances must share published artifacts, set <code>SCRIPTS_SOURCE=file_library</code>; artifacts are written to
+              the file library folder <code>SCRIPTS_FILE_FOLDER</code> (default <code>system/script</code>).</li>
+            <li>Per-call limits are controlled by <code>SCRIPTS_TIMEOUT_MS</code> (default 5000 ms) and <code>SCRIPTS_MAX_OPERATIONS</code>
+              (default 200000).</li>
+            <li>Row-level data scopes are available through <code>db.query_scoped</code> and <code>db.exec_scoped</code>.</li>
+          </ul>
+        </section>
+
+        <section id="skills" aria-labelledby="skills-title">
+          <h2 id="skills-title">Secondary development skills</h2>
+          <p>
+            The repository ships three agent skills under <code>.agents/skills/</code> following the Agent Skills convention, turning the script package, backend and
+            frontend extension paths into repeatable checklists. AI coding agents that support <code>.agents/skills/&lt;name&gt;/SKILL.md</code> discover them
+            automatically; other agents can read the same files directly or copy a skill folder into their own skills directory.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Skill</th>
+                  <th>Path</th>
+                  <th>When to use</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>lingsense-script-package</code></td>
+                  <td><code>.agents/skills/lingsense-script-package/SKILL.md</code></td>
+                  <td>Author or modify a Rhai script package (<code>manifest.toml</code>, <code>main.rhai</code>, script SQL, Host API calls,
+                    <code>entry_permissions</code>, schema pages) or debug and publish it with Script Studio. Preferred path for business
+                    extensions without touching platform source.</td>
+                </tr>
+                <tr>
+                  <td><code>lingsense-backend-dev</code></td>
+                  <td><code>.agents/skills/lingsense-backend-dev/SKILL.md</code></td>
+                  <td>Extend the Rust platform: HTTP handlers and DTOs, OpenAPI registration, database migrations, repository transactions,
+                    permission codes, built-in tools and <code>AppState</code> wiring.</td>
+                </tr>
+                <tr>
+                  <td><code>lingsense-frontend-dev</code></td>
+                  <td><code>.agents/skills/lingsense-frontend-dev/SKILL.md</code></td>
+                  <td>Extend the Vue admin console: pages, API modules and types, zh/en locale keys, button permissions, backend-driven menus
+                    and script page components.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            Each skill keeps its workflow in <code>SKILL.md</code> and its layer-specific skeletons and contracts in the sibling
+            <code>resources/</code> directory (for example <code>store-write-pattern.md</code>, <code>crud-example.md</code>,
+            <code>schema-contract.md</code>). Load the skill first, then open the referenced resource when a step calls for it. When a skill and
+            the code disagree, the code and <code>AGENTS.md</code> win — update the skill in the same change.
+          </p>
+        </section>
+
+        <section id="checks" aria-labelledby="checks-title">
+          <h2 id="checks-title">Pre-commit checks &amp; conventions</h2>
+          <p>Before opening a pull request, run the same checks CI runs:</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy commands">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code># Rust workspace
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# Admin console (when changing web/)
+cd web
+pnpm lint
+pnpm build</code></pre>
+          </div>
+          <p>
+            On every push and pull request, CI runs formatting checks, Clippy (<code>-D warnings</code>), the full workspace test suite, a
+            dependency boundary audit (rejects <code>pdf</code>, <code>lopdf</code>, <code>epub</code> and
+            <code>rig-tungstenite</code>, and requires <code>rig-core</code> to be present) and <code>cargo-deny</code> license and
+            vulnerability checks.
+          </p>
+          <h3>Engineering conventions at a glance</h3>
+          <ul>
+            <li>No <code>unsafe</code> code (the workspace lint is set to <code>forbid</code>).</li>
+            <li>Entity IDs are 64-bit snowflake IDs generated by <code>lingsense-core</code> and serialized as strings in JSON.</li>
+            <li>APIs use the unified response envelope and bilingual error messages; timestamps are millisecond epochs.</li>
+            <li>Database migrations are forward-only and named <code>&lt;version&gt;_&lt;description&gt;.sql</code>.</li>
+            <li>Respect crate boundaries: only <code>lingsense-llm</code> depends on <code>rig-core</code>, and only
+              <code>lingsense-mcp</code> depends on <code>rmcp</code>.</li>
+            <li>Use Conventional Commits (for example <code>feat:</code>, <code>fix:</code>, <code>docs:</code>) and branch from
+              <code>dev</code>.</li>
+          </ul>
+        </section>
+
+        <section id="faq" aria-labelledby="faq-title">
+          <h2 id="faq-title">FAQ</h2>
+          <div class="faq-list">
+            <details class="faq-item">
+              <summary>
+                <span>What tools does the development environment need?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>Rust 1.100.0 (pinned by rust-toolchain.toml), Node.js 20+ with pnpm, and Docker with Compose to run PostgreSQL, Redis, NATS and MinIO.</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>Where is configuration read from, and what is the precedence?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>From highest to lowest: process environment variables, .env and config/config.toml. The backend reads .env from its working directory and ignores a missing file; database, Redis, NATS, object storage and model credentials are read only from the environment or .env and never written to config/config.toml.</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>What happens on the first backend start?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>The backend connects to PostgreSQL and runs database migrations; when no active super administrator exists it creates the bootstrap administrator from BOOTSTRAP_ADMIN_USERNAME and BOOTSTRAP_ADMIN_PASSWORD (or the sys.user.init_password system parameter); then it reconciles built-in tools, loads Rhai scripts, ensures the NATS JetStream stream exists and probes MinIO and other dependencies.</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>How do I start backend and frontend together and inspect logs?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>Run node scripts/dev.mjs start all from the repository root; node scripts/dev.mjs status shows status; PIDs and logs go to .run/ with logs at .run/logs/backend.log and .run/logs/frontend.log; node scripts/dev.mjs stop all stops both.</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>Which checks should I run before opening a PR?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>On the Rust side run cargo fmt --all --check, cargo clippy --workspace --all-targets -- -D warnings and cargo test --workspace; when changing web/ also run pnpm lint and pnpm build. CI repeats the same Rust gates on every push and pull request.</p>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <nav class="doc-pager" aria-label="Docs navigation">
+          <a class="doc-pager-link" href="/en/docs/">
+            <span>Previous</span>
+            <strong>Docs</strong>
+          </a>
+          <a class="doc-pager-link next" href="/en/docs/deployment/">
+            <span>Next</span>
+            <strong>Deployment Guide</strong>
+          </a>
+        </nav>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-top">
+      <div class="footer-brand">
+        <a class="footer-logo" href="/en/" aria-label="Back to LingSense home">
+          <img src="/assets/img/logo.png" width="130" height="97" alt="LingoMesh logo" loading="lazy" decoding="async">
+        </a>
+        <p>LingoMesh · LingSense<br>The Rust-native, permission-first extension foundation.</p>
+      </div>
+
+      <nav class="footer-col" aria-label="Footer product navigation">
+        <h3>Product</h3>
+        <ul>
+          <li><a href="/en/#features">Capabilities</a></li>
+          <li><a href="/en/#how">How It Works</a></li>
+          <li><a href="/en/#preview">Product Tour</a></li>
+          <li><a href="/en/#architecture">Architecture &amp; Stack</a></li>
+        </ul>
+      </nav>
+
+      <nav class="footer-col" aria-label="Footer resource navigation">
+        <h3>Resources</h3>
+        <ul>
+          <li><a href="/en/docs/">Docs</a></li>
+          <li><a href="/en/docs/development/">Development Guide</a></li>
+          <li><a href="/en/docs/deployment/">Deployment Guide</a></li>
+          <li><a href="/en/#quickstart">Quick Start</a></li>
+          <li><a href="/en/#faq">FAQ</a></li>
+          <li><a href="/en/llms.txt">llms.txt (for AI readers)</a></li>
+        </ul>
+      </nav>
+    </div>
+
+    <div class="container footer-bottom">
+      <p>© 2026 LingoMesh · LingSense · Apache-2.0 License</p>
+      <p class="footer-beian">
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" aria-label="ICP filing: 黔ICP备2025061132号">黔ICP备2025061132号</a>
+      </p>
+    </div>
+  </footer>
+
+  <script src="/assets/js/main.js" defer></script>
+</body>
+
+</html>

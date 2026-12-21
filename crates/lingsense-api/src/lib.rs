@@ -12,12 +12,20 @@ pub mod health;
 pub mod infra;
 pub mod locale;
 pub mod log;
+pub mod message;
 pub mod metrics;
+pub mod model;
+pub mod model_probe;
+pub mod model_seed;
 pub mod online;
 pub mod openapi;
 pub mod query;
+pub mod realtime;
 pub mod request_id;
 pub mod request_log;
+pub mod schedule;
+pub mod schedule_runtime;
+pub mod schedule_tasks;
 pub mod script_files;
 pub mod script_pages;
 mod script_publish;
@@ -91,6 +99,14 @@ pub struct AppState {
     pub script_local_dir: PathBuf,
     /// 脚本来源是否为本机目录（`[scripts] source = "dir"`）。
     pub script_source_is_dir: bool,
+    /// 实时网关：票据、连接注册表、个人事件流与跨实例扇出。
+    pub realtime: Arc<realtime::RealtimeGateway>,
+    /// 站内消息服务：发送落库与个人查询/已读。
+    pub messages: Arc<message::MessageService>,
+    /// 定时任务运行时：租约选主、到期扫描、派发、run worker 与回收循环。
+    pub schedule: Arc<schedule_runtime::ScheduleRuntime>,
+    /// 内置定时任务处理器注册表。
+    pub schedule_tasks: Arc<schedule_tasks::BuiltinScheduleTaskRegistry>,
     /// Prometheus 渲染句柄。
     pub metrics: PrometheusHandle,
 }
@@ -102,6 +118,10 @@ pub fn router(state: AppState) -> Router {
     let crypto_layer = crypto::LayerState {
         context: state.crypto.clone(),
         scripts: Some(state.scripts.clone()),
+    };
+    let message_state = message::MessageState {
+        auth: state.auth.clone(),
+        service: state.messages.clone(),
     };
     // multipart 边界与字段头需要少量额外空间；超限由上传流与提取器统一返回 413。
     let upload_limit = usize::try_from(state.max_upload_bytes)
@@ -119,7 +139,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/me", get(auth::me))
         .route("/api/v1/ui/navigation", get(ui::navigation))
         .route("/api/v1/ui/dicts/{code}", get(ui::dict_items))
+        .merge(realtime::router().with_state(state.realtime.clone()))
+        .merge(message::router().with_state(message_state))
         .merge(system::router())
+        .merge(model::router())
+        .merge(schedule::router())
         .merge(tools::router())
         .merge(log::router())
         .merge(online::router())

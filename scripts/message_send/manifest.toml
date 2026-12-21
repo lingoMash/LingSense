@@ -1,0 +1,44 @@
+# 业务脚本：站内消息发送入口。对参数做基础校验并补齐默认级别后调用 message.send。
+kind = "script"
+id = "message_send"
+name = "发送消息"
+name_en = "Send Message"
+version = "0.1.0"
+description = "向当前工作区全部启用用户或指定用户发送站内消息，返回投递人数与消息 ID。"
+description_en = "Send an in-app message to all active workspace users or specified recipients."
+load_order = 40
+entry = "send"
+entries = ["send"]
+exposure = ["api"]
+permissions = { message = true }
+
+# 入口级按钮权限：调用 send 入口同时要求脚本工具码 message_send 与入口权限码 message_send_send。
+[entry_permissions]
+send = { code = "message_send_send", name = "发送消息", name_en = "Send Message" }
+
+# Agent 工具参数 Schema：与 HTTP 调用使用同一套参数契约。
+[tool.parameters]
+type = "object"
+required = ["recipients", "title", "content"]
+additionalProperties = false
+
+[tool.parameters.properties.recipients]
+description = "收件人：\"all\" 表示当前工作区全部启用用户，或 1~n 个用户 ID 字符串数组"
+oneOf = [
+    { const = "all" },
+    { type = "array", minItems = 1, items = { type = "string" } }
+]
+
+[tool.parameters.properties.title]
+type = "string"
+description = "消息标题（1~200 字符）"
+
+[tool.parameters.properties.content]
+type = "string"
+description = "消息正文（1~10000 字符）"
+
+[tool.parameters.properties.level]
+type = "string"
+enum = ["info", "success", "warning", "error"]
+default = "info"
+description = "消息级别；缺省为 info"

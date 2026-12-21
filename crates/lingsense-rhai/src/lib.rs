@@ -16,7 +16,9 @@ pub use error::{ScriptError, ScriptErrorKind};
 pub use host::{InvocationChannel, LogLevel, ScriptInvocation, ScriptLog};
 pub use limits::{ManifestLimits, ScriptLimits};
 pub use lingsense_core::script_context::{ScriptCaller, ScriptDataScope};
-pub use manifest::{EntryPermission, Exposure, ScriptKind, ScriptManifest, ScriptPermissions};
+pub use manifest::{
+    EntryPermission, Exposure, ScriptKind, ScriptManifest, ScriptPermissions, ScriptToolManifest,
+};
 pub use runtime::{ScriptHost, ScriptPackageContent, ScriptRuntime, ScriptRuntimeConfig};
 pub use ui::{InputKind, NavInput, NavMenu, NavPage, Navigation, PageView};
 pub use unit::ScriptSummary;

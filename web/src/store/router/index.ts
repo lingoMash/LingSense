@@ -3,7 +3,7 @@ import type { NavigationPage } from '@/service/api/lingsense'
 import { router } from '@/router'
 import { staticRoutes } from '@/router/routes.static'
 import { fetchNavigation } from '@/service'
-import { $t } from '@/utils'
+import { $t, local } from '@/utils'
 import { createMenus, createRoutes, generateCacheRoutes } from './helper'
 import { mergeNavigationRoutes } from './navigation'
 
@@ -56,7 +56,7 @@ export const useRouteStore = defineStore('route-store', {
       return this.knownPagePaths.some(item => normalizePath(item) === normalized)
     },
 
-    async initRouteInfo() {
+    async initRouteInfo(): Promise<AppRoute.RowRoute[] | null> {
       // 静态路由承载平台内置页；脚本菜单与页面由后端导航快照动态追加。
       this.scriptPages = {}
       this.navigationVersion = 0
@@ -72,18 +72,21 @@ export const useRouteStore = defineStore('route-store', {
         }
       }
       catch (error) {
-        console.warn('[navigation] 脚本导航加载失败，回退到静态路由：', error)
+        console.warn('[navigation] 脚本导航加载失败：', error)
       }
-      return staticRoutes
+      // 返回 null 表示导航加载失败，不能当作「当前用户没有任何可见页面」落到 403。
+      return null
     },
-    async initAuthRoute() {
+    async initAuthRoute(): Promise<boolean> {
       this.isInitAuthRoute = false
 
       // Initialize route information
       const rowRoutes = await this.initRouteInfo()
       if (!rowRoutes) {
-        window.$message.error($t(`app.getRouteError`))
-        return
+        // 401 已由请求层清理登录态并跳转登录页；其余失败提示重试并保持未初始化。
+        if (local.get('accessToken'))
+          window.$message?.error($t(`app.getRouteError`))
+        return false
       }
       this.rowRoutes = rowRoutes
 
@@ -101,6 +104,7 @@ export const useRouteStore = defineStore('route-store', {
       this.firstPagePath = rowRoutes.find(route => route.menuType === 'page' && !route.hide)?.path ?? '/403'
 
       this.isInitAuthRoute = true
+      return true
     },
 
     /**
@@ -110,6 +114,11 @@ export const useRouteStore = defineStore('route-store', {
     async refreshNavigation() {
       const current = router.currentRoute.value.fullPath
       const rowRoutes = await this.initRouteInfo()
+      if (!rowRoutes) {
+        if (local.get('accessToken'))
+          window.$message?.error($t(`app.getRouteError`))
+        return
+      }
       this.rowRoutes = rowRoutes
       this.resetRoutes()
       router.addRoute(createRoutes(rowRoutes))

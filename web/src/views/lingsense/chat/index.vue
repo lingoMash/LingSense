@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import type { SpikeEvent } from '@/service/api/lingsense'
 import { streamSpikeChat } from '@/service'
+import { chatStreamEventToRealtimeMessage, createChatStartedMessage } from '@/realtime/chat-stream-adapter'
+import { realtimeMessageHub } from '@/realtime/message-dispatcher'
 
 interface ChatMessage {
+  id: string
   role: 'user' | 'assistant'
   content: string
 }
@@ -16,7 +18,36 @@ const errorMessage = ref('')
 const usage = ref<{ inputTokens: number, outputTokens: number, estimated: boolean } | null>(null)
 const listRef = ref<HTMLElement | null>(null)
 
+const conversationId = `local-${Date.now().toString(36)}`
+let messageSeq = 0
+const activeMessageId = ref<string | null>(null)
 let controller: AbortController | null = null
+
+// 统一消息分发：对话流事件按 chat.* 消息类型进入同一展示链路。
+const stopRealtimeListener = realtimeMessageHub.onCategory('chat', (message) => {
+  const targetId = message.data.messageId
+  if (targetId !== activeMessageId.value)
+    return
+  if (message.type === 'chat.delta') {
+    const assistant = messages.value.find(item => item.id === targetId)
+    if (assistant)
+      assistant.content += message.data.delta
+  }
+  else if (message.type === 'chat.usage') {
+    usage.value = {
+      inputTokens: message.data.inputTokens,
+      outputTokens: message.data.outputTokens,
+      estimated: message.data.estimated,
+    }
+  }
+  else if (message.type === 'chat.failed') {
+    errorMessage.value = message.data.message || t('lingsense.chat.error')
+  }
+})
+
+onBeforeUnmount(() => {
+  stopRealtimeListener()
+})
 
 async function send() {
   const text = prompt.value.trim()
@@ -25,13 +56,30 @@ async function send() {
 
   errorMessage.value = ''
   usage.value = null
-  messages.value.push({ role: 'user', content: text }, { role: 'assistant', content: '' })
+  messageSeq += 1
+  const messageId = `assistant-${messageSeq}`
+  const userMessageId = `user-${messageSeq}`
+  messages.value.push(
+    { id: userMessageId, role: 'user', content: text },
+    { id: messageId, role: 'assistant', content: '' },
+  )
   prompt.value = ''
   streaming.value = true
+  activeMessageId.value = messageId
   controller = new AbortController()
 
+  realtimeMessageHub.dispatch(createChatStartedMessage({ conversationId, messageId, ts: Date.now() }))
+
   try {
-    await streamSpikeChat(text, handleEvent, controller.signal)
+    await streamSpikeChat(text, (event) => {
+      const message = chatStreamEventToRealtimeMessage(event, {
+        conversationId,
+        messageId,
+        ts: Date.now(),
+      })
+      if (message)
+        realtimeMessageHub.dispatch(message)
+    }, controller.signal)
   }
   catch (error) {
     errorMessage.value = (error as Error).name === 'AbortError'
@@ -41,20 +89,7 @@ async function send() {
   finally {
     streaming.value = false
     controller = null
-  }
-}
-
-function handleEvent(event: SpikeEvent) {
-  const assistant = messages.value[messages.value.length - 1]
-  if (event.event === 'delta') {
-    if (assistant)
-      assistant.content += event.data?.text ?? ''
-  }
-  else if (event.event === 'usage') {
-    usage.value = event.data
-  }
-  else if (event.event === 'error') {
-    errorMessage.value = event.data?.message ?? t('lingsense.chat.error')
+    activeMessageId.value = null
   }
 }
 
@@ -102,7 +137,7 @@ watch(
 
       <div
         v-for="(message, index) in messages"
-        :key="index"
+        :key="message.id"
         class="chat-row"
         :class="`chat-row--${message.role}`"
       >

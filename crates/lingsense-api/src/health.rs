@@ -171,6 +171,14 @@ pub struct Health {
     pub version: String,
 }
 
+/// 进程存活信息快照；HTTP 存活探针与内置工具共用。
+pub(crate) fn health_snapshot() -> Health {
+    Health {
+        status: "ok".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+    }
+}
+
 /// 进程存活检查：不依赖任何中间件。
 #[utoipa::path(
     get,
@@ -179,26 +187,11 @@ pub struct Health {
     responses((status = 200, description = "进程存活", body = Health))
 )]
 pub async fn healthz() -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        Json(Health {
-            status: "ok".to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-        }),
-    )
+    (StatusCode::OK, Json(health_snapshot()))
 }
 
-/// 就绪检查。
-#[utoipa::path(
-    get,
-    path = "/readyz",
-    tag = "ops",
-    responses(
-        (status = 200, description = "就绪或仅部分依赖降级", body = Readiness),
-        (status = 503, description = "核心依赖不可用", body = Readiness)
-    )
-)]
-pub async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
+/// 采集一次完整就绪检查；HTTP 就绪探针与内置工具共用。
+pub(crate) async fn readiness_snapshot(state: &AppState) -> Readiness {
     let timeout = state.probe_timeout;
     let (postgres, migrations, redis, nats, object_storage, vector, graph, search) = tokio::join!(
         probe(timeout, ProbeState::Unavailable, state.database.ping()),
@@ -225,7 +218,7 @@ pub async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
             }
         },
     );
-    let readiness = Readiness::from_checks(Checks {
+    Readiness::from_checks(Checks {
         postgres,
         migrations,
         redis,
@@ -234,9 +227,23 @@ pub async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
         vector,
         graph,
         search,
-        // 调度器在 S08 落地前不参与选主；非 leader 不视为不就绪。
-        scheduler_leader: false,
-    });
+        // 调度器是否 leader 只做观测，非 leader 不视为不就绪。
+        scheduler_leader: state.schedule.is_leader(),
+    })
+}
+
+/// 就绪检查。
+#[utoipa::path(
+    get,
+    path = "/readyz",
+    tag = "ops",
+    responses(
+        (status = 200, description = "就绪或仅部分依赖降级", body = Readiness),
+        (status = 503, description = "核心依赖不可用", body = Readiness)
+    )
+)]
+pub async fn readyz(State(state): State<AppState>) -> impl IntoResponse {
+    let readiness = readiness_snapshot(&state).await;
     (readiness.http_status(), Json(readiness))
 }
 

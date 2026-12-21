@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lingsense_core::id::{IdGenerator, SnowflakeId};
 use lingsense_core::kv::KvStore;
+use lingsense_core::message::{MessageRecipients, MessageSender, RecipientInput, SendMessageInput};
 use lingsense_core::script_context::{ScriptCaller, ScriptDataScope};
 use lingsense_core::script_db::{ScriptDb, ScriptScopeTarget};
 use rhai::{Dynamic, Engine, EvalAltResult, Position, Scope};
@@ -43,6 +44,8 @@ pub enum InvocationChannel {
     Frontend,
     /// 系统启动装配。
     System,
+    /// 定时任务调度执行。
+    Schedule,
 }
 
 impl InvocationChannel {
@@ -52,15 +55,17 @@ impl InvocationChannel {
             Self::Api => "api",
             Self::Frontend => "frontend",
             Self::System => "system",
+            Self::Schedule => "schedule",
         }
     }
 
-    /// 由对外通道名解析；只接受 `api` 与 `frontend`。
+    /// 由通道名解析；HTTP 直调入口只接受 `api` 与 `frontend`。
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "api" => Some(Self::Api),
             "frontend" => Some(Self::Frontend),
             "system" => Some(Self::System),
+            "schedule" => Some(Self::Schedule),
             _ => None,
         }
     }
@@ -130,6 +135,8 @@ pub(crate) struct HostEnv {
     pub kv: Option<Arc<dyn KvStore>>,
     /// 数据库实现；未配置时 `db.*` 返回错误。
     pub db: Option<Arc<dyn ScriptDb>>,
+    /// 消息发送实现；未配置时 `message.send` 返回错误。
+    pub message: Option<Arc<dyn MessageSender>>,
     /// 已编译脚本。
     pub scripts: RwLock<HashMap<String, Arc<ScriptUnit>>>,
     /// 装载期 UI 注册表。
@@ -146,6 +153,7 @@ impl HostEnv {
         ids: IdGenerator,
         kv: Option<Arc<dyn KvStore>>,
         db: Option<Arc<dyn ScriptDb>>,
+        message: Option<Arc<dyn MessageSender>>,
     ) -> Self {
         Self {
             limits,
@@ -153,6 +161,7 @@ impl HostEnv {
             ids,
             kv,
             db,
+            message,
             scripts: RwLock::new(HashMap::new()),
             ui: Mutex::new(UiBuilder::default()),
             engine: OnceLock::new(),
@@ -277,6 +286,9 @@ struct KvApi;
 /// Host API 对象：作用域变量 `db`。
 #[derive(Clone, Copy)]
 struct DbApi;
+/// Host API 对象：作用域变量 `message`。
+#[derive(Clone, Copy)]
+struct MessageApi;
 /// Host API 对象：作用域变量 `script`。
 #[derive(Clone, Copy)]
 struct ScriptApi;
@@ -293,6 +305,7 @@ pub(crate) fn install_scope(scope: &mut Scope) {
     scope.push("platform", PlatformApi);
     scope.push("kv", KvApi);
     scope.push("db", DbApi);
+    scope.push("message", MessageApi);
     scope.push("script", ScriptApi);
     scope.push("ui", UiApi);
 }
@@ -414,6 +427,7 @@ fn register_host_api(engine: &mut Engine, env: Arc<HostEnv>) {
 
     register_kv_api(engine, Arc::clone(&env));
     register_db_api(engine, Arc::clone(&env));
+    register_message_api(engine, Arc::clone(&env));
     register_script_api(engine, env);
 }
 
@@ -813,6 +827,148 @@ fn validate_scoped_sql(sql: &str) -> Result<(), Box<EvalAltResult>> {
         ));
     }
     Ok(())
+}
+
+fn register_message_api(engine: &mut Engine, env: Arc<HostEnv>) {
+    let send_env = Arc::clone(&env);
+    engine.register_fn(
+        "send",
+        move |_api: &mut MessageApi, input: Dynamic| -> Result<Dynamic, Box<EvalAltResult>> {
+            send_message(&send_env, &input)
+        },
+    );
+}
+
+/// 解析后的 `message.send` 入参。
+struct ParsedSendMessage {
+    recipients: RecipientInput,
+    title: String,
+    content: String,
+    level: Option<String>,
+}
+
+/// `message.send(map)`：校验权限与参数形态，绑定当前工作区与调用者后交给同步端口。
+fn send_message(env: &HostEnv, input: &Dynamic) -> Result<Dynamic, Box<EvalAltResult>> {
+    let unit = require_unit()?;
+    ensure_message_permission(&unit)?;
+    let parsed = parse_message_send_input(input)?;
+    let sender = env
+        .message
+        .as_ref()
+        .ok_or_else(|| runtime_error("message sender is not configured"))?;
+    let sender_id = current_caller().and_then(|caller| caller.user_id);
+    let result = sender
+        .send(
+            env.workspace_id,
+            sender_id,
+            parsed.recipients,
+            &parsed.title,
+            &parsed.content,
+            parsed.level.as_deref(),
+        )
+        .map_err(|error| message_error(&unit, error.message))?;
+    json_to_dynamic(json!({
+        "recipientCount": result.recipient_count,
+        "messageIds": result.message_ids,
+    }))
+}
+
+/// 解析 `message.send` 入参：仅允许四个字段，校验类型后按核心规则归一化。
+fn parse_message_send_input(input: &Dynamic) -> Result<ParsedSendMessage, Box<EvalAltResult>> {
+    let value = serde_json::to_value(input)
+        .map_err(|error| runtime_error(format!("message.send input is invalid: {error}")))?;
+    let Value::Object(map) = value else {
+        return Err(runtime_error("message.send input must be a map"));
+    };
+    const ALLOWED_KEYS: [&str; 4] = ["recipients", "title", "content", "level"];
+    for key in map.keys() {
+        if !ALLOWED_KEYS.contains(&key.as_str()) {
+            return Err(runtime_error(format!(
+                "message.send does not accept field `{key}`"
+            )));
+        }
+    }
+    let recipients = map
+        .get("recipients")
+        .ok_or_else(|| runtime_error("message.send requires field `recipients`"))?;
+    let title = map
+        .get("title")
+        .ok_or_else(|| runtime_error("message.send requires field `title`"))?;
+    let content = map
+        .get("content")
+        .ok_or_else(|| runtime_error("message.send requires field `content`"))?;
+    let title = title
+        .as_str()
+        .ok_or_else(|| runtime_error("message.send field `title` must be a string"))?;
+    let content = content
+        .as_str()
+        .ok_or_else(|| runtime_error("message.send field `content` must be a string"))?;
+    let level = match map.get("level") {
+        None => None,
+        Some(Value::String(level)) => Some(level.as_str()),
+        Some(_) => {
+            return Err(runtime_error("message.send field `level` must be a string"));
+        }
+    };
+    let recipients = parse_message_recipients(recipients)?;
+    let input = SendMessageInput::parse(recipients, title, content, level)
+        .map_err(|error| runtime_error(format!("message.send failed: {error}")))?;
+    // 未传 level 时保留 None，由服务补默认级别。
+    let level = level.map(|_| input.level.as_str().to_owned());
+    let recipients = match input.recipients {
+        MessageRecipients::All => RecipientInput::All,
+        MessageRecipients::Users(ids) => {
+            RecipientInput::Users(ids.iter().map(ToString::to_string).collect())
+        }
+    };
+    Ok(ParsedSendMessage {
+        recipients,
+        title: input.title,
+        content: input.content,
+        level,
+    })
+}
+
+/// 解析收件人：`"all"` 或字符串数组；语义（非空、合法 ID）由核心校验完成。
+fn parse_message_recipients(value: &Value) -> Result<RecipientInput, Box<EvalAltResult>> {
+    match value {
+        Value::String(text) if text == "all" => Ok(RecipientInput::All),
+        Value::String(_) => Err(runtime_error(
+            "message.send field `recipients` must be \"all\" or an array of user id strings",
+        )),
+        Value::Array(items) => {
+            let mut ids = Vec::with_capacity(items.len());
+            for item in items {
+                let Value::String(id) = item else {
+                    return Err(runtime_error(
+                        "message.send field `recipients` must contain user id strings",
+                    ));
+                };
+                ids.push(id.clone());
+            }
+            Ok(RecipientInput::Users(ids))
+        }
+        _ => Err(runtime_error(
+            "message.send field `recipients` must be \"all\" or an array of user id strings",
+        )),
+    }
+}
+
+fn ensure_message_permission(unit: &ScriptUnit) -> Result<(), Box<EvalAltResult>> {
+    if !unit.manifest.permissions.message {
+        return Err(runtime_error(format!(
+            "script `{}` did not declare the `message` permission",
+            unit.manifest.id
+        )));
+    }
+    Ok(())
+}
+
+fn message_error(unit: &ScriptUnit, message: String) -> Box<EvalAltResult> {
+    runtime_error(format!(
+        "script `{}` message.send failed: {message}",
+        unit.manifest.id
+    ))
 }
 
 fn register_script_api(engine: &mut Engine, env: Arc<HostEnv>) {

@@ -30,11 +30,13 @@ lingsense-core = { version = "0.1.0", path = "crates/lingsense-core" }
 lingsense-llm = { version = "0.1.0", path = "crates/lingsense-llm" }
 lingsense-mq = { version = "0.1.0", path = "crates/lingsense-mq" }
 lingsense-rhai = { version = "0.1.0", path = "crates/lingsense-rhai" }
+lingsense-schedule = { version = "0.1.0", path = "crates/lingsense-schedule" }
 lingsense-store = { version = "0.1.0", path = "crates/lingsense-store" }
 lingsense-tool = { version = "0.1.0", path = "crates/lingsense-tool" }
 
 # 运行时与 Web 框架。
-axum = { version = "=0.8.9", features = ["multipart"] }
+# ws feature 仅供实时网关使用；其他模块不得直接依赖 tungstenite（ADR 0007）。
+axum = { version = "=0.8.9", features = ["multipart", "ws"] }
 tokio = { version = "=1.54.2", features = [
   "rt-multi-thread",
   "macros",
@@ -64,6 +66,10 @@ chrono = { version = "=0.4.46", default-features = false, features = [
   "clock",
   "serde",
 ] }
+# 定时任务：按任务时区解析 IANA 时区名。
+chrono-tz = "=0.10.4"
+# 定时任务：秒级 cron 解析与下一次 / 上一次触发时间计算（含 DST 规则）。
+croner = "=5.1.0"
 
 # 接口文档。
 utoipa = "=6.0.0"
@@ -78,9 +84,11 @@ sqlx = { version = "=0.9.1", default-features = false, features = [
   "json",
   "chrono",
 ] }
+# streams feature 提供事件缓冲的 Redis Stream 能力。
 redis = { version = "=1.8.4", default-features = false, features = [
   "tokio-comp",
   "connection-manager",
+  "streams",
 ] }
 async-nats = "=0.53.0"
 futures = "0.3"

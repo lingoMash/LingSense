@@ -7,28 +7,29 @@ use std::sync::Arc;
 
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::IdGenerator;
-use lingsense_core::kv::KvStore;
+use lingsense_core::message::RecipientInput;
 use lingsense_rhai::{
-    InvocationChannel, ScriptCaller, ScriptDataScope, ScriptLimits, ScriptRuntime,
+    InvocationChannel, ScriptCaller, ScriptDataScope, ScriptError, ScriptLimits, ScriptRuntime,
     ScriptRuntimeConfig,
 };
 use serde_json::json;
-use support::MemoryKv;
+use support::{MemoryKv, MemoryMessageSender};
 
 fn sample_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts")
 }
 
 fn load_samples() -> ScriptRuntime {
-    load_samples_with_kv(Arc::new(MemoryKv::default()))
+    load_samples_with_sender(Arc::new(MemoryMessageSender::default()))
 }
 
-fn load_samples_with_kv(kv: Arc<dyn KvStore>) -> ScriptRuntime {
+fn load_samples_with_sender(sender: Arc<MemoryMessageSender>) -> ScriptRuntime {
     let ids = IdGenerator::new(0).expect("valid node id");
     let workspace_id = ids.next_id();
     ScriptRuntime::load(
         ScriptRuntimeConfig::new(sample_root(), workspace_id, ids, ScriptLimits::default())
-            .with_kv(kv),
+            .with_kv(Arc::new(MemoryKv::default()))
+            .with_message(sender),
     )
     .expect("sample scripts must load")
 }
@@ -54,7 +55,9 @@ fn samples_load_in_expected_order_without_frontend_pages() {
             "demo_echo",
             "demo_form",
             "demo_caller",
+            "schedule_demo",
             "demo_kv",
+            "message_send",
             "asset_manage"
         ]
     );
@@ -65,6 +68,122 @@ fn samples_load_in_expected_order_without_frontend_pages() {
         assert!(navigation.menus.is_empty(), "系统脚本不应注册前端菜单");
         assert!(navigation.pages.is_empty(), "系统脚本不应注册前端页面");
     }
+}
+
+#[tokio::test]
+async fn message_send_sample_dispatches_through_host_api() {
+    let sender = Arc::new(MemoryMessageSender::default());
+    let runtime = load_samples_with_sender(Arc::clone(&sender));
+
+    let summary = runtime
+        .summary("message_send")
+        .expect("message_send summary must exist");
+    assert_eq!(summary.entry, "send");
+    assert_eq!(summary.entries, vec!["send"]);
+    assert_eq!(summary.exposure, vec!["api"]);
+    let parameters = summary
+        .tool_parameters
+        .as_ref()
+        .expect("message_send must declare tool parameters schema");
+    assert_eq!(parameters["type"], "object");
+    assert_eq!(parameters["additionalProperties"], false);
+    assert_eq!(
+        parameters["required"],
+        json!(["recipients", "title", "content"])
+    );
+    assert_eq!(
+        parameters["properties"]["recipients"]["oneOf"][0]["const"],
+        "all"
+    );
+    assert_eq!(
+        parameters["properties"]["recipients"]["oneOf"][1]["type"],
+        "array"
+    );
+    assert_eq!(
+        parameters["properties"]["recipients"]["oneOf"][1]["minItems"],
+        1
+    );
+    assert_eq!(
+        parameters["properties"]["level"]["enum"],
+        json!(["info", "success", "warning", "error"])
+    );
+    assert_eq!(parameters["properties"]["level"]["default"], "info");
+    assert_eq!(
+        runtime
+            .entry_permission("message_send", Some("send"))
+            .as_deref(),
+        Some("message_send_send")
+    );
+
+    let result = runtime
+        .invoke_with_caller(
+            "message_send",
+            Some("send"),
+            json!({
+                "recipients": ["30", "10"],
+                "title": " 测试通知 ",
+                "content": " 正文 "
+            }),
+            InvocationChannel::Api,
+            Some(sample_caller()),
+        )
+        .await
+        .expect("message_send sample must run");
+    assert_eq!(result.result["recipientCount"], 2);
+    assert_eq!(result.result["messageIds"], json!(["1000", "1001"]));
+
+    let calls = sender.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        calls[0].recipients,
+        RecipientInput::Users(vec!["30".to_owned(), "10".to_owned()])
+    );
+    assert_eq!(calls[0].title, "测试通知");
+    assert_eq!(calls[0].content, "正文");
+    assert_eq!(calls[0].level.as_deref(), Some("info"));
+
+    for (args, expected) in [
+        (
+            json!({ "recipients": [], "title": "标题", "content": "正文" }),
+            "at least one user id",
+        ),
+        (
+            json!({ "recipients": "all", "content": "正文" }),
+            "requires field `title`",
+        ),
+        (
+            json!({
+                "recipients": "all",
+                "title": "标题",
+                "content": "正文",
+                "extra": 1
+            }),
+            "does not accept field `extra`",
+        ),
+        (
+            json!({
+                "recipients": "all",
+                "title": "标题",
+                "content": "正文",
+                "level": "fatal"
+            }),
+            "message level must be one of",
+        ),
+    ] {
+        let error = runtime
+            .invoke_with_caller(
+                "message_send",
+                Some("send"),
+                args,
+                InvocationChannel::Api,
+                Some(sample_caller()),
+            )
+            .await
+            .expect_err("invalid message_send args must fail");
+        assert!(matches!(error, ScriptError::Runtime { .. }), "{error:?}");
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    assert_eq!(sender.calls().len(), 1, "非法参数不得调用发送端口");
 }
 
 #[tokio::test]

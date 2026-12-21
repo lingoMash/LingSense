@@ -40,6 +40,11 @@ impl ScriptUnit {
                 .collect(),
             require_encryption: self.manifest.require_encryption,
             load_order: self.manifest.load_order,
+            tool_parameters: self
+                .manifest
+                .tool
+                .as_ref()
+                .and_then(|tool| tool.parameters.clone()),
         }
     }
 }
@@ -73,4 +78,6 @@ pub struct ScriptSummary {
     pub require_encryption: bool,
     /// 加载排序值。
     pub load_order: i32,
+    /// 工具参数 JSON Schema（来自清单 `[tool].parameters`）。
+    pub tool_parameters: Option<serde_json::Value>,
 }

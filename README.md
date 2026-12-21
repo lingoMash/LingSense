@@ -132,6 +132,7 @@ Sign in at `http://127.0.0.1:9980` with the bootstrap credentials.
 ## Documentation
 
 - [Getting Started (macOS / Linux / Windows)](docs/getting-started.md)
+- [Secondary Development Skills (script packages / backend / frontend)](docs/getting-started.md#secondary-dev-skills)
 - [Authorization Model & Permission Codes](docs/authz.md)
 - [Admin Console (web/)](web/README.md)
 - [Contributing Guide](CONTRIBUTING.md)

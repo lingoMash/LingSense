@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="en" data-locale="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>Deployment Guide | Self-Hosted LingSense, Operations &amp; SM Crypto · LingoMesh</title>
+  <meta name="description"
+    content="LingSense deployment guide: deploy the backend and Nginx frontend with the root docker-compose.yml, configure production variables, volumes, TLS reverse proxy, SM2 transport encryption, health checks, backup and upgrades.">
+  <meta name="keywords"
+    content="LingSense deployment guide,self-hosted deployment,Docker Compose,Nginx reverse proxy,SM2,SM4,SM3,PostgreSQL,Redis,NATS,MinIO,backup,upgrade,health checks,LingoMesh">
+  <meta name="author" content="LingoMesh">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
+  <meta name="theme-color" content="#0a2342">
+  <meta name="color-scheme" content="light">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+
+  <link rel="canonical" href="https://www.lingomesh.top/en/docs/deployment/">
+  <link rel="alternate" hreflang="zh-CN" href="https://www.lingomesh.top/docs/deployment/">
+  <link rel="alternate" hreflang="en" href="https://www.lingomesh.top/en/docs/deployment/">
+  <link rel="alternate" hreflang="x-default" href="https://www.lingomesh.top/docs/deployment/">
+
+  <link rel="icon" href="/assets/img/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/img/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="/assets/img/favicon-64.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/img/favicon-180.png">
+  <link rel="manifest" href="/site.webmanifest">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="LingSense · LingoMesh">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta property="og:title" content="LingSense Deployment Guide | Self-Hosting, Operations &amp; SM Crypto">
+  <meta property="og:description"
+    content="Deploy LingSense with the root docker-compose.yml, configure production variables, volumes, TLS reverse proxy, SM2 transport encryption, health checks, backup and upgrades.">
+  <meta property="og:url" content="https://www.lingomesh.top/en/docs/deployment/">
+  <meta property="og:image" content="https://www.lingomesh.top/assets/img/og-cover-en.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="LingoMesh LingSense Deployment Guide — Self-Hosting, Operations and SM Crypto">
+  <meta property="article:published_time" content="2026-12-18T00:00:00+08:00">
+  <meta property="article:modified_time" content="2026-12-18T00:00:00+08:00">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="LingSense Deployment Guide | Self-Hosting, Operations &amp; SM Crypto">
+  <meta name="twitter:description"
+    content="Deploy LingSense with docker-compose.yml, then configure volumes, TLS, SM2 encryption, health checks, backup and upgrades.">
+  <meta name="twitter:image" content="https://www.lingomesh.top/assets/img/og-cover-en.png">
+  <meta name="twitter:image:alt" content="LingoMesh LingSense Deployment Guide — Self-Hosting, Operations and SM Crypto">
+
+  <link rel="stylesheet" href="/assets/css/style.css">
+  <link rel="stylesheet" href="/assets/css/docs.css">
+  <script src="/assets/js/locale.js"></script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://www.lingomesh.top/#organization",
+        "name": "LingoMesh",
+        "url": "https://www.lingomesh.top/",
+        "logo": {
+          "@type": "ImageObject",
+          "url": "https://www.lingomesh.top/assets/img/logo.png",
+          "width": 390,
+          "height": 290
+        }
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://www.lingomesh.top/en/#website",
+        "url": "https://www.lingomesh.top/en/",
+        "name": "LingSense",
+        "alternateName": "LingoMesh LingSense",
+        "inLanguage": "en",
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" }
+      },
+      {
+        "@type": "TechArticle",
+        "@id": "https://www.lingomesh.top/en/docs/deployment/#article",
+        "headline": "LingSense Deployment Guide: Self-Hosting, Operations and SM Crypto",
+        "description": "Deploy the backend and Nginx frontend with the root docker-compose.yml, configure production variables, volumes, TLS reverse proxy, SM2 transport encryption, health checks, backup and upgrades.",
+        "inLanguage": "en",
+        "datePublished": "2026-12-18",
+        "dateModified": "2026-12-18",
+        "mainEntityOfPage": {
+          "@type": "WebPage",
+          "@id": "https://www.lingomesh.top/en/docs/deployment/"
+        },
+        "author": { "@id": "https://www.lingomesh.top/#organization" },
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" },
+        "about": { "@id": "https://www.lingomesh.top/en/#software" },
+        "isPartOf": { "@id": "https://www.lingomesh.top/en/#website" },
+        "keywords": "LingSense, deployment guide, self-hosted, Docker Compose, Nginx, SM2, backup, upgrade, health checks"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": "https://www.lingomesh.top/en/docs/deployment/#breadcrumb",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "LingSense Home",
+            "item": "https://www.lingomesh.top/en/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Docs",
+            "item": "https://www.lingomesh.top/en/docs/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Deployment Guide",
+            "item": "https://www.lingomesh.top/en/docs/deployment/"
+          }
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://www.lingomesh.top/en/docs/deployment/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "What is the one-command full-stack deployment?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Run docker compose up -d --build from the repository root. It builds the backend and admin console images and starts PostgreSQL, Redis, NATS, MinIO, the bucket task, the backend and the Nginx frontend; only the web service publishes container port 80 to host port ${HTTP_PORT} (default 80)."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Which defaults must be overridden in production?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Override POSTGRES_PASSWORD, REDIS_PASSWORD, NATS_PASSWORD, MINIO_ROOT_USER, MINIO_ROOT_PASSWORD, BOOTSTRAP_ADMIN_USERNAME and BOOTSTRAP_ADMIN_PASSWORD; change the super administrator password immediately after the first sign-in, and never commit .env."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I enable SM transport encryption?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Set DEPLOY_CRYPTO_SM2_PRIVATE_KEY in .env to a 64-character hexadecimal private key; Compose injects it into the backend as CRYPTO_SM2_PRIVATE_KEY. Once enabled, the frontend fetches the public key from GET /api/v1/crypto/public-key, encryption is enforced by default on user management, script management and script page endpoints, and whether script invoke and schema endpoints require encryption is controlled by require_encryption in manifest.toml (default true)."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How are database migrations handled during upgrades?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The backend runs database migrations automatically on startup, and migrations are forward-only. Back up PostgreSQL and object storage before upgrading, then verify docker compose ps, /readyz and backend logs after upgrading; if a rollback is needed after the new version has changed the schema, restore the pre-upgrade database backup."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Which settings control upload size?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The backend per-file upload limit is controlled by S3_MAX_UPLOAD_BYTES (default 50 MiB, 52428800 bytes), and client_max_body_size in the frontend Nginx config is 64m to leave room for multipart overhead; change both when adjusting the upload limit."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <script>
+    document.documentElement.classList.add('js')
+  </script>
+</head>
+
+<body id="top">
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a class="brand" href="/en/" aria-label="LingoMesh · LingSense home">
+        <img class="brand-logo" src="/assets/img/logo.png" alt="LingoMesh logo" width="78" height="58">
+        <span class="brand-sep" aria-hidden="true"></span>
+        <span class="brand-product">LingSense</span>
+      </a>
+
+      <div class="header-tools">
+        <nav class="site-nav" id="siteNav" aria-label="Main navigation">
+          <a href="/en/#features">Capabilities</a>
+          <a href="/en/#how">How It Works</a>
+          <a href="/en/#architecture">Architecture</a>
+          <a href="/en/docs/" aria-current="page">Docs</a>
+          <a href="/en/#faq">FAQ</a>
+          <a class="btn btn-primary btn-sm nav-cta" href="/en/#quickstart">Quick Start</a>
+        </nav>
+
+        <a class="lang-switch" href="/docs/deployment/" hreflang="zh-CN" lang="zh-CN" data-lang-switch data-lang="zh"
+          aria-label="切换到中文">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3.5 12h17M12 3c2.5 2.4 3.8 5.5 3.8 9s-1.3 6.6-3.8 9c-2.5-2.4-3.8-5.5-3.8-9S9.5 5.4 12 3z" />
+          </svg>
+          中文
+        </a>
+
+        <button class="nav-toggle" type="button" aria-controls="siteNav" aria-expanded="false" aria-label="Open navigation menu"
+          data-label-open="Open navigation menu" data-label-close="Close navigation menu">
+          <svg class="icon icon-menu" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+          <svg class="icon icon-close" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="doc-main">
+    <section class="doc-hero" aria-labelledby="doc-title">
+      <div class="container">
+        <nav class="breadcrumbs" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="/en/">Home</a></li>
+            <li><a href="/en/docs/">Docs</a></li>
+            <li aria-current="page">Deployment Guide</li>
+          </ol>
+        </nav>
+        <p class="eyebrow">DEPLOYMENT GUIDE</p>
+        <h1 id="doc-title">Deployment Guide: Self-Hosting, Operations and SM Crypto</h1>
+        <p class="doc-lead">
+          This guide explains how to deploy LingSense to a server: use the repository's root <code>docker-compose.yml</code> to start the
+          backend, Nginx frontend and PostgreSQL / Redis / NATS / MinIO in one command, then configure production variables, TLS reverse
+          proxying, optional SM2 + SM4 + SM3 transport encryption, health checks, backup and upgrades.
+        </p>
+        <ul class="doc-facts" aria-label="Document facts">
+          <li><span>Version</span><strong>v0.1.0</strong></li>
+          <li><span>Updated</span><strong>2026-12-18</strong></li>
+          <li><span>Deployment</span><strong>Self-hosted · Docker Compose</strong></li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="container doc-layout">
+      <aside class="doc-sidebar">
+        <nav class="doc-toc" aria-label="On this page">
+          <p class="doc-toc-title">On this page</p>
+          <ol>
+            <li><a href="#overview">Deployment topology</a></li>
+            <li><a href="#quickstart">Quick start (Docker Compose)</a></li>
+            <li><a href="#configuration">Production environment</a></li>
+            <li><a href="#services">Services, ports &amp; volumes</a></li>
+            <li><a href="#tls">TLS &amp; reverse proxy</a></li>
+            <li><a href="#operations">Backup, upgrades &amp; multi-instance</a></li>
+            <li><a href="#split">Manual deployment</a></li>
+            <li><a href="#security">Security checklist</a></li>
+            <li><a href="#faq">FAQ</a></li>
+          </ol>
+          <p class="doc-toc-title">Related docs</p>
+          <ul class="doc-toc-links">
+            <li><a href="/en/docs/development/">Development Guide</a></li>
+            <li><a href="/en/docs/">Docs</a></li>
+            <li><a href="/en/#security">Security &amp; governance</a></li>
+          </ul>
+        </nav>
+      </aside>
+
+      <article class="doc-content">
+        <section id="overview" aria-labelledby="overview-title">
+          <h2 id="overview-title">Deployment topology</h2>
+          <p>LingSense ships as one backend binary plus static frontend assets and supports two deployment models:</p>
+          <ul>
+            <li><strong>Full-stack Docker Compose</strong> (root <code>docker-compose.yml</code>): one command builds and starts PostgreSQL,
+              Redis, NATS, MinIO, the backend and the Nginx frontend; only the frontend publishes <code>${HTTP_PORT:-80}</code>, which suits
+              single-host self-hosting.</li>
+            <li><strong>Manual split deployment</strong>: build the backend binary and <code>web/dist/</code> yourself and connect them to
+              existing PostgreSQL, Redis, NATS and MinIO/S3 services plus your site reverse proxy.</li>
+          </ul>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">Topology</span>
+            </div>
+            <pre><code>Browser / client
+  `--&gt; web (Nginx, port 80 in container, host ${HTTP_PORT:-80})
+        |-- static assets: Vue 3 admin console
+        `-- reverse proxy /api/ /healthz /readyz /metrics /api-docs/ /spike/
+              `--&gt; backend:8088
+                    |--&gt; postgres:5432
+                    |--&gt; redis:6379
+                    |--&gt; nats:4222 (JetStream)
+                    `--&gt; minio:9000</code></pre>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Image / file</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>docker/backend.Dockerfile</code><br><code>lingsense/backend:0.1.0</code></td>
+                  <td>Builds <code>lingsense-server</code> on <code>rust:1.100.0-slim-bookworm</code>; the runtime stage is
+                    <code>debian:bookworm-slim</code> with <code>ca-certificates</code> and <code>curl</code>, runs as the non-root user
+                    <code>lingsense</code> (UID 10001), exposes 8088 and health-checks with <code>curl /healthz</code>.</td>
+                </tr>
+                <tr>
+                  <td><code>web/docker/Dockerfile</code><br><code>lingsense/web:0.1.0</code></td>
+                  <td>Builds the admin console on <code>node:20-slim</code> with <code>pnpm</code>; the runtime stage is
+                    <code>nginx:1.27-alpine</code>, exposes 80 and health-checks with <code>wget /healthz</code>.</td>
+                </tr>
+                <tr>
+                  <td><code>web/docker/nginx.conf</code></td>
+                  <td>Static asset hosting and backend reverse-proxy configuration.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="quickstart" aria-labelledby="quickstart-title">
+          <h2 id="quickstart-title">Quick start (Docker Compose)</h2>
+
+          <h3>Prerequisites</h3>
+          <ul>
+            <li>Docker Engine and Compose v2 on the server, with BuildKit enabled (on by default in Compose v2).</li>
+            <li>Network access to container registries and build dependencies.</li>
+            <li>Host port <code>HTTP_PORT</code> (default <code>80</code>) open, or forwarded to it by an outer reverse proxy.</li>
+          </ul>
+
+          <h3>1. Prepare production configuration</h3>
+          <p>Create a <code>.env</code> next to <code>docker-compose.yml</code> (Compose loads it automatically; never commit it):</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">.env</span>
+              <button class="copy-btn" type="button" aria-label="Copy sample configuration">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>HTTP_PORT=80
+POSTGRES_USER=lingsense
+POSTGRES_PASSWORD=&lt;replace-with-a-strong-password&gt;
+POSTGRES_DB=lingsense
+REDIS_PASSWORD=&lt;replace-with-a-strong-password&gt;
+NATS_USER=lingsense
+NATS_PASSWORD=&lt;replace-with-a-strong-password&gt;
+MINIO_ROOT_USER=lingsense
+MINIO_ROOT_PASSWORD=&lt;replace-with-a-strong-password&gt;
+BOOTSTRAP_ADMIN_USERNAME=admin
+BOOTSTRAP_ADMIN_PASSWORD=&lt;8-64 chars, at least one letter and one digit, no whitespace&gt;
+LOG_LEVEL=info
+# Optional: set a 64-character hexadecimal SM2 private key to enable SM transport encryption
+# DEPLOY_CRYPTO_SM2_PRIVATE_KEY=&lt;64-char-hex-private-key&gt;</code></pre>
+          </div>
+          <div class="callout callout-warn">
+            <span class="callout-title">Override every default credential in production</span>
+            <p>
+              Compose ships development defaults (for example <code>POSTGRES_PASSWORD=lemon</code>, <code>REDIS_PASSWORD=123123</code>,
+              <code>MINIO_ROOT_PASSWORD=lingsense-dev-secret</code> and <code>BOOTSTRAP_ADMIN_PASSWORD=LingSense@2026</code>). Replace all of
+              them with strong credentials in <code>.env</code> and keep that file safe.
+            </p>
+          </div>
+          <div class="callout">
+            <span class="callout-title">Character guidance for connection passwords</span>
+            <p>
+              Compose interpolates these variables directly into connection URLs (such as <code>postgres://user:password@postgres:5432/db</code>).
+              For <code>POSTGRES_PASSWORD</code>, <code>REDIS_PASSWORD</code> and <code>NATS_PASSWORD</code>, prefer letters, digits and
+              <code>-</code>, <code>_</code>, <code>.</code>, and avoid URL-reserved characters such as <code>@</code>, <code>:</code>,
+              <code>/</code>, <code>?</code>, <code>#</code> and <code>%</code>.
+            </p>
+          </div>
+
+          <h3>2. Build and start</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy commands">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>docker compose up -d --build
+docker compose ps
+docker compose logs -f backend</code></pre>
+          </div>
+          <p>
+            The first start runs database migrations, creates the bootstrap super administrator, reconciles built-in tools, loads scripts and
+            probes dependencies; the one-shot <code>minio-init</code> task creates the private bucket <code>lingsense</code> and runs
+            <code>mc anonymous set none</code>. Once every service in <code>docker compose ps</code> is <code>healthy</code>, open
+            <code>http://&lt;server-host&gt;:&lt;HTTP_PORT&gt;</code> (port 80 by default), sign in with the bootstrap administrator and change
+            the password immediately.
+          </p>
+          <p>
+            Stop the stack with <code>docker compose down</code> (volumes are kept); <code>docker compose down -v</code> also removes the data
+            volumes, so use it with care.
+          </p>
+
+          <h3>Compose variables</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Variable</th>
+                  <th>Default</th>
+                  <th>Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>HTTP_PORT</code></td>
+                  <td><code>80</code></td>
+                  <td>Host port published by the Nginx frontend</td>
+                </tr>
+                <tr>
+                  <td><code>POSTGRES_USER</code><br><code>POSTGRES_PASSWORD</code><br><code>POSTGRES_DB</code></td>
+                  <td><code>lemon</code><br><code>lemon</code><br><code>lingsense</code></td>
+                  <td>PostgreSQL user, password and database; also used to assemble the backend <code>DATABASE_URL</code></td>
+                </tr>
+                <tr>
+                  <td><code>REDIS_PASSWORD</code></td>
+                  <td><code>123123</code></td>
+                  <td>Redis password; also used to assemble <code>REDIS_URL</code></td>
+                </tr>
+                <tr>
+                  <td><code>NATS_USER</code><br><code>NATS_PASSWORD</code></td>
+                  <td><code>lemon</code><br><code>lemon</code></td>
+                  <td>NATS user and password; also used to assemble <code>NATS_URL</code></td>
+                </tr>
+                <tr>
+                  <td><code>MINIO_ROOT_USER</code><br><code>MINIO_ROOT_PASSWORD</code></td>
+                  <td><code>lemon</code><br><code>lingsense-dev-secret</code></td>
+                  <td>MinIO root credentials; also mapped to the backend <code>S3_ACCESS_KEY</code> and <code>S3_SECRET_KEY</code></td>
+                </tr>
+                <tr>
+                  <td><code>LOG_LEVEL</code></td>
+                  <td><code>info</code></td>
+                  <td>Backend log level</td>
+                </tr>
+                <tr>
+                  <td><code>DEPLOY_CRYPTO_SM2_PRIVATE_KEY</code></td>
+                  <td>empty</td>
+                  <td>When non-empty, injected into the backend as <code>CRYPTO_SM2_PRIVATE_KEY</code> to enable SM2 + SM4 + SM3 transport
+                    encryption</td>
+                </tr>
+                <tr>
+                  <td><code>BOOTSTRAP_ADMIN_USERNAME</code></td>
+                  <td><code>admin</code></td>
+                  <td>Bootstrap super administrator username (read only when no active super admin exists)</td>
+                </tr>
+                <tr>
+                  <td><code>BOOTSTRAP_ADMIN_PASSWORD</code></td>
+                  <td><code>LingSense@2026</code></td>
+                  <td>Bootstrap super administrator password; must be 8–64 characters with at least one letter and one digit and no
+                    whitespace</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="configuration" aria-labelledby="configuration-title">
+          <h2 id="configuration-title">Production environment</h2>
+          <p>
+            Compose already sets the core backend variables (<code>BIND_ADDR=0.0.0.0:8088</code>, <code>TRUSTED_PROXIES</code>, and service-name
+            URLs for <code>DATABASE_URL</code>, <code>REDIS_URL</code>, <code>NATS_URL</code> and <code>S3_*</code>). Other capabilities are
+            controlled by the environment variables documented in <code>.env.example</code>; add them under <code>backend.environment</code> in
+            <code>docker-compose.yml</code> or override them with <code>docker-compose.override.yml</code>. Common settings:
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Capability</th>
+                  <th>Variables</th>
+                  <th>Default / notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Transport encryption</td>
+                  <td><code>CRYPTO_SM2_PRIVATE_KEY</code><br><code>CRYPTO_REQUIRED_PATHS</code></td>
+                  <td>The private key is 64 hex characters (32 bytes). When enabled, the frontend fetches the public key from
+                    <code>GET /api/v1/crypto/public-key</code>, wraps a random SM4 key with SM2, encrypts <code>/api/v1/</code> JSON requests
+                    and responses with SM4-CBC and appends an SM3 digest (<code>X-Encrypted: sm2+sm4+sm3</code>). Required-path defaults cover
+                    user management, script management, script reload and script page endpoints; whether script <code>invoke</code> and
+                    <code>schema</code> require encryption is controlled by <code>require_encryption</code> in <code>manifest.toml</code>
+                    (default <code>true</code>).</td>
+                </tr>
+                <tr>
+                  <td>Trusted proxies</td>
+                  <td><code>TRUSTED_PROXIES</code></td>
+                  <td>Compose default: <code>127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16</code>; only <code>X-Forwarded-For</code> from
+                    these addresses or ranges is trusted, and forwarded headers are ignored when empty.</td>
+                </tr>
+                <tr>
+                  <td>Scripts</td>
+                  <td><code>SCRIPTS_SOURCE</code><br><code>SCRIPTS_DIR</code><br><code>SCRIPTS_FILE_FOLDER</code><br><code>SCRIPTS_TIMEOUT_MS</code><br><code>SCRIPTS_MAX_OPERATIONS</code></td>
+                  <td><code>dir</code> / <code>scripts</code> / <code>system/script</code> / <code>5000</code> ms / <code>200000</code>.
+                    <code>file_library</code> uses the file library publish folder.</td>
+                </tr>
+                <tr>
+                  <td>Auth and sessions</td>
+                  <td><code>AUTH_SESSION_TTL_MINUTES</code><br><code>AUTH_REMEMBER_TTL_DAYS</code><br><code>AUTH_LOGIN_MAX_FAILURES</code><br><code>AUTH_LOGIN_FAILURE_WINDOW_MINUTES</code><br><code>AUTH_URL_WHITELIST</code></td>
+                  <td><code>720</code> / <code>30</code> / <code>5</code> / <code>15</code> /
+                    <code>/api/v1/auth/login,/api/v1/crypto/public-key</code>. Keep the login endpoint when overriding the whitelist.</td>
+                </tr>
+                <tr>
+                  <td>Model access</td>
+                  <td><code>MODEL_PROVIDER</code><br><code>MODEL_BASE_URL</code><br><code>MODEL_NAME</code><br><code>MODEL_API_KEY</code></td>
+                  <td><code>openai</code> / <code>https://api.openai.com/v1</code> / <code>gpt-4o-mini</code>; model chat stays disabled
+                    while <code>MODEL_API_KEY</code> is empty.</td>
+                </tr>
+                <tr>
+                  <td>Uploads and object storage</td>
+                  <td><code>S3_MAX_UPLOAD_BYTES</code></td>
+                  <td><code>52428800</code> (50 MiB); <code>client_max_body_size</code> in the frontend Nginx config is <code>64m</code>.</td>
+                </tr>
+                <tr>
+                  <td>Optional services</td>
+                  <td><code>QDRANT_ENABLED</code><br><code>MEMGRAPH_ENABLED</code><br><code>MEILISEARCH_ENABLED</code></td>
+                  <td><code>false</code> by default; enable and configure URLs and keys as needed.</td>
+                </tr>
+                <tr>
+                  <td>Multi-instance</td>
+                  <td><code>ID_NODE_ID</code></td>
+                  <td>Snowflake node ID; must be unique per backend instance when running multiple instances, range <code>0..=1023</code>.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>See <code>.env.example</code> at the repository root for the complete variable reference.</p>
+        </section>
+
+        <section id="services" aria-labelledby="services-title">
+          <h2 id="services-title">Services, ports &amp; volumes</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Service</th>
+                  <th>Container port</th>
+                  <th>Host publish</th>
+                  <th>Health check / dependencies</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>web</code> (Nginx + static assets)</td>
+                  <td>80</td>
+                  <td><code>${HTTP_PORT:-80}</code></td>
+                  <td><code>wget /healthz</code> (proxied to the backend through Nginx); depends on <code>backend</code> being healthy</td>
+                </tr>
+                <tr>
+                  <td><code>backend</code> (<code>lingsense/backend:0.1.0</code>)</td>
+                  <td>8088</td>
+                  <td>not published</td>
+                  <td><code>curl /healthz</code>; depends on <code>postgres</code>, <code>redis</code> and <code>nats</code> being healthy
+                    and <code>minio-init</code> completing successfully</td>
+                </tr>
+                <tr>
+                  <td><code>postgres</code> (<code>postgres:18.7</code>)</td>
+                  <td>5432</td>
+                  <td>not published</td>
+                  <td><code>pg_isready</code></td>
+                </tr>
+                <tr>
+                  <td><code>redis</code> (<code>redis:8.12.2</code>)</td>
+                  <td>6379</td>
+                  <td>not published</td>
+                  <td><code>redis-cli ping</code>; AOF persistence enabled</td>
+                </tr>
+                <tr>
+                  <td><code>nats</code> (<code>nats:2.15.3-alpine</code>)</td>
+                  <td>4222 / 8222</td>
+                  <td>not published</td>
+                  <td><code>wget http://127.0.0.1:8222/healthz</code>; JetStream enabled</td>
+                </tr>
+                <tr>
+                  <td><code>minio</code> (<code>pgsty/minio</code>)</td>
+                  <td>9000 / 9001</td>
+                  <td>not published</td>
+                  <td><code>curl /minio/health/live</code></td>
+                </tr>
+                <tr>
+                  <td><code>minio-init</code> (<code>pgsty/mc</code>)</td>
+                  <td>—</td>
+                  <td>—</td>
+                  <td>One-shot task: creates the private bucket <code>lingsense</code> and runs <code>mc anonymous set none</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            All services share the <code>lingsense</code> bridge network; the backend reaches infrastructure by service name
+            (<code>postgres:5432</code>, <code>redis:6379</code>, <code>nats:4222</code>, <code>http://minio:9000</code>) and does not read the
+            <code>localhost</code> or WSL addresses from a local development <code>.env</code>.
+          </p>
+
+          <h3>Volumes</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Volume</th>
+                  <th>Container path</th>
+                  <th>Contents</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>pgdata</code></td>
+                  <td><code>/var/lib/postgresql</code></td>
+                  <td>PostgreSQL data directory (PGDATA for <code>postgres:18.7</code> lives under <code>18/docker</code>)</td>
+                </tr>
+                <tr>
+                  <td><code>redisdata</code></td>
+                  <td><code>/data</code></td>
+                  <td>Redis AOF persistence files</td>
+                </tr>
+                <tr>
+                  <td><code>natsdata</code></td>
+                  <td><code>/data</code></td>
+                  <td>NATS JetStream storage</td>
+                </tr>
+                <tr>
+                  <td><code>miniodata</code></td>
+                  <td><code>/data</code></td>
+                  <td>Object storage files (file library objects)</td>
+                </tr>
+                <tr>
+                  <td><code>scriptsdata</code></td>
+                  <td><code>/app/scripts</code></td>
+                  <td>Persisted script directory; initialized from the image's <code>scripts/</code> on first mount</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="tls" aria-labelledby="tls-title">
+          <h2 id="tls-title">TLS &amp; reverse proxy</h2>
+          <p>The <code>web</code> container listens on HTTP port 80 only and handles two jobs internally:</p>
+          <ul>
+            <li>Serving the admin console static assets: non-asset paths fall back to <code>/index.html</code> for the SPA, <code>/assets/</code>
+              is cached for 30 days, <code>index.html</code> is not cached, hidden files are denied, gzip is enabled, and responses include
+              <code>X-Frame-Options: SAMEORIGIN</code> and <code>X-Content-Type-Options: nosniff</code>.</li>
+            <li>Reverse-proxying <code>/api/</code>, <code>/healthz</code>, <code>/readyz</code>, <code>/metrics</code>, <code>/api-docs/</code>
+              and <code>/spike/</code> to <code>backend:8088</code>. <code>/spike/</code> is the model-chat SSE stream endpoint, so proxy
+              buffering is disabled and the read timeout is relaxed to 3600s; other proxy timeouts are 120s; <code>client_max_body_size</code>
+              is 64m.</li>
+          </ul>
+          <p>
+            In production, terminate TLS at an external reverse proxy or load balancer and forward to <code>${HTTP_PORT}</code>, passing
+            <code>Host</code>, <code>X-Forwarded-For</code> and <code>X-Forwarded-Proto</code>. The backend's <code>TRUSTED_PROXIES</code>
+            defaults to loopback and private ranges (<code>127.0.0.1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16</code>); if the outer proxy is not
+            in those ranges, add its address to <code>TRUSTED_PROXIES</code>, otherwise login rate limiting and login logs will use the proxy
+            address instead of the real client address.
+          </p>
+          <div class="callout">
+            <span class="callout-title">Reduce exposure</span>
+            <p>
+              If the site is directly exposed to the internet and metrics or API docs do not need to be public, restrict access to
+              <code>/metrics</code> and <code>/api-docs/</code> at the ingress proxy.
+            </p>
+          </div>
+        </section>
+
+        <section id="operations" aria-labelledby="operations-title">
+          <h2 id="operations-title">Backup, upgrades &amp; multi-instance</h2>
+
+          <h3>Backup</h3>
+          <p>
+            Stateful data lives in PostgreSQL (<code>pgdata</code>), MinIO (<code>miniodata</code>) and the script directory
+            (<code>scriptsdata</code>); Redis (sessions and cache) and NATS JetStream (<code>natsdata</code>) hold runtime state and can be
+            backed up too if you need to keep sessions or queued messages. Take consistent backups of the database and object storage during a
+            low-write window or after briefly pausing writes.
+          </p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy commands">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code># Logical PostgreSQL backup (replace lemon / lingsense with your POSTGRES_USER / POSTGRES_DB)
+docker compose exec -T postgres pg_dump -U lemon -d lingsense &gt; lingsense-backup.sql
+
+# Back up the object storage and script directory volumes (pause writes first for consistency)
+docker run --rm -v lingsense_miniodata:/data -v "$PWD":/backup alpine tar czf /backup/miniodata.tar.gz -C /data .
+docker run --rm -v lingsense_scriptsdata:/data -v "$PWD":/backup alpine tar czf /backup/scriptsdata.tar.gz -C /data .</code></pre>
+          </div>
+
+          <h3>Upgrade and rollback</h3>
+          <ol>
+            <li>Back up PostgreSQL and object storage (plus the script directory).</li>
+            <li>Update the code or images to the target version.</li>
+            <li>Run <code>docker compose up -d --build</code>; Compose rebuilds images and updates services.</li>
+            <li>On startup the backend runs database migrations (forward-only), reconciles built-in tools and loads scripts; verify with
+              <code>docker compose ps</code>, <code>curl -fsS http://127.0.0.1:${HTTP_PORT}/readyz</code> and
+              <code>docker compose logs -f backend</code>.</li>
+            <li>To roll back, switch back to the previous code or images and run <code>docker compose up -d --build</code> again; if the new
+              version already changed the schema, restore the pre-upgrade database backup as well (migrations do not roll back automatically).</li>
+          </ol>
+
+          <h3>Multi-instance</h3>
+          <ul>
+            <li>Set a unique <code>ID_NODE_ID</code> (<code>0..=1023</code>) per backend instance to avoid snowflake ID collisions.</li>
+            <li>To share published script artifacts across instances, use <code>SCRIPTS_SOURCE=file_library</code>; artifacts are stored in the
+              MinIO file library folder <code>SCRIPTS_FILE_FOLDER</code> (default <code>system/script</code>). In <code>dir</code> mode each
+              instance reads its local <code>scripts/</code> directory (Compose mounts the <code>scriptsdata</code> volume).</li>
+          </ul>
+        </section>
+
+        <section id="split" aria-labelledby="split-title">
+          <h2 id="split-title">Manual deployment (without Compose)</h2>
+          <h3>Build the backend</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy commands">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>cargo build --release --locked -p lingsense-server
+# Output: target/release/lingsense</code></pre>
+          </div>
+          <p>
+            The working directory must contain <code>config/config.toml</code> (the backend reads <code>config/config.toml</code> and an optional
+            <code>.env</code> from its working directory); inject credentials through environment variables. The runtime image additionally
+            installs <code>ca-certificates</code> (outbound HTTPS) and <code>curl</code> (health check) and runs as a non-root user.
+          </p>
+
+          <h3>Build the frontend</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="Copy commands">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>cd web
+pnpm install --frozen-lockfile
+pnpm run build
+# Output: web/dist/, served by Nginx or another static site server</code></pre>
+          </div>
+          <p>
+            Configure the SPA fallback (<code>try_files $uri $uri/ /index.html</code>) on the site server and reverse-proxy <code>/api/</code>,
+            <code>/healthz</code>, <code>/readyz</code>, <code>/metrics</code>, <code>/api-docs/</code> and <code>/spike/</code> to the backend
+            <code>BIND_ADDR</code> (default <code>0.0.0.0:8088</code>). <code>web/docker/nginx.conf</code> in the repository can be used as a
+            baseline configuration.
+          </p>
+          <p>
+            On startup the backend connects to and probes PostgreSQL, Redis, NATS and MinIO, and startup fails if any required dependency is
+            unavailable; prepare those services first (NATS must have JetStream enabled) before starting the backend.
+          </p>
+        </section>
+
+        <section id="security" aria-labelledby="security-title">
+          <h2 id="security-title">Security checklist</h2>
+          <ul>
+            <li>Override every default credential: <code>POSTGRES_PASSWORD</code>, <code>REDIS_PASSWORD</code>, <code>NATS_PASSWORD</code>,
+              <code>MINIO_ROOT_USER</code> / <code>MINIO_ROOT_PASSWORD</code>, and the bootstrap super administrator credentials; change the
+              super administrator password immediately after the first sign-in.</li>
+            <li>Keep the MinIO bucket private (<code>minio-init</code> already runs <code>mc anonymous set none</code>); uploads and downloads
+              are relayed through the backend, so do not publish MinIO or internal service ports to the host.</li>
+            <li>Enable HTTPS at the ingress and restrict <code>/metrics</code> and <code>/api-docs/</code> as needed.</li>
+            <li>When SM crypto is required, set a 64-character hexadecimal <code>DEPLOY_CRYPTO_SM2_PRIVATE_KEY</code>, keep the private key safe
+              and plan for rotation; never commit <code>.env</code>.</li>
+            <li>Keep <code>TRUSTED_PROXIES</code> aligned with the actual proxy topology; forwarded headers are ignored when it is empty.</li>
+            <li>Login failure rate limiting is on by default (5 failures per 15 minutes, returning 429 with <code>details.retryAfterMs</code>);
+              <code>AUTH_URL_WHITELIST</code> only exempts the login-state check and never grants identity or permissions.</li>
+            <li>Publish folders are protected by <code>sys_package_publish</code>; grant only the permission codes a role actually needs.</li>
+            <li>In multi-instance deployments, set a unique <code>ID_NODE_ID</code> per backend instance.</li>
+            <li>Keep structured JSON logs enabled and monitor <code>/healthz</code> and <code>/readyz</code> continuously.</li>
+          </ul>
+        </section>
+
+        <section id="faq" aria-labelledby="faq-title">
+          <h2 id="faq-title">FAQ</h2>
+          <div class="faq-list">
+            <details class="faq-item">
+              <summary>
+                <span>What is the one-command full-stack deployment?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>Run docker compose up -d --build from the repository root. It builds the backend and admin console images and starts PostgreSQL, Redis, NATS, MinIO, the bucket task, the backend and the Nginx frontend; only the web service publishes container port 80 to host port ${HTTP_PORT} (default 80).</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>Which defaults must be overridden in production?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>Override POSTGRES_PASSWORD, REDIS_PASSWORD, NATS_PASSWORD, MINIO_ROOT_USER, MINIO_ROOT_PASSWORD, BOOTSTRAP_ADMIN_USERNAME and BOOTSTRAP_ADMIN_PASSWORD; change the super administrator password immediately after the first sign-in, and never commit .env.</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>How do I enable SM transport encryption?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>Set DEPLOY_CRYPTO_SM2_PRIVATE_KEY in .env to a 64-character hexadecimal private key; Compose injects it into the backend as CRYPTO_SM2_PRIVATE_KEY. Once enabled, the frontend fetches the public key from GET /api/v1/crypto/public-key, encryption is enforced by default on user management, script management and script page endpoints, and whether script invoke and schema endpoints require encryption is controlled by require_encryption in manifest.toml (default true).</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>How are database migrations handled during upgrades?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>The backend runs database migrations automatically on startup, and migrations are forward-only. Back up PostgreSQL and object storage before upgrading, then verify docker compose ps, /readyz and backend logs after upgrading; if a rollback is needed after the new version has changed the schema, restore the pre-upgrade database backup.</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>Which settings control upload size?</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>The backend per-file upload limit is controlled by S3_MAX_UPLOAD_BYTES (default 50 MiB, 52428800 bytes), and client_max_body_size in the frontend Nginx config is 64m to leave room for multipart overhead; change both when adjusting the upload limit.</p>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <nav class="doc-pager" aria-label="Docs navigation">
+          <a class="doc-pager-link" href="/en/docs/development/">
+            <span>Previous</span>
+            <strong>Development Guide</strong>
+          </a>
+          <a class="doc-pager-link next" href="/en/docs/">
+            <span>Next</span>
+            <strong>Docs</strong>
+          </a>
+        </nav>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-top">
+      <div class="footer-brand">
+        <a class="footer-logo" href="/en/" aria-label="Back to LingSense home">
+          <img src="/assets/img/logo.png" width="130" height="97" alt="LingoMesh logo" loading="lazy" decoding="async">
+        </a>
+        <p>LingoMesh · LingSense<br>The Rust-native, permission-first extension foundation.</p>
+      </div>
+
+      <nav class="footer-col" aria-label="Footer product navigation">
+        <h3>Product</h3>
+        <ul>
+          <li><a href="/en/#features">Capabilities</a></li>
+          <li><a href="/en/#how">How It Works</a></li>
+          <li><a href="/en/#preview">Product Tour</a></li>
+          <li><a href="/en/#architecture">Architecture &amp; Stack</a></li>
+        </ul>
+      </nav>
+
+      <nav class="footer-col" aria-label="Footer resource navigation">
+        <h3>Resources</h3>
+        <ul>
+          <li><a href="/en/docs/">Docs</a></li>
+          <li><a href="/en/docs/development/">Development Guide</a></li>
+          <li><a href="/en/docs/deployment/">Deployment Guide</a></li>
+          <li><a href="/en/#quickstart">Quick Start</a></li>
+          <li><a href="/en/#faq">FAQ</a></li>
+          <li><a href="/en/llms.txt">llms.txt (for AI readers)</a></li>
+        </ul>
+      </nav>
+    </div>
+
+    <div class="container footer-bottom">
+      <p>© 2026 LingoMesh · LingSense · Apache-2.0 License</p>
+      <p class="footer-beian">
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer" aria-label="ICP filing: 黔ICP备2025061132号">黔ICP备2025061132号</a>
+      </p>
+    </div>
+  </footer>
+
+  <script src="/assets/js/main.js" defer></script>
+</body>
+
+</html>

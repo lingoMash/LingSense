@@ -1062,6 +1062,7 @@ mod tests {
             exposure: vec!["frontend".to_owned()],
             require_encryption: true,
             load_order: 0,
+            tool_parameters: None,
         }
     }
 

@@ -40,12 +40,12 @@ ignore = true
 multiple-versions = "warn"
 wildcards = "deny"
 deny = [
-  # LLM 协议库的默认 feature 会带入文档解析与 WebSocket 栈，本项目不允许。
+  # LLM 协议库的默认 feature 会带入文档解析与 WebSocket 栈，本项目不允许；
+  # tungstenite 仅允许经 axum 的 ws feature 间接引入（ADR 0007），rig-tungstenite 仍禁用。
   { name = "pdf", reason = "LLM 协议库的 pdf feature 不在允许范围内" },
   { name = "lopdf", reason = "pdf 解析不在允许范围内" },
   { name = "epub", reason = "epub 解析不在允许范围内" },
-  { name = "tungstenite", reason = "WebSocket 栈不在允许范围内" },
-  { name = "rig-tungstenite", reason = "WebSocket 栈不在允许范围内" },
+  { name = "rig-tungstenite", reason = "仅允许经 axum ws feature 引入 tungstenite（ADR 0007）" },
 ]
 skip = []
 

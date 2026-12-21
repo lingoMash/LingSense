@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DataTableColumns, FormInst, FormRules } from 'naive-ui'
+import type { DataTableColumns, DataTableInst, FormInst, FormRules } from 'naive-ui'
 import { NButton } from 'naive-ui'
 import type { ToolGroupRecord, ToolRecord } from '@/service/api/system'
 import { fetchToolTree, registerTool, updateToolStatus } from '@/service'
@@ -28,6 +28,13 @@ const { hasPermission } = usePermission()
 
 const loading = ref(false)
 const groups = ref<ToolGroupRecord[]>([])
+const page = ref(1)
+// 分页以功能分组为数量标准：每页展示固定数量的功能分类及其全部工具。
+const pageSize = ref(5)
+const groupPageSizes = computed(() => [5, 10, 20].map(size => ({
+  label: t('system.tool.groupsPerPage', { count: size }),
+  value: size,
+})))
 const keyword = ref('')
 const status = ref<string | null>(null)
 const statusOptions = computed(() => [
@@ -36,7 +43,11 @@ const statusOptions = computed(() => [
 ])
 
 const total = computed(() => groups.value.reduce((sum, group) => sum + group.total, 0))
-const treeData = computed<ToolTreeNode[]>(() => groups.value.map((group): ToolGroupRow => ({
+const pagedGroups = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return groups.value.slice(start, start + pageSize.value)
+})
+const treeData = computed<ToolTreeNode[]>(() => pagedGroups.value.map((group): ToolGroupRow => ({
   key: `group:${group.group}`,
   kind: 'group',
   group: group.group,
@@ -50,8 +61,16 @@ const treeData = computed<ToolTreeNode[]>(() => groups.value.map((group): ToolGr
   })),
 })))
 
+const tableRef = ref<DataTableInst | null>(null)
+watch([page, pageSize], () => {
+  tableRef.value?.scrollTo({ top: 0 })
+}, { flush: 'post' })
+watch(pageSize, () => {
+  page.value = 1
+})
+
 const expandedKeys = ref<string[]>([])
-// 数据异步返回时 default-expand-all 不会生效，随数据同步展开全部功能分组。
+// 数据异步返回或切换分页时 default-expand-all 不会生效，随数据同步展开当前页的全部功能分组。
 watch(treeData, (rows) => {
   expandedKeys.value = rows.map(row => row.key)
 }, { immediate: true })
@@ -156,13 +175,7 @@ const columns = computed<DataTableColumns<ToolTreeNode>>(() => [
     width: 88,
     render: row => isGroupRow(row)
       ? null
-      : h(
-          'span',
-          { class: 'cell-badge' },
-          row.source === 'builtin'
-            ? t('system.tool.sourceBuiltin')
-            : t('system.tool.sourceManual'),
-        ),
+      : h('span', { class: 'cell-badge' }, sourceLabel(row.source)),
   },
   {
     title: t('system.common.status'),
@@ -224,8 +237,12 @@ async function loadTools() {
         status: status.value ?? undefined,
       },
     })
-    if (isSuccess && data)
+    if (isSuccess && data) {
       groups.value = data
+      const pageCount = Math.max(1, Math.ceil(data.length / pageSize.value))
+      if (page.value > pageCount)
+        page.value = pageCount
+    }
   }
   finally {
     loading.value = false
@@ -233,19 +250,54 @@ async function loadTools() {
 }
 
 function search() {
+  page.value = 1
   loadTools()
 }
 
 function resetSearch() {
   keyword.value = ''
   status.value = null
-  loadTools()
+  search()
 }
 
+const groupKeys = [
+  'user',
+  'dept',
+  'menu',
+  'dict',
+  'role',
+  'position',
+  'param',
+  'audit',
+  'login',
+  'online',
+  'infra',
+  'schedule',
+  'file',
+  'script',
+  'tool',
+  'auth',
+  'crypto',
+  'ui',
+  'health',
+  'metrics',
+  'openapi',
+  'test',
+  'other',
+]
+
 function groupLabel(group: string) {
-  if (['user', 'dept', 'menu', 'dict', 'other'].includes(group))
+  if (groupKeys.includes(group))
     return t(`system.tool.groups.${group}`)
   return group
+}
+
+function sourceLabel(source: string) {
+  if (source === 'builtin')
+    return t('system.tool.sourceBuiltin')
+  if (source === 'script')
+    return t('system.tool.sourceScript')
+  return t('system.tool.sourceManual')
 }
 
 function compactJson(value: unknown) {
@@ -394,8 +446,10 @@ function confirmToggle(row: ToolRecord) {
         </div>
       </div>
       <n-data-table
+        ref="tableRef"
         :bordered="false"
         :scroll-x="scrollX"
+        max-height="calc(100vh - 360px)"
         :columns="columns"
         :data="treeData"
         :loading="loading"
@@ -405,6 +459,20 @@ function confirmToggle(row: ToolRecord) {
         children-key="children"
         @update:expanded-row-keys="(keys: Array<string | number>) => (expandedKeys = keys as string[])"
       />
+      <div v-if="groups.length > 0" class="tool-pagination">
+        <n-pagination
+          v-model:page="page"
+          v-model:page-size="pageSize"
+          size="small"
+          :item-count="groups.length"
+          :page-sizes="groupPageSizes"
+          show-size-picker
+        >
+          <template #prefix>
+            {{ t('system.tool.groupTotal', { total: groups.length }) }}
+          </template>
+        </n-pagination>
+      </div>
     </n-card>
 
     <n-drawer v-model:show="drawerVisible" :width="540" placement="right">
@@ -479,6 +547,14 @@ function confirmToggle(row: ToolRecord) {
 .table-panel :deep(.tool-group-row .n-data-table-td),
 .table-panel :deep(.tool-group-row:hover .n-data-table-td) {
   background: var(--code-color);
+}
+
+.tool-pagination {
+  display: flex;
+  justify-content: center;
+  padding: 12px 16px;
+  overflow-x: auto;
+  border-top: 1px solid var(--divider-color);
 }
 
 .tool-parameters-input :deep(textarea) {

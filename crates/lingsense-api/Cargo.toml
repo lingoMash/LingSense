@@ -8,11 +8,14 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
 cbc.workspace = true
 chrono.workspace = true
+futures.workspace = true
 getrandom.workspace = true
+metrics.workspace = true
 metrics-exporter-prometheus.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,23 +24,28 @@ sm2.workspace = true
 sm3.workspace = true
 sm4.workspace = true
 sysinfo.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 unicode-normalization = "0.1"
+url.workspace = true
 utoipa.workspace = true
 lingsense-auth.workspace = true
 lingsense-core.workspace = true
+lingsense-llm.workspace = true
 lingsense-mq.workspace = true
 lingsense-rhai.workspace = true
+lingsense-schedule.workspace = true
 lingsense-store.workspace = true
 lingsense-tool.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 futures.workspace = true
+sqlx.workspace = true
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
 tracing-subscriber.workspace = true
+wiremock.workspace = true
 
 [lints]
 workspace = true

@@ -21,6 +21,11 @@ use utoipa::OpenApi;
         crate::auth::me,
         crate::auth::change_password,
         crate::crypto::public_key,
+        crate::realtime::issue_ticket,
+        crate::message::list_messages,
+        crate::message::unread_count,
+        crate::message::mark_read,
+        crate::message::read_all,
         crate::ui::navigation,
         crate::ui::dict_items,
         crate::log::list_audit_logs,
@@ -79,6 +84,31 @@ use utoipa::OpenApi;
         crate::system::create_menu,
         crate::system::update_menu,
         crate::system::delete_menu,
+        crate::schedule::list_schedules,
+        crate::schedule::get_schedule,
+        crate::model::list_providers,
+        crate::model::list_connections,
+        crate::model::create_connection,
+        crate::model::update_connection,
+        crate::model::delete_connection,
+        crate::model::update_connection_status,
+        crate::model::probe_connection,
+        crate::model::list_models,
+        crate::model::create_model,
+        crate::model::update_model,
+        crate::model::delete_model,
+        crate::model::update_model_status,
+        crate::model::probe_model,
+        crate::model::probe_all_models,
+        crate::schedule::create_schedule,
+        crate::schedule::update_schedule,
+        crate::schedule::delete_schedule,
+        crate::schedule::update_schedule_status,
+        crate::schedule::run_schedule,
+        crate::schedule::list_schedule_runs,
+        crate::schedule::get_schedule_run,
+        crate::schedule::list_schedule_targets,
+        crate::schedule::preview_schedule,
         crate::tools::list_tools,
         crate::tools::tool_stats,
         crate::tools::tool_tree,
@@ -106,6 +136,12 @@ use utoipa::OpenApi;
     ),
     components(schemas(
         crate::crypto::CryptoPublicKeyDto,
+        crate::realtime::WsTicketResponse,
+        crate::message::MessageDto,
+        crate::message::UnreadCountResponse,
+        crate::message::MarkReadResponse,
+        crate::message::ReadAllResponse,
+        crate::query::PageResponse<crate::message::MessageDto>,
         crate::envelope::ApiSuccessEnvelope,
         lingsense_core::error::ErrorEnvelope,
         lingsense_core::error::ErrorCode,
@@ -176,6 +212,31 @@ use utoipa::OpenApi;
         crate::query::PageResponse<crate::system::RoleDto>,
         crate::query::PageResponse<crate::system::DictTypeDto>,
         crate::query::PageResponse<crate::system::ParameterDto>,
+        crate::schedule::ScheduleDto,
+        crate::schedule::SchedulePayload,
+        crate::schedule::ScheduleStatusPayload,
+        crate::schedule::SchedulePreviewPayload,
+        crate::schedule::SchedulePreviewResponse,
+        crate::schedule::ScheduleManualRunResponse,
+        crate::schedule::ScheduleRunDto,
+        crate::schedule::ScheduleScriptTarget,
+        crate::schedule::ScheduleBuiltinTarget,
+        crate::schedule::ScheduleTargetResponse,
+        crate::query::PageResponse<crate::schedule::ScheduleDto>,
+        crate::query::PageResponse<crate::schedule::ScheduleRunDto>,
+        crate::model::ModelProviderOptionDto,
+        crate::model::ModelConnectionProbeDto,
+        crate::model::ModelConnectionDto,
+        crate::model::ModelConnectionPayload,
+        crate::model::ModelConnectionStatusPayload,
+        crate::query::PageResponse<crate::model::ModelConnectionDto>,
+        crate::model::ModelProbeDto,
+        crate::model::ModelDto,
+        crate::model::ModelCreatePayload,
+        crate::model::ModelUpdatePayload,
+        crate::model::ModelStatusPayload,
+        crate::query::PageResponse<crate::model::ModelDto>,
+        crate::model_probe::ModelProbeSummary,
         crate::tools::ToolDto,
         crate::tools::ToolGroupStatDto,
         crate::tools::ToolGroupDto,
@@ -286,6 +347,105 @@ mod tests {
     }
 
     #[test]
+    fn documents_schedule_endpoints() {
+        let document = ApiDoc::openapi();
+        for path in [
+            "/api/v1/system/schedules",
+            "/api/v1/system/schedules/{id}",
+            "/api/v1/system/schedules/{id}/status",
+            "/api/v1/system/schedules/{id}/run",
+            "/api/v1/system/schedules/{id}/runs",
+            "/api/v1/system/schedules/{id}/runs/{runId}",
+            "/api/v1/system/schedules/targets",
+            "/api/v1/system/schedules/preview",
+        ] {
+            assert!(
+                document.paths.paths.contains_key(path),
+                "缺少定时任务接口：{path}"
+            );
+        }
+        let components = document.components.as_ref().expect("应包含定时任务 DTO");
+        for schema in [
+            "ScheduleDto",
+            "SchedulePayload",
+            "ScheduleStatusPayload",
+            "SchedulePreviewPayload",
+            "SchedulePreviewResponse",
+            "ScheduleManualRunResponse",
+            "ScheduleRunDto",
+            "ScheduleTargetResponse",
+        ] {
+            assert!(
+                components.schemas.contains_key(schema),
+                "缺少定时任务 DTO：{schema}"
+            );
+        }
+    }
+
+    #[test]
+    fn documents_model_access_endpoints() {
+        let document = ApiDoc::openapi();
+        for path in [
+            "/api/v1/model/providers",
+            "/api/v1/model/connections",
+            "/api/v1/model/connections/{id}",
+            "/api/v1/model/connections/{id}/status",
+            "/api/v1/model/connections/{id}/probe",
+            "/api/v1/model/models",
+            "/api/v1/model/models/{id}",
+            "/api/v1/model/models/{id}/status",
+            "/api/v1/model/models/{id}/probe",
+            "/api/v1/model/probe",
+        ] {
+            assert!(
+                document.paths.paths.contains_key(path),
+                "缺少模型管理接口：{path}"
+            );
+        }
+        let connections = &document.paths.paths["/api/v1/model/connections"];
+        assert!(connections.get.is_some(), "连接列表接口应为 GET");
+        assert!(connections.post.is_some(), "连接创建接口应为 POST");
+        let connection_item = &document.paths.paths["/api/v1/model/connections/{id}"];
+        assert!(connection_item.put.is_some(), "连接更新接口应为 PUT");
+        assert!(connection_item.delete.is_some(), "连接删除接口应为 DELETE");
+        let status = &document.paths.paths["/api/v1/model/connections/{id}/status"];
+        assert!(status.put.is_some(), "连接启停接口应为 PUT");
+        let probe = &document.paths.paths["/api/v1/model/connections/{id}/probe"];
+        assert!(probe.post.is_some(), "连接探活接口应为 POST");
+        let models = &document.paths.paths["/api/v1/model/models"];
+        assert!(models.get.is_some(), "模型列表接口应为 GET");
+        assert!(models.post.is_some(), "模型创建接口应为 POST");
+        let model_item = &document.paths.paths["/api/v1/model/models/{id}"];
+        assert!(model_item.put.is_some(), "模型更新接口应为 PUT");
+        assert!(model_item.delete.is_some(), "模型删除接口应为 DELETE");
+        let model_status = &document.paths.paths["/api/v1/model/models/{id}/status"];
+        assert!(model_status.put.is_some(), "模型启停接口应为 PUT");
+        let model_probe = &document.paths.paths["/api/v1/model/models/{id}/probe"];
+        assert!(model_probe.post.is_some(), "模型探活接口应为 POST");
+        let batch_probe = &document.paths.paths["/api/v1/model/probe"];
+        assert!(batch_probe.post.is_some(), "批量巡检接口应为 POST");
+        let components = document.components.as_ref().expect("应包含模型管理 DTO");
+        for schema in [
+            "ModelProviderOptionDto",
+            "ModelConnectionProbeDto",
+            "ModelConnectionDto",
+            "ModelConnectionPayload",
+            "ModelConnectionStatusPayload",
+            "ModelProbeDto",
+            "ModelDto",
+            "ModelCreatePayload",
+            "ModelUpdatePayload",
+            "ModelStatusPayload",
+            "ModelProbeSummary",
+        ] {
+            assert!(
+                components.schemas.contains_key(schema),
+                "缺少模型管理 DTO：{schema}"
+            );
+        }
+    }
+
+    #[test]
     fn documents_test_case_endpoints() {
         let document = ApiDoc::openapi();
         for path in [
@@ -373,6 +533,71 @@ mod tests {
                 "缺少系统管理限定名 DTO：{schema}"
             );
         }
+    }
+
+    #[test]
+    fn documents_personal_message_endpoints() {
+        let document = ApiDoc::openapi();
+        for path in [
+            "/api/v1/messages",
+            "/api/v1/messages/unread-count",
+            "/api/v1/messages/{id}/read",
+            "/api/v1/messages/read-all",
+        ] {
+            assert!(
+                document.paths.paths.contains_key(path),
+                "缺少个人消息接口：{path}"
+            );
+        }
+        assert!(
+            document.paths.paths["/api/v1/messages"].get.is_some(),
+            "个人消息列表接口应为 GET"
+        );
+        assert!(
+            document.paths.paths["/api/v1/messages/unread-count"]
+                .get
+                .is_some(),
+            "未读数接口应为 GET"
+        );
+        assert!(
+            document.paths.paths["/api/v1/messages/{id}/read"]
+                .post
+                .is_some(),
+            "单条已读接口应为 POST"
+        );
+        assert!(
+            document.paths.paths["/api/v1/messages/read-all"]
+                .post
+                .is_some(),
+            "全部已读接口应为 POST"
+        );
+        let components = document.components.as_ref().expect("应包含个人消息 DTO");
+        for schema in [
+            "MessageDto",
+            "UnreadCountResponse",
+            "MarkReadResponse",
+            "ReadAllResponse",
+            "PageResponse_MessageDto",
+        ] {
+            assert!(
+                components.schemas.contains_key(schema),
+                "缺少个人消息 DTO：{schema}"
+            );
+        }
+    }
+
+    #[test]
+    fn documents_realtime_ticket_endpoint() {
+        let document = ApiDoc::openapi();
+        assert!(
+            document.paths.paths.contains_key("/api/v1/ws/tickets"),
+            "缺少实时通道换票接口"
+        );
+        let components = document.components.as_ref().expect("应包含实时通道 DTO");
+        assert!(
+            components.schemas.contains_key("WsTicketResponse"),
+            "缺少换票响应 DTO"
+        );
     }
 
     #[test]

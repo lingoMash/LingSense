@@ -384,6 +384,14 @@ impl AuthService for DefaultAuthService {
             return Err(AuthError::Unauthenticated);
         }
         let token_hash = hash_token(token);
+        self.authenticate_session(&token_hash).await
+    }
+
+    async fn authenticate_session(&self, session_token_hash: &str) -> Result<Principal, AuthError> {
+        if session_token_hash.is_empty() {
+            return Err(AuthError::Unauthenticated);
+        }
+        let token_hash = session_token_hash.to_owned();
         let Some(payload) = self.sessions.load(&token_hash).await? else {
             return Err(AuthError::Unauthenticated);
         };
@@ -508,6 +516,23 @@ impl AuthService for DefaultAuthService {
             principal.expires_at_ms(),
         )
         .await
+    }
+
+    async fn principal_for_user(
+        &self,
+        workspace_id: SnowflakeId,
+        user_id: SnowflakeId,
+    ) -> Result<Principal, AuthError> {
+        let scope = self.scope(workspace_id);
+        let users = SysUserRepository::new(&self.database, &scope);
+        let Some(user) = users.find(user_id).await.map_err(store_unavailable)? else {
+            return Err(AuthError::Unauthenticated);
+        };
+        if user.status != "active" {
+            return Err(AuthError::AccountDisabled);
+        }
+        self.load_principal(&user, workspace_id, SnowflakeId::from_raw(0), "", 0)
+            .await
     }
 
     async fn online_sessions(&self) -> Result<Vec<OnlineSession>, AuthError> {

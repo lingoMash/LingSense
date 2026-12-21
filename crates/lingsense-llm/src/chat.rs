@@ -1,5 +1,7 @@
 //! 供应商标无关的对话接口与流式事件。
 
+use std::time::Duration;
+
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 
@@ -71,4 +73,30 @@ pub trait ChatModel: Send + Sync {
     fn model(&self) -> &str;
     /// 发起流式对话；网络失败以流内错误返回。
     fn stream_chat(&self, request: ChatRequest) -> BoxFuture<'_, Result<ChatStream, LlmError>>;
+}
+
+/// 校验各协议对话适配器共用的配置项；错误文案沿用既有约定。
+pub(crate) fn validate_endpoint(
+    base_url: &str,
+    api_key: &str,
+    name: &str,
+    timeout: Duration,
+) -> Result<(), LlmError> {
+    if base_url.trim().is_empty() {
+        return Err(LlmError::Configuration(
+            "model.base_url is empty".to_owned(),
+        ));
+    }
+    if api_key.trim().is_empty() {
+        return Err(LlmError::Configuration("model.api_key is empty".to_owned()));
+    }
+    if name.trim().is_empty() {
+        return Err(LlmError::Configuration("model.name is empty".to_owned()));
+    }
+    if timeout.is_zero() {
+        return Err(LlmError::Configuration(
+            "model.timeout_ms must be greater than 0".to_owned(),
+        ));
+    }
+    Ok(())
 }

@@ -180,6 +180,53 @@ async fn skips_logging_when_debug_is_disabled() {
 }
 
 #[tokio::test]
+async fn logs_upgrade_response_without_buffering_body() {
+    let buffer = SharedBuffer::default();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .with_writer(buffer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    async fn upgrading() -> impl IntoResponse {
+        let chunks = stream::iter(vec![Ok::<Bytes, io::Error>(Bytes::from_static(
+            b"upgrade-body",
+        ))]);
+        (StatusCode::SWITCHING_PROTOCOLS, Body::from_stream(chunks))
+    }
+
+    let ids = IdGenerator::new(0).expect("valid node id");
+    let router = Router::new()
+        .route("/api/v1/ws", get(upgrading))
+        .layer(middleware::from_fn(request_log::layer))
+        .layer(middleware::from_fn_with_state(ids, request_id::layer));
+
+    let response = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/ws?ticket=abc")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        &body[..],
+        b"upgrade-body",
+        "101 响应体不能被请求日志缓冲或消费"
+    );
+
+    let logs = buffer.submission_records();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0]["fields"]["status"], 101);
+    assert_eq!(logs[0]["fields"]["response"], "<upgrade>");
+}
+
+#[tokio::test]
 async fn passes_through_streamed_and_non_json_bodies_in_debug_mode() {
     let buffer = SharedBuffer::default();
     let subscriber = tracing_subscriber::fmt()

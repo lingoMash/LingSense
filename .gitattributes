@@ -1,0 +1,2 @@
+# sqlx 在编译期嵌入迁移文件并对原始字节计算校验和：迁移脚本必须保持 LF。
+crates/lingsense-store/migrations/*.sql text eol=lf

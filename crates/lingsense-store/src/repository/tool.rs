@@ -15,6 +15,8 @@ use crate::scope::WorkspaceScope;
 pub const TOOL_SOURCE_BUILTIN: &str = "builtin";
 /// 工具来源：管理端手工注册。
 pub const TOOL_SOURCE_MANUAL: &str = "manual";
+/// 工具来源：暴露 `api` 通道的业务脚本自动登记。
+pub const TOOL_SOURCE_SCRIPT: &str = "script";
 /// 工具状态：启用。
 pub const TOOL_STATUS_ACTIVE: &str = "active";
 /// 工具状态：停用。
@@ -39,7 +41,7 @@ pub struct SysTool {
     pub description_en: Option<String>,
     /// 参数 JSON Schema。
     pub parameters: Value,
-    /// 来源：builtin / manual。
+    /// 来源：builtin / manual / script。
     pub source: String,
     /// 状态：active / disabled。
     pub status: String,
@@ -66,7 +68,7 @@ pub struct SysToolInput {
     pub description_en: Option<String>,
     /// 参数 JSON Schema。
     pub parameters: Value,
-    /// 来源：builtin / manual。
+    /// 来源：builtin / manual / script。
     pub source: String,
 }
 
@@ -345,6 +347,25 @@ impl<'a> SysToolRepository<'a> {
         &self,
         definitions: &[SysToolInput],
     ) -> Result<SysToolReconcile, StoreError> {
+        self.reconcile_source(TOOL_SOURCE_BUILTIN, definitions, true)
+            .await
+    }
+
+    /// 对账脚本工具：补登缺失项、同步定义变更、停用已下线项；与其它来源重名时跳过该定义。
+    pub async fn reconcile_scripts(
+        &self,
+        definitions: &[SysToolInput],
+    ) -> Result<SysToolReconcile, StoreError> {
+        self.reconcile_source(TOOL_SOURCE_SCRIPT, definitions, false)
+            .await
+    }
+
+    async fn reconcile_source(
+        &self,
+        source: &str,
+        definitions: &[SysToolInput],
+        reject_foreign: bool,
+    ) -> Result<SysToolReconcile, StoreError> {
         let workspace_id = self.inner.scope().workspace_id();
         let mut tx = self.inner.pool().begin().await?;
         let existing = sqlx::query_as::<_, SysToolRow>(
@@ -381,7 +402,7 @@ impl<'a> SysToolRepository<'a> {
                     .bind(&definition.description)
                     .bind(definition.description_en.as_deref())
                     .bind(&definition.parameters)
-                    .bind(TOOL_SOURCE_BUILTIN)
+                    .bind(source)
                     .execute(&mut *tx)
                     .await
                     .map_err(StoreError::from_sqlx)?;
@@ -389,10 +410,12 @@ impl<'a> SysToolRepository<'a> {
                         .await?;
                     summary.registered += 1;
                 }
-                Some(row) if row.source == TOOL_SOURCE_MANUAL => {
-                    return Err(StoreError::Conflict(
-                        "tool code is already registered manually".to_owned(),
-                    ));
+                Some(row) if row.source != source => {
+                    if reject_foreign {
+                        return Err(StoreError::Conflict(
+                            "tool code is already registered manually".to_owned(),
+                        ));
+                    }
                 }
                 Some(row) => {
                     let changed = row.name != definition.name
@@ -426,7 +449,7 @@ impl<'a> SysToolRepository<'a> {
         }
 
         for row in &existing {
-            if row.source != TOOL_SOURCE_BUILTIN
+            if row.source != source
                 || row.status == TOOL_STATUS_DISABLED
                 || seen_codes.contains(&row.code.as_str())
             {

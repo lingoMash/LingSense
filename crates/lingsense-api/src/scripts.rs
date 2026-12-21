@@ -16,7 +16,10 @@ use lingsense_rhai::{
     EntryPermission, InvocationChannel, LogLevel, ScriptCaller, ScriptDataScope, ScriptError,
     ScriptErrorKind, ScriptKind, ScriptLog, ScriptRuntime, ScriptSummary,
 };
-use lingsense_store::{SysAuditEntry, SysAuditRepository, SysScriptPageRepository, WorkspaceScope};
+use lingsense_store::{
+    Database, StoreError, SysAuditEntry, SysAuditRepository, SysScriptPageRepository, SysToolInput,
+    SysToolReconcile, SysToolRepository, TOOL_SOURCE_SCRIPT, WorkspaceScope,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -116,6 +119,60 @@ fn localized(zh: &str, en: Option<&str>, locale: Locale) -> String {
         Locale::ZhCn => zh.to_owned(),
         Locale::EnUs => en.unwrap_or(zh).to_owned(),
     }
+}
+
+/// 由脚本运行时构造脚本工具目录：仅暴露 `api` 通道的业务脚本。
+pub(crate) fn script_tool_definitions(runtime: &ScriptRuntime) -> Vec<SysToolInput> {
+    runtime
+        .summaries()
+        .into_iter()
+        .filter(|summary| {
+            summary.kind == ScriptKind::Script
+                && summary.exposure.iter().any(|item| item == "api")
+                && ToolCode::for_script(summary.id.clone()).is_ok()
+        })
+        .map(|summary| {
+            let name = summary.name.trim().to_owned();
+            let description = match summary.description.trim() {
+                "" => format!("调用业务脚本「{name}」"),
+                text => text.to_owned(),
+            };
+            let description_en = match summary.description_en.as_deref().map(str::trim) {
+                Some(text) if !text.is_empty() => Some(text.to_owned()),
+                _ if summary.description.trim().is_empty() => {
+                    Some(format!("Invoke business script `{name}`"))
+                }
+                _ => None,
+            };
+            let name_en = match summary.name_en.as_deref().map(str::trim) {
+                Some(text) if !text.is_empty() => Some(text.to_owned()),
+                _ => None,
+            };
+            SysToolInput {
+                code: summary.id,
+                name,
+                name_en,
+                description,
+                description_en,
+                parameters: summary
+                    .tool_parameters
+                    .unwrap_or_else(|| json!({ "type": "object" })),
+                source: TOOL_SOURCE_SCRIPT.to_owned(),
+            }
+        })
+        .collect()
+}
+
+/// 把暴露 `api` 通道的业务脚本对账到 `sys_tools`（source = script）。
+pub async fn reconcile_script_tools(
+    database: &Database,
+    workspace: &WorkspaceScope,
+    runtime: &ScriptRuntime,
+) -> Result<SysToolReconcile, StoreError> {
+    let repository = SysToolRepository::new(database, workspace);
+    repository
+        .reconcile_scripts(&script_tool_definitions(runtime))
+        .await
 }
 
 /// 调用请求。
@@ -364,22 +421,39 @@ pub async fn invoke(
     RequestLocale(locale): RequestLocale,
     ApiJson(body): ApiJson<InvokeScriptRequest>,
 ) -> Result<Json<InvokeScriptResponse>, ApiError> {
+    Ok(Json(
+        invoke_entry(&state, &principal, &request_id, locale, id, body).await?,
+    ))
+}
+
+/// 脚本入口调用核心：HTTP 处理器与 Agent 工具共用。
+async fn invoke_entry(
+    state: &AppState,
+    principal: &Principal,
+    request_id: &RequestId,
+    locale: Locale,
+    id: String,
+    body: InvokeScriptRequest,
+) -> Result<InvokeScriptResponse, ApiError> {
     let tool = ToolCode::for_script(id.clone()).map_err(|_| {
-        ApiError::new(&request_id, ErrorCode::InvalidArguments, locale)
+        ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
             .with_details(json!({ "field": "id" }))
     })?;
-    require_permission(&request_id, locale, &principal, tool)?;
+    require_permission(request_id, locale, principal, tool)?;
 
     let channel_name = body.channel.as_deref().unwrap_or("api");
     let Some(channel) = InvocationChannel::parse(channel_name) else {
         return Err(
-            ApiError::new(&request_id, ErrorCode::InvalidArguments, locale)
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
                 .with_details(json!({ "field": "channel", "allowed": ["api", "frontend"] })),
         );
     };
-    if channel == InvocationChannel::System {
+    if matches!(
+        channel,
+        InvocationChannel::System | InvocationChannel::Schedule
+    ) {
         return Err(
-            ApiError::new(&request_id, ErrorCode::InvalidArguments, locale)
+            ApiError::new(request_id, ErrorCode::InvalidArguments, locale)
                 .with_details(json!({ "field": "channel", "allowed": ["api", "frontend"] })),
         );
     }
@@ -392,7 +466,7 @@ pub async fn invoke(
 
     let runtime = state.scripts.current();
     if let Some(permission) = runtime.entry_permission(&id, body.entry.as_deref()) {
-        require_entry_permission(&request_id, locale, &principal, &permission)?;
+        require_entry_permission(request_id, locale, principal, &permission)?;
     }
     let invocation = runtime
         .invoke_with_caller(
@@ -400,19 +474,47 @@ pub async fn invoke(
             body.entry.as_deref(),
             args,
             channel,
-            Some(script_caller(&principal)),
+            Some(script_caller(principal)),
         )
         .await
-        .map_err(|error| script_error(&request_id, locale, &error))?;
+        .map_err(|error| script_error(request_id, locale, &error))?;
 
-    Ok(Json(InvokeScriptResponse {
+    Ok(InvokeScriptResponse {
         script_id: invocation.script_id,
         entry: invocation.entry,
         result: invocation.result,
         logs: invocation.logs.into_iter().map(Into::into).collect(),
         duration_ms: invocation.duration_ms,
         operations: invocation.operations,
-    }))
+    })
+}
+
+/// 以 Agent 工具方式调用业务脚本：参数直接作为默认入口入参，经 `api` 通道执行。
+pub(crate) async fn invoke_script_tool(
+    state: &AppState,
+    principal: &Principal,
+    request_id: &RequestId,
+    locale: Locale,
+    script_id: &str,
+    arguments: Value,
+) -> Result<Value, ApiError> {
+    let response = invoke_entry(
+        state,
+        principal,
+        request_id,
+        locale,
+        script_id.to_owned(),
+        InvokeScriptRequest {
+            entry: None,
+            channel: None,
+            args: arguments,
+        },
+    )
+    .await?;
+    serde_json::to_value(response).map_err(|error| {
+        tracing::error!(error = %error, "script tool result serialization failed");
+        ApiError::new(request_id, ErrorCode::Internal, locale)
+    })
 }
 
 /// 生成并校验功能页面 Schema。
@@ -517,6 +619,15 @@ pub(crate) async fn reload_runtime(
         .reload()
         .await
         .map_err(|error| script_error(request_id, locale, &error))?;
+    if let Err(error) = reconcile_script_tools(
+        &state.database,
+        &WorkspaceScope::new(principal.workspace_id()),
+        &runtime,
+    )
+    .await
+    {
+        tracing::warn!(error = %error, "failed to reconcile script tools");
+    }
     let audit = SysAuditEntry::new(principal.subject().audit_actor(), "script.reload")
         .with_actor_context(principal.subject().actor_user_id(), principal.dept_id())
         .target("scripts")
@@ -816,6 +927,77 @@ mod tests {
         });
         assert!(validate_schema_result(&runtime, "entry_permission_check", &undeclared).is_err());
 
+        drop(runtime);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn tool_runtime() -> (PathBuf, ScriptRuntime) {
+        let dir = std::env::temp_dir().join(format!(
+            "lingsense-api-script-tool-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let scripts = [
+            (
+                "exposed_tool",
+                "[\"api\"]",
+                "\n[tool.parameters]\ntype = \"object\"\nrequired = [\"name\"]\n\n[tool.parameters.properties.name]\ntype = \"string\"\n",
+            ),
+            ("frontend_tool", "[\"frontend\"]", ""),
+        ];
+        for (id, exposure, tool_section) in scripts {
+            let script_dir = dir.join(id);
+            std::fs::create_dir_all(&script_dir).expect("create temp script dir");
+            std::fs::write(
+                script_dir.join("manifest.toml"),
+                format!(
+                    "kind = \"script\"\nid = \"{id}\"\nname = \"工具脚本\"\nversion = \"0.1.0\"\nentry = \"run\"\nentries = [\"run\"]\nexposure = {exposure}\n{tool_section}"
+                ),
+            )
+            .expect("write manifest");
+            std::fs::write(
+                script_dir.join("main.rhai"),
+                "fn run(ctx, args) {\n    #{ ok: true }\n}\n",
+            )
+            .expect("write script");
+        }
+        let ids = IdGenerator::new(0).expect("valid node id");
+        let workspace_id = ids.next_id();
+        let runtime = ScriptRuntime::load(ScriptRuntimeConfig::new(
+            dir.clone(),
+            workspace_id,
+            ids,
+            ScriptLimits::default(),
+        ))
+        .expect("runtime loads");
+        (dir, runtime)
+    }
+
+    #[test]
+    fn script_tool_definitions_include_only_api_business_scripts() {
+        let (dir, runtime) = tool_runtime();
+        let definitions = script_tool_definitions(&runtime);
+        assert_eq!(definitions.len(), 1);
+        let definition = &definitions[0];
+        assert_eq!(definition.code, "exposed_tool");
+        assert_eq!(definition.source, TOOL_SOURCE_SCRIPT);
+        assert_eq!(definition.name, "工具脚本");
+        assert_eq!(definition.description, "调用业务脚本「工具脚本」");
+        assert_eq!(
+            definition.description_en.as_deref(),
+            Some("Invoke business script `工具脚本`")
+        );
+        assert_eq!(
+            definition.parameters,
+            json!({
+                "type": "object",
+                "required": ["name"],
+                "properties": { "name": { "type": "string" } }
+            })
+        );
         drop(runtime);
         let _ = std::fs::remove_dir_all(dir);
     }

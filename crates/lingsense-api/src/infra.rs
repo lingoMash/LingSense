@@ -211,8 +211,8 @@ pub async fn snapshot(
         collected_at: to_millis(Utc::now()),
         host,
         dependencies,
-        // 调度器在 S08 落地前不参与选主；口径与 `/readyz` 保持一致。
-        scheduler_leader: false,
+        // 调度器租约占位与 `/readyz` 同一口径；非 leader 仍可正常服务。
+        scheduler_leader: state.schedule.is_leader(),
     }))
 }
 

@@ -24,7 +24,17 @@ export default defineConfig(({ mode }) => {
       // 会先被拦成 403（Blocked request）；开发期放开 Host 白名单，避免登录页打不开。
       allowedHosts: true,
       proxy: Object.fromEntries(
-        proxyPrefixes.map(prefix => [prefix, { target: proxyTarget, changeOrigin: true }]),
+        proxyPrefixes.map(prefix => [
+          prefix,
+          {
+            target: proxyTarget,
+            changeOrigin: true,
+            // 实时通道经 /api 升级：开启 WebSocket 代理，并把握手 Origin 改写到后端目标源，
+            // 使本地开发同源握手通过后端 Origin 校验。
+            ws: prefix === '/api',
+            rewriteWsOrigin: prefix === '/api',
+          },
+        ]),
       ),
     },
     build: {

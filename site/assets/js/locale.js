@@ -32,15 +32,27 @@
   const isAutomated = () =>
     navigator.webdriver === true || BOT_RE.test(navigator.userAgent || '')
 
+  // 中英成对页面：[中文路径, 英文路径]；新增非首页页面时在此登记
+  const PAGE_PAIRS = [
+    ['/', '/en/'],
+    ['/docs/', '/en/docs/'],
+    ['/docs/development/', '/en/docs/development/'],
+    ['/docs/deployment/', '/en/docs/deployment/'],
+  ]
+
+  const normalizePath = path => {
+    if (path.endsWith('/index.html')) return path.slice(0, -'index.html'.length)
+    return path.endsWith('/') ? path : `${path}/`
+  }
+
   const init = () => {
     if (location.protocol === 'file:') return
 
-    const path = location.pathname
-    const isZhPage = /^\/(index\.html)?$/.test(path)
-    const isEnPage = /^\/en(\/(index\.html)?)?$/.test(path)
-    if (!isZhPage && !isEnPage) return
+    const path = normalizePath(location.pathname)
+    const pair = PAGE_PAIRS.find(([zh, en]) => path === zh || path === en)
+    if (!pair) return
 
-    const current = isEnPage ? 'en' : 'zh'
+    const current = path === pair[1] ? 'en' : 'zh'
     // 搜索引擎与自动化环境不跳转，保证中英两个 URL 都能被抓取与索引
     if (isAutomated()) return
 
@@ -48,7 +60,7 @@
     const target = readPreference() || detectBrowserLanguage()
     if (target === current) return
 
-    const destination = (target === 'en' ? '/en/' : '/') + location.search + location.hash
+    const destination = (target === 'en' ? pair[1] : pair[0]) + location.search + location.hash
     location.replace(destination)
   }
 

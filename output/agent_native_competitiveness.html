@@ -75,7 +75,7 @@
               </tr>
               <tr>
                 <td>受权工具调用</td>
-                <td>23 个内置工具经 <code>/api/v1/tools</code> 按权限码过滤；<code>/invoke</code> 复用原 HTTP 处理函数，继承权限、数据范围与审计；<code>sys_tools</code> 支持启停与版本</td>
+                <td>100 个内置工具经 <code>/api/v1/tools</code> 按权限码过滤；<code>/invoke</code> 复用原 HTTP 处理函数，继承权限、数据范围与审计；<code>sys_tools</code> 支持启停与版本</td>
                 <td><code>sys_tools</code> 无风险等级、审批策略、配额字段；工具定义只来自 builtin / manual，脚本入口尚未统一进同一目录</td>
               </tr>
               <tr>
@@ -351,7 +351,7 @@ flowchart TD
         <li><strong>P1 · 主体模型落地。</strong> 新增 <code>SubjectKind::Agent</code> 与 Agent 注册、归属人、委派范围、自治等级、短时凭据、过期与 kill switch；审计 <code>actor</code> 记为 <code>agent:{id}</code> 并补 <code>on_behalf_of</code>、<code>run_id</code>。验收：任一 Agent 调用都能回答「谁授权、以什么身份、动了什么数据」。</li>
         <li><strong>P2 · 最小运行时闭环。</strong> 用已有 <code>/api/v1/tools</code> 与 <code>invoke</code> 接通最小 Agent 循环；L2 高危动作进入审批；设置步数 / token / 费用预算与检查点；MCP 仅作为受控外部工具源接入。验收：Agent 与人类的权限判定完全一致，越权必拒且留痕。</li>
         <li><strong>P3 · 自编写流水线。</strong> 增加候选区与「Agent 提议 → 静态校验与权限 diff → 沙箱测试 → 人工评审 → 灰度发布 → 一键回滚」链路；Agent 不得直接写入线上脚本目录，也不得直接持有 <code>sys_package_publish</code>。验收：每一份 Agent 生成的脚本包都有评审记录、版本号与可回滚点。</li>
-        <li><strong>P4 · 收紧数据库权限与验证场景。</strong> 对 Agent 生成的脚本取消默认全库信任，改为表级 / 只读角色、语句白名单与行数上限；用两个场景证明价值：「受控运维助手」（23 个内置工具即可）与「业务提需求 → Agent 起草脚本包 → 管理员审批上线」。</li>
+        <li><strong>P4 · 收紧数据库权限与验证场景。</strong> 对 Agent 生成的脚本取消默认全库信任，改为表级 / 只读角色、语句白名单与行数上限；用两个场景证明价值：「受控运维助手」（100 个内置工具即可）与「业务提需求 → Agent 起草脚本包 → 管理员审批上线」。</li>
       </ol>
 
       <div class="doc-table" id="table-kpi">
@@ -433,7 +433,7 @@ flowchart TD
     "size": 20,
     "color": "#1a3a5c",
     "labelPosition": "left",
-    "note": "已有 RBAC、5 种数据范围、23 个受权工具、脚本包三件套与热重载；缺 Agent 一等主体、审批流、沙箱、run 级审计（2026-12-17 代码）。点位为目标位。"
+    "note": "已有 RBAC、5 种数据范围、100 个受权工具、脚本包三件套与热重载；缺 Agent 一等主体、审批流、沙箱、run 级审计（2026-12-17 代码）。点位为目标位。"
   },
   {
     "name": "Entra Agent ID / Okta",

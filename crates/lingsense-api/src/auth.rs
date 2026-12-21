@@ -6,8 +6,8 @@ use axum::http::HeaderMap;
 use axum::http::header::ACCEPT_LANGUAGE;
 use axum::http::request::Parts;
 use lingsense_auth::{
-    AccessRequest, AuthError, Authorizer, ChangePasswordRequest, ClientInfo, Credential,
-    LoginRequest, Principal, RbacAuthorizer, ResourceRef, ToolCode,
+    AccessRequest, AuthError, AuthService, Authorizer, ChangePasswordRequest, ClientInfo,
+    Credential, LoginRequest, Principal, RbacAuthorizer, ResourceRef, ToolCode,
 };
 use lingsense_core::error::ErrorCode;
 use lingsense_core::i18n::Locale;
@@ -16,6 +16,7 @@ use lingsense_store::DataScope;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
+use std::sync::Arc;
 use utoipa::ToSchema;
 
 use crate::AppState;
@@ -26,6 +27,24 @@ use crate::request_id::RequestId;
 
 /// 已认证主体提取器：读取 `Authorization: Bearer <token>`。
 pub struct Authenticated(pub Principal);
+
+/// 提供认证服务的最小路由状态接口，供 [`Authenticated`] 在专用路由状态下复用。
+pub trait HasAuth {
+    /// 认证服务引用。
+    fn auth(&self) -> &Arc<dyn AuthService>;
+}
+
+impl HasAuth for AppState {
+    fn auth(&self) -> &Arc<dyn AuthService> {
+        &self.auth
+    }
+}
+
+impl<T: HasAuth + ?Sized> HasAuth for Arc<T> {
+    fn auth(&self) -> &Arc<dyn AuthService> {
+        (**self).auth()
+    }
+}
 
 /// 数据范围拦截器：认证后一次性解析当前主体的数据可见性范围。
 ///
@@ -59,13 +78,13 @@ impl FromRequestParts<AppState> for ScopedPrincipal {
     }
 }
 
-impl FromRequestParts<AppState> for Authenticated {
+impl<S> FromRequestParts<S> for Authenticated
+where
+    S: HasAuth + Send + Sync,
+{
     type Rejection = ApiError;
 
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let request_id = parts
             .extensions
             .get::<RequestId>()
@@ -90,7 +109,7 @@ impl FromRequestParts<AppState> for Authenticated {
             .filter(|value| !value.is_empty())
             .ok_or_else(|| ApiError::new(&request_id, ErrorCode::Unauthorized, locale))?;
         let principal = state
-            .auth
+            .auth()
             .authenticate(Credential::Bearer(token))
             .await
             .map_err(|error| auth_error(&request_id, locale, error))?;
@@ -225,6 +244,19 @@ pub async fn login(
     headers: HeaderMap,
     ApiJson(payload): ApiJson<LoginPayload>,
 ) -> Result<Json<LoginResponse>, ApiError> {
+    let client = client_info(&state, peer, &headers, &request_id);
+    let response = login_session(&state, &request_id, locale, payload, client).await?;
+    Ok(Json(response))
+}
+
+/// 登录核心：HTTP 登录处理器与内置工具共用，客户端信息由调用方构造。
+pub(crate) async fn login_session(
+    state: &AppState,
+    request_id: &RequestId,
+    locale: Locale,
+    payload: LoginPayload,
+    client: ClientInfo,
+) -> Result<LoginResponse, ApiError> {
     let session = state
         .auth
         .login(
@@ -234,19 +266,19 @@ pub async fn login(
                 password: payload.password,
                 remember_me: payload.remember_me,
             },
-            client_info(&state, peer, &headers, &request_id),
+            client,
         )
         .await
-        .map_err(|error| auth_error(&request_id, locale, error))?;
+        .map_err(|error| auth_error(request_id, locale, error))?;
     let principal = &session.principal;
-    Ok(Json(LoginResponse {
+    Ok(LoginResponse {
         access_token: session.access_token,
         token_type: session.token_type.as_str().to_owned(),
         expires_at: session.expires_at_ms,
-        user: user_snapshot(principal).map_err(|error| auth_error(&request_id, locale, error))?,
+        user: user_snapshot(principal).map_err(|error| auth_error(request_id, locale, error))?,
         roles: role_dtos(principal),
         permissions: permission_codes(principal),
-    }))
+    })
 }
 
 /// 登出当前会话。

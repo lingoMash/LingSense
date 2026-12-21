@@ -1,4 +1,5 @@
 import { router } from '@/router'
+import { resetRealtimeSession } from '@/realtime/controller'
 import { fetchLogin, fetchLogout, fetchMe } from '@/service'
 import { local } from '@/utils'
 import { useRouteStore } from './router'
@@ -36,11 +37,10 @@ export const useAuthStore = defineStore('auth-store', {
       const { isSuccess, data } = await fetchLogin({ identifier, password, rememberMe })
       if (!isSuccess || !data)
         return false
-      await this.handleLoginInfo(data)
-      return true
+      return await this.handleLoginInfo(data)
     },
 
-    /** 处理登录返回的数据。 */
+    /** 处理登录返回的数据；导航加载失败时留在登录页避免误跳 403。 */
     async handleLoginInfo(data: Api.Login.Info) {
       local.set('userInfo', data)
       local.set('accessToken', data.accessToken)
@@ -49,7 +49,9 @@ export const useAuthStore = defineStore('auth-store', {
 
       const routeStore = useRouteStore()
       routeStore.resetRouteStore()
-      await routeStore.initAuthRoute()
+      const ready = await routeStore.initAuthRoute()
+      if (!ready)
+        return false
 
       const route = unref(router.currentRoute)
       const query = route.query as { redirect?: string }
@@ -57,6 +59,7 @@ export const useAuthStore = defineStore('auth-store', {
       const requested = query.redirect
       const target = (isSafeRedirect(requested) ? requested : routeStore.firstPagePath) || '/403'
       router.push({ path: target })
+      return true
     },
 
     /** 拉取当前用户与权限快照；令牌有效但本地无用户信息时使用。 */
@@ -81,6 +84,7 @@ export const useAuthStore = defineStore('auth-store', {
 
     /* 登录退出，重置用户信息等 */
     async logout(remote = true) {
+      resetRealtimeSession()
       if (remote) {
         try {
           await fetchLogout()
@@ -107,6 +111,7 @@ export const useAuthStore = defineStore('auth-store', {
     },
 
     clearAuthStorage() {
+      resetRealtimeSession()
       local.remove('accessToken')
       local.remove('userInfo')
     },

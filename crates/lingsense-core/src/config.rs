@@ -37,6 +37,10 @@ pub struct AppConfig {
     pub scripts: ScriptsConfig,
     /// 认证与会话配置。
     pub auth: AuthConfig,
+    /// 实时通道配置。
+    pub realtime: RealtimeConfig,
+    /// 定时任务调度配置。
+    pub schedule: ScheduleConfig,
 }
 
 /// 日志配置。
@@ -371,6 +375,58 @@ impl Default for AuthConfig {
                 "/api/v1/auth/login".to_owned(),
                 "/api/v1/crypto/public-key".to_owned(),
             ],
+        }
+    }
+}
+
+/// 实时通道配置。
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RealtimeConfig {
+    /// 允许跨源建立实时连接的 Origin 白名单（如 `https://admin.example.com`）；默认空表示仅同源。
+    /// 缺失 Origin 的请求仍需通过票据校验。
+    pub allowed_origins: Vec<String>,
+}
+
+/// 定时任务调度配置。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScheduleConfig {
+    /// 是否启动调度循环；关闭时不参与租约，`scheduler_leader` 恒为 false。
+    pub enabled: bool,
+    /// 到期扫描、outbox 派发与失联回收周期（毫秒）。
+    pub scan_interval_ms: u64,
+    /// 触发迟到宽限（秒）：宽限内按正常触发，超过后按任务的错过策略处理。
+    pub misfire_grace_seconds: u64,
+    /// 调度器租约有效期（秒）。
+    pub lease_ttl_seconds: u64,
+    /// 调度器租约续期间隔（毫秒），不得大于有效期的一半。
+    pub lease_renew_interval_ms: u64,
+    /// 触发台账保留天数，超期且无在途运行的台账定期清理。
+    pub fire_retention_days: u64,
+    /// 运行执行租约有效期（秒）。
+    pub run_lease_ttl_seconds: u64,
+    /// 运行执行租约续期间隔（毫秒），不得大于运行租约有效期的一半。
+    pub run_heartbeat_interval_ms: u64,
+    /// 单实例并发执行的运行数量上限。
+    pub worker_concurrency: u32,
+    /// 运行日志写入台账的最大字节数，超出部分截断。
+    pub max_log_bytes: u64,
+}
+
+impl Default for ScheduleConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            scan_interval_ms: 1_000,
+            misfire_grace_seconds: 60,
+            lease_ttl_seconds: 10,
+            lease_renew_interval_ms: 3_000,
+            fire_retention_days: 30,
+            run_lease_ttl_seconds: 30,
+            run_heartbeat_interval_ms: 10_000,
+            worker_concurrency: 4,
+            max_log_bytes: 64 * 1024,
         }
     }
 }

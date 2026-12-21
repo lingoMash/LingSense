@@ -227,6 +227,10 @@ pub async fn layer(State(state): State<LayerState>, request: Request, next: Next
     if !path.starts_with(API_PREFIX) {
         return next.run(request).await;
     }
+    // 实时升级握手由网关自行验票，不因强制加密路径配置被拦截，也不套用应用层信封加密。
+    if crate::realtime::is_upgrade_path(&path) {
+        return next.run(request).await;
+    }
     let encrypted = wants_encryption(request.headers());
     let request_id = request
         .extensions()

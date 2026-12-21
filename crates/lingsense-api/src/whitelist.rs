@@ -3,7 +3,8 @@
 //! 白名单条目是请求路径模式（如 `/api/v1/auth/login`、`/api/v1/public/*`），
 //! `*` 匹配任意字符序列，可配置多条；匹配只看路径，与主机、协议、查询串无关。
 //! 命中白名单的请求不参与登录态校验，其余请求必须携带有效 Bearer 令牌，
-//! 认证结果注入请求扩展供提取器复用。
+//! 认证结果注入请求扩展供提取器复用。实时升级路径 `/api/v1/ws` 始终由网关自行验票，
+//! 不受白名单配置增删影响。
 
 use std::sync::Arc;
 
@@ -81,7 +82,9 @@ impl Gate {
 
 /// 中间件入口：命中白名单直接放行，其余请求必须携带有效令牌。
 pub async fn layer(State(gate): State<Gate>, mut request: Request, next: Next) -> Response {
-    if is_infra_path(request.uri().path()) {
+    let path = request.uri().path();
+    // 实时升级路径自行校验一次性票据，不受可配置免检白名单影响。
+    if is_infra_path(path) || crate::realtime::is_upgrade_path(path) {
         return next.run(request).await;
     }
 
@@ -97,7 +100,7 @@ pub async fn layer(State(gate): State<Gate>, mut request: Request, next: Next) -
             .and_then(|value| value.to_str().ok()),
     );
 
-    if gate.whitelist.allows(request.uri().path()) {
+    if gate.whitelist.allows(path) {
         return next.run(request).await;
     }
 

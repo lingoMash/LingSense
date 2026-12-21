@@ -1,0 +1,929 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-locale="zh">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>开发指南｜本地运行 LingSense 与工程规范 · LingoMesh</title>
+  <meta name="description"
+    content="LingSense 开发指南：用 Docker Compose 启动基础设施，配置 .env，运行 Rust/Axum 后端与 Vue 3 管理控制台，编写 Rhai 脚本，并执行格式化、Clippy、测试与前端构建检查。">
+  <meta name="keywords"
+    content="LingSense 开发指南,LingSense 本地开发,Rust,Axum,Rhai 脚本,Vue 3 管理控制台,Docker Compose,Cargo,pnpm,工程规范,LingoMesh">
+  <meta name="author" content="LingoMesh">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1">
+  <meta name="theme-color" content="#0a2342">
+  <meta name="color-scheme" content="light">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+
+  <link rel="canonical" href="https://www.lingomesh.top/docs/development/">
+  <link rel="alternate" hreflang="zh-CN" href="https://www.lingomesh.top/docs/development/">
+  <link rel="alternate" hreflang="en" href="https://www.lingomesh.top/en/docs/development/">
+  <link rel="alternate" hreflang="x-default" href="https://www.lingomesh.top/docs/development/">
+
+  <link rel="icon" href="/assets/img/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/img/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="/assets/img/favicon-64.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/img/favicon-180.png">
+  <link rel="manifest" href="/site.webmanifest">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="LingSense · LingoMesh">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:title" content="LingSense 开发指南｜本地运行与工程规范">
+  <meta property="og:description"
+    content="从零启动 LingSense 开发环境：启动 PostgreSQL、Redis、NATS 与 MinIO，配置 .env，运行 Rust 后端与 Vue 3 管理控制台，并执行与 CI 一致的检查。">
+  <meta property="og:url" content="https://www.lingomesh.top/docs/development/">
+  <meta property="og:image" content="https://www.lingomesh.top/assets/img/og-cover.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="LingoMesh LingSense 开发指南 — 本地运行与工程规范">
+  <meta property="article:published_time" content="2026-12-18T00:00:00+08:00">
+  <meta property="article:modified_time" content="2026-12-18T00:00:00+08:00">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="LingSense 开发指南｜本地运行与工程规范">
+  <meta name="twitter:description"
+    content="从零启动 LingSense 开发环境，运行 Rust 后端与 Vue 3 管理控制台，并执行与 CI 一致的检查。">
+  <meta name="twitter:image" content="https://www.lingomesh.top/assets/img/og-cover.png">
+  <meta name="twitter:image:alt" content="LingoMesh LingSense 开发指南 — 本地运行与工程规范">
+
+  <link rel="stylesheet" href="/assets/css/style.css">
+  <link rel="stylesheet" href="/assets/css/docs.css">
+  <script src="/assets/js/locale.js"></script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": "https://www.lingomesh.top/#organization",
+        "name": "LingoMesh",
+        "url": "https://www.lingomesh.top/",
+        "logo": {
+          "@type": "ImageObject",
+          "url": "https://www.lingomesh.top/assets/img/logo.png",
+          "width": 390,
+          "height": 290
+        }
+      },
+      {
+        "@type": "WebSite",
+        "@id": "https://www.lingomesh.top/#website",
+        "url": "https://www.lingomesh.top/",
+        "name": "LingSense",
+        "alternateName": "LingoMesh LingSense",
+        "inLanguage": "zh-CN",
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" }
+      },
+      {
+        "@type": "TechArticle",
+        "@id": "https://www.lingomesh.top/docs/development/#article",
+        "headline": "LingSense 开发指南：本地运行与工程规范",
+        "description": "从零启动 LingSense 开发环境：用 Docker Compose 启动 PostgreSQL、Redis、NATS 与 MinIO，配置 .env，运行 Rust/Axum 后端与 Vue 3 管理控制台，编写 Rhai 脚本，并执行格式化、Clippy、测试与前端构建检查。",
+        "inLanguage": "zh-CN",
+        "datePublished": "2026-12-18",
+        "dateModified": "2026-12-18",
+        "mainEntityOfPage": {
+          "@type": "WebPage",
+          "@id": "https://www.lingomesh.top/docs/development/"
+        },
+        "author": { "@id": "https://www.lingomesh.top/#organization" },
+        "publisher": { "@id": "https://www.lingomesh.top/#organization" },
+        "about": { "@id": "https://www.lingomesh.top/#software" },
+        "isPartOf": { "@id": "https://www.lingomesh.top/#website" },
+        "keywords": "LingSense, 开发指南, Rust, Axum, Rhai, Vue 3, Docker Compose, Cargo, pnpm"
+      },
+      {
+        "@type": "BreadcrumbList",
+        "@id": "https://www.lingomesh.top/docs/development/#breadcrumb",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "LingSense 首页",
+            "item": "https://www.lingomesh.top/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "文档中心",
+            "item": "https://www.lingomesh.top/docs/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "开发指南",
+            "item": "https://www.lingomesh.top/docs/development/"
+          }
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://www.lingomesh.top/docs/development/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "开发环境需要哪些工具？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "需要 Rust 1.100.0（由 rust-toolchain.toml 固定）、Node.js 20+ 与 pnpm，以及 Docker 与 Compose，用于启动 PostgreSQL、Redis、NATS 与 MinIO。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "配置从哪里读取，优先级是什么？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "优先级从高到低为进程环境变量、.env 与 config/config.toml。.env 从进程工作目录读取，不存在时忽略；数据库、Redis、NATS、对象存储与模型凭据只从环境变量或 .env 读取，不写入 config/config.toml。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "后端首次启动会做什么？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "后端连接 PostgreSQL 并执行数据库迁移；当不存在启用的超级管理员时，按 BOOTSTRAP_ADMIN_USERNAME 与 BOOTSTRAP_ADMIN_PASSWORD（或系统参数 sys.user.init_password）创建引导超级管理员；随后对账内置工具、加载 Rhai 脚本、确保 NATS JetStream 流存在并探测 MinIO 等依赖。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "如何同时启动前后端并查看日志？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "在仓库根目录执行 node scripts/dev.mjs start all；node scripts/dev.mjs status 查看状态；PID 与日志写入 .run/，日志位于 .run/logs/backend.log 与 .run/logs/frontend.log；node scripts/dev.mjs stop all 停止。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "提交 PR 前需要运行哪些检查？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Rust 侧运行 cargo fmt --all --check、cargo clippy --workspace --all-targets -- -D warnings 与 cargo test --workspace；改动 web/ 时再运行 pnpm lint 与 pnpm build。CI 会在每次 push 与 PR 重复运行同一套 Rust 门禁。"
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <script>
+    document.documentElement.classList.add('js')
+  </script>
+</head>
+
+<body id="top">
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a class="brand" href="/" aria-label="LingoMesh · LingSense 首页">
+        <img class="brand-logo" src="/assets/img/logo.png" alt="LingoMesh 标志" width="78" height="58">
+        <span class="brand-sep" aria-hidden="true"></span>
+        <span class="brand-product">LingSense</span>
+      </a>
+
+      <div class="header-tools">
+        <nav class="site-nav" id="siteNav" aria-label="主导航">
+          <a href="/#features">核心能力</a>
+          <a href="/#how">扩展机制</a>
+          <a href="/#architecture">架构</a>
+          <a href="/docs/" aria-current="page">文档</a>
+          <a href="/#faq">常见问题</a>
+          <a class="btn btn-primary btn-sm nav-cta" href="/#quickstart">快速开始</a>
+        </nav>
+
+        <a class="lang-switch" href="/en/docs/development/" hreflang="en" lang="en" data-lang-switch data-lang="en"
+          aria-label="Switch to English">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3.5 12h17M12 3c2.5 2.4 3.8 5.5 3.8 9s-1.3 6.6-3.8 9c-2.5-2.4-3.8-5.5-3.8-9S9.5 5.4 12 3z" />
+          </svg>
+          EN
+        </a>
+
+        <button class="nav-toggle" type="button" aria-controls="siteNav" aria-expanded="false" aria-label="打开导航菜单"
+          data-label-open="打开导航菜单" data-label-close="关闭导航菜单">
+          <svg class="icon icon-menu" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+          <svg class="icon icon-close" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="doc-main">
+    <section class="doc-hero" aria-labelledby="doc-title">
+      <div class="container">
+        <nav class="breadcrumbs" aria-label="面包屑">
+          <ol>
+            <li><a href="/">首页</a></li>
+            <li><a href="/docs/">文档中心</a></li>
+            <li aria-current="page">开发指南</li>
+          </ol>
+        </nav>
+        <p class="eyebrow">DEVELOPMENT GUIDE</p>
+        <h1 id="doc-title">开发指南：在本地运行与迭代 LingSense</h1>
+        <p class="doc-lead">
+          本指南覆盖从零启动 LingSense 开发环境的完整路径：准备工具链、启动 PostgreSQL / Redis / NATS / MinIO、配置
+          <code>.env</code>、运行 Rust 后端与 Vue 3 管理控制台，并在提交代码前跑完与 CI 一致的检查。
+        </p>
+        <ul class="doc-facts" aria-label="文档信息">
+          <li><span>适用版本</span><strong>v0.1.0</strong></li>
+          <li><span>更新时间</span><strong>2026-12-18</strong></li>
+          <li><span>技术栈</span><strong>Rust 1.100.0 · Vue 3</strong></li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="container doc-layout">
+      <aside class="doc-sidebar">
+        <nav class="doc-toc" aria-label="本页目录">
+          <p class="doc-toc-title">本页目录</p>
+          <ol>
+            <li><a href="#overview">概览与仓库结构</a></li>
+            <li><a href="#prerequisites">环境要求</a></li>
+            <li><a href="#infrastructure">启动基础设施</a></li>
+            <li><a href="#configure">配置环境变量</a></li>
+            <li><a href="#backend">启动后端</a></li>
+            <li><a href="#frontend">启动管理控制台</a></li>
+            <li><a href="#scripts">编写与调试 Rhai 脚本</a></li>
+            <li><a href="#skills">二次开发 Skills</a></li>
+            <li><a href="#checks">提交前检查与工程约定</a></li>
+            <li><a href="#faq">常见问题</a></li>
+          </ol>
+          <p class="doc-toc-title">相关文档</p>
+          <ul class="doc-toc-links">
+            <li><a href="/docs/deployment/">部署指南</a></li>
+            <li><a href="/docs/">文档中心</a></li>
+            <li><a href="/#architecture">架构与技术栈</a></li>
+          </ul>
+        </nav>
+      </aside>
+
+      <article class="doc-content">
+        <section id="overview" aria-labelledby="overview-title">
+          <h2 id="overview-title">概览与仓库结构</h2>
+          <p>
+            LingSense 由一个 Rust/Axum 后端二进制与一个 Vue 3 管理控制台组成。本地开发还需要 PostgreSQL、Redis、NATS（启用
+            JetStream）与 MinIO/S3 作为基础设施，仓库通过 <code>docker/compose.yaml</code> 提供了一条命令拉起全部依赖的方式。
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>路径</th>
+                  <th>用途</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>crates/</code></td>
+                  <td>Rust 工作区（12 个 crate）：<code>lingsense-server</code> 二进制入口与依赖组装，<code>lingsense-api</code>
+                    HTTP 接入层，<code>lingsense-auth</code> 认证与授权，<code>lingsense-store</code> 数据访问，<code>lingsense-rhai</code>
+                    脚本运行时等。</td>
+                </tr>
+                <tr>
+                  <td><code>web/</code></td>
+                  <td>Vue 3 + Vite + TypeScript + Naive UI 管理控制台，开发端口 <code>9980</code>。</td>
+                </tr>
+                <tr>
+                  <td><code>scripts/</code></td>
+                  <td>Rhai 系统脚本与演示脚本；<code>SCRIPTS_SOURCE=dir</code>（默认）时从此目录加载。</td>
+                </tr>
+                <tr>
+                  <td><code>config/config.toml</code></td>
+                  <td>基线配置；本机差异与凭据通过 <code>.env</code> 或进程环境变量覆盖。</td>
+                </tr>
+                <tr>
+                  <td><code>.env.example</code></td>
+                  <td>后端支持的全部环境变量模板；复制为 <code>.env</code> 后按本机情况修改。</td>
+                </tr>
+                <tr>
+                  <td><code>docker/compose.yaml</code></td>
+                  <td>本地开发基础设施：PostgreSQL、Redis、NATS、MinIO 与一次性建桶任务。</td>
+                </tr>
+                <tr>
+                  <td><code>docker-compose.yml</code></td>
+                  <td>全栈部署编排：后端镜像、Nginx 前端镜像与全部基础设施，详见<a href="/docs/deployment/">部署指南</a>。</td>
+                </tr>
+                <tr>
+                  <td><code>docs/</code>、<code>site/</code></td>
+                  <td>项目文档与官网静态页（<code>/</code> 中文，<code>/en/</code> 英文）。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="callout">
+            <span class="callout-title">扩展业务通常不需要改平台源码</span>
+            <p>业务扩展以脚本包（<code>manifest.toml</code>、<code>main.rhai</code> 与可选 <code>schema.sql</code>）交付，在管理控制台的
+              Script Studio 中生成、编辑、校验并发布。需要修改平台代码时，请遵循下方<a href="#checks">提交前检查与工程约定</a>。</p>
+          </div>
+        </section>
+
+        <section id="prerequisites" aria-labelledby="prerequisites-title">
+          <h2 id="prerequisites-title">环境要求</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>工具</th>
+                  <th>版本与说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Rust</td>
+                  <td><strong>1.100.0</strong>，由仓库根目录 <code>rust-toolchain.toml</code> 固定（含 <code>rustfmt</code> 与
+                    <code>clippy</code> 组件），工作区使用 edition 2024。</td>
+                </tr>
+                <tr>
+                  <td>Node.js</td>
+                  <td><strong>20+</strong>，用于构建与运行管理控制台。</td>
+                </tr>
+                <tr>
+                  <td>pnpm</td>
+                  <td>包管理器；<code>web/docker/Dockerfile</code> 使用 <code>pnpm@10.24.0</code> 安装锁文件。</td>
+                </tr>
+                <tr>
+                  <td>Docker 与 Compose</td>
+                  <td>用于启动本地 PostgreSQL、Redis、NATS 与 MinIO。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>macOS / Linux</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="复制命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code># 安装 Rust（进入仓库后 rustup 会按 rust-toolchain.toml 选择 1.100.0）
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+
+# 安装 Node.js 20+ 后启用 pnpm
+corepack enable
+corepack prepare pnpm@latest --activate
+
+# Docker Engine / Docker Desktop 与 Compose 按官方文档安装</code></pre>
+          </div>
+
+          <h3>Windows</h3>
+          <p>使用 PowerShell 或 Git Bash：</p>
+          <ul>
+            <li>安装 <a href="https://rustup.rs/" target="_blank" rel="noopener noreferrer">rustup</a>，选择
+              <code>stable-x86_64-pc-windows-msvc</code> 工具链，并安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载。</li>
+            <li>安装 <a href="https://nodejs.org/" target="_blank" rel="noopener noreferrer">Node.js LTS</a> 后执行
+              <code>corepack enable</code> 启用 pnpm。</li>
+            <li>安装 Docker Desktop 并启用 WSL 2 后端。</li>
+          </ul>
+        </section>
+
+        <section id="infrastructure" aria-labelledby="infrastructure-title">
+          <h2 id="infrastructure-title">1. 启动基础设施</h2>
+          <p>在仓库根目录启动本地 PostgreSQL、Redis、NATS 与 MinIO：</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="复制命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>docker compose -f docker/compose.yaml up -d
+docker compose -f docker/compose.yaml ps</code></pre>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>服务</th>
+                  <th>本机端口</th>
+                  <th>用途</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>PostgreSQL 18.7</td>
+                  <td><code>5432</code></td>
+                  <td>主数据库 <code>lingsense</code></td>
+                </tr>
+                <tr>
+                  <td>Redis 8.12.2</td>
+                  <td><code>6379</code></td>
+                  <td>会话与缓存</td>
+                </tr>
+                <tr>
+                  <td>NATS 2.15.3</td>
+                  <td><code>4222</code> / <code>8222</code></td>
+                  <td>消息与 JetStream（数据持久化在 <code>/data</code>）</td>
+                </tr>
+                <tr>
+                  <td>MinIO</td>
+                  <td><code>9000</code> / <code>9001</code></td>
+                  <td>S3 兼容对象存储；<code>9001</code> 为控制台</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            一次性的 <code>minio-init</code> 容器会创建私有桶 <code>lingsense</code> 并应用
+            <code>docker/minio/cors.json</code> 中的 CORS 配置。若基础设施不在本机，请在 <code>.env</code> 中覆盖连接地址（见下一节）。
+          </p>
+        </section>
+
+        <section id="configure" aria-labelledby="configure-title">
+          <h2 id="configure-title">2. 配置环境变量</h2>
+          <p>复制环境变量模板：</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="复制命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>cp .env.example .env</code></pre>
+          </div>
+          <p>在 <code>.env</code> 中至少设置对象存储凭据与首次启动的引导超级管理员：</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">.env</span>
+              <button class="copy-btn" type="button" aria-label="复制示例配置">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code># 与 docker/compose.yaml 本地默认值一致
+S3_ACCESS_KEY=lemon
+S3_SECRET_KEY=lingsense-dev-secret
+
+# 首次启动引导超级管理员（仅在无启用超管时读取）
+BOOTSTRAP_ADMIN_USERNAME=admin
+BOOTSTRAP_ADMIN_PASSWORD=&lt;8-64 位，至少一个字母与一个数字，禁止空白&gt;</code></pre>
+          </div>
+          <p>
+            配置优先级为 <strong>进程环境变量 &gt; <code>.env</code> &gt; <code>config/config.toml</code></strong>。后端从进程工作目录读取
+            <code>.env</code>，文件不存在时忽略，解析失败会终止启动；数据库、Redis、NATS、对象存储与模型凭据只从环境变量或
+            <code>.env</code> 读取，不写入 <code>config/config.toml</code>。
+          </p>
+          <p>若基础设施运行在其他主机（例如 Windows 的 WSL 或远程开发机），在 <code>.env</code> 中覆盖连接地址：</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">.env</span>
+              <button class="copy-btn" type="button" aria-label="复制示例配置">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>DATABASE_URL=postgres://lemon:lemon@&lt;host&gt;:5432/lingsense
+REDIS_URL=redis://:123123@&lt;host&gt;:6379
+NATS_URL=nats://lemon:lemon@&lt;host&gt;:4222
+S3_ENDPOINT=http://&lt;host&gt;:9000</code></pre>
+          </div>
+
+          <h3>常用环境变量</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>分组</th>
+                  <th>变量</th>
+                  <th>默认值</th>
+                  <th>说明</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>服务</td>
+                  <td><code>BIND_ADDR</code></td>
+                  <td><code>0.0.0.0:8088</code></td>
+                  <td>后端监听地址；本机访问 <code>http://127.0.0.1:8088</code></td>
+                </tr>
+                <tr>
+                  <td>日志</td>
+                  <td><code>LOG_LEVEL</code></td>
+                  <td><code>info</code></td>
+                  <td><code>trace</code> / <code>debug</code> / <code>info</code> / <code>warn</code> / <code>error</code> /
+                    <code>off</code>；<code>debug</code> 会输出前端提交日志（敏感字段已脱敏）</td>
+                </tr>
+                <tr>
+                  <td>数据库</td>
+                  <td><code>DATABASE_URL</code>、<code>DATABASE_MAX_CONNECTIONS</code></td>
+                  <td><code>postgres://lemon:lemon@localhost:5432/lingsense</code>、<code>10</code></td>
+                  <td>PostgreSQL 连接与连接池大小</td>
+                </tr>
+                <tr>
+                  <td>缓存</td>
+                  <td><code>REDIS_URL</code>、<code>REDIS_CACHE_TTL_SECONDS</code></td>
+                  <td><code>redis://:123123@localhost:6379</code>、<code>300</code></td>
+                  <td>会话与业务缓存；会话不受缓存 TTL 影响</td>
+                </tr>
+                <tr>
+                  <td>消息</td>
+                  <td><code>NATS_URL</code>、<code>NATS_STREAM</code></td>
+                  <td><code>nats://lemon:lemon@localhost:4222</code>、<code>LINGSENSE_RUNS</code></td>
+                  <td>NATS 地址与 JetStream 流名</td>
+                </tr>
+                <tr>
+                  <td>对象存储</td>
+                  <td><code>S3_ENDPOINT</code>、<code>S3_BUCKET</code></td>
+                  <td><code>http://localhost:9000</code>、<code>lingsense</code></td>
+                  <td>MinIO 或兼容 S3 的服务与桶；<code>S3_ACCESS_KEY</code>、<code>S3_SECRET_KEY</code> 只从环境变量注入</td>
+                </tr>
+                <tr>
+                  <td>脚本</td>
+                  <td><code>SCRIPTS_SOURCE</code>、<code>SCRIPTS_DIR</code>、<code>SCRIPTS_TIMEOUT_MS</code>、<code>SCRIPTS_MAX_OPERATIONS</code></td>
+                  <td><code>dir</code>、<code>scripts</code>、<code>5000</code>、<code>200000</code></td>
+                  <td>脚本来源、目录与单次调用限额</td>
+                </tr>
+                <tr>
+                  <td>认证</td>
+                  <td><code>AUTH_SESSION_TTL_MINUTES</code>、<code>AUTH_REMEMBER_TTL_DAYS</code>、<code>AUTH_LOGIN_MAX_FAILURES</code></td>
+                  <td><code>720</code>、<code>30</code>、<code>5</code></td>
+                  <td>会话有效期、记住我天数与登录失败次数上限（窗口默认 15 分钟）</td>
+                </tr>
+                <tr>
+                  <td>模型</td>
+                  <td><code>MODEL_PROVIDER</code>、<code>MODEL_BASE_URL</code>、<code>MODEL_NAME</code></td>
+                  <td><code>openai</code>、<code>https://api.openai.com/v1</code>、<code>gpt-4o-mini</code></td>
+                  <td><code>MODEL_API_KEY</code> 为空时不启用模型对话</td>
+                </tr>
+                <tr>
+                  <td>可选组件</td>
+                  <td><code>QDRANT_ENABLED</code>、<code>MEMGRAPH_ENABLED</code>、<code>MEILISEARCH_ENABLED</code></td>
+                  <td><code>false</code></td>
+                  <td>默认关闭，按需启用并配置对应的 URL 与密钥</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            完整变量列表、国密通信加密（<code>CRYPTO_SM2_PRIVATE_KEY</code>）与免登录白名单（<code>AUTH_URL_WHITELIST</code>）说明见仓库根目录
+            <code>.env.example</code>。
+          </p>
+        </section>
+
+        <section id="backend" aria-labelledby="backend-title">
+          <h2 id="backend-title">3. 启动后端</h2>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="复制命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>cargo run -p lingsense-server
+# 默认监听 0.0.0.0:8088，本机访问 http://127.0.0.1:8088</code></pre>
+          </div>
+          <p>启动时后端会完成以下工作：</p>
+          <ol>
+            <li>连接 PostgreSQL 并执行数据库迁移；</li>
+            <li>当不存在启用的超级管理员时，按 <code>BOOTSTRAP_ADMIN_USERNAME</code> 与 <code>BOOTSTRAP_ADMIN_PASSWORD</code>（或系统参数
+              <code>sys.user.init_password</code>）创建引导超级管理员；</li>
+            <li>把内置工具注册表对账到数据库：补登缺失项、同步定义变更、停用已下线项；</li>
+            <li>连接 Redis 与 NATS 并确保 JetStream 流存在，探测 MinIO；仅在启用时再连接 Qdrant、Memgraph、Meilisearch；</li>
+            <li>按 <code>manifest.toml</code> 的 <code>load_order</code> 编译并装配 <code>scripts/</code> 下的 Rhai 脚本。</li>
+          </ol>
+          <p>常用的运维与调试端点：</p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>端点</th>
+                  <th>用途</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>/healthz</code></td>
+                  <td>存活探针</td>
+                </tr>
+                <tr>
+                  <td><code>/readyz</code></td>
+                  <td>依赖就绪探针</td>
+                </tr>
+                <tr>
+                  <td><code>/metrics</code></td>
+                  <td>Prometheus 指标</td>
+                </tr>
+                <tr>
+                  <td><code>/api-docs/openapi.json</code></td>
+                  <td>OpenAPI 文档</td>
+                </tr>
+                <tr>
+                  <td><code>/api/v1/...</code></td>
+                  <td>业务接口；成功响应 <code>{ code, data, requestId }</code>，失败响应
+                    <code>{ code, error_code, message, requestId, retryable }</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="frontend" aria-labelledby="frontend-title">
+          <h2 id="frontend-title">4. 启动管理控制台</h2>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="复制命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>cd web
+pnpm install
+pnpm dev
+# http://127.0.0.1:9980</code></pre>
+          </div>
+          <p>
+            打开 <code>http://127.0.0.1:9980</code>，使用引导超级管理员登录。Vite 开发服务器会把 <code>/api</code>、<code>/healthz</code>、
+            <code>/readyz</code>、<code>/spike</code>、<code>/metrics</code> 与 <code>/api-docs</code> 代理到 <code>VITE_API_TARGET</code>
+            （默认 <code>http://127.0.0.1:8088</code>）。
+          </p>
+          <p>也可以在仓库根目录用一个脚本同时管理前后端：</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="复制命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>node scripts/dev.mjs start all      # 启动后端与前端
+node scripts/dev.mjs status
+node scripts/dev.mjs stop all</code></pre>
+          </div>
+          <p>
+            PID 与日志写入 <code>.run/</code>，其中后端日志为 <code>.run/logs/backend.log</code>、前端日志为
+            <code>.run/logs/frontend.log</code>。可用环境变量 <code>BIND_ADDR</code>、<code>FRONTEND_PORT</code>（默认
+            <code>9980</code>）与 <code>LINGSENSE_RUN</code>（默认 <code>.run</code>）覆盖运行参数。
+          </p>
+          <h3>前端构建与检查</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="复制命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code>cd web
+pnpm lint    # eslint + vue-tsc --noEmit
+pnpm build   # 输出到 web/dist/</code></pre>
+          </div>
+        </section>
+
+        <section id="scripts" aria-labelledby="scripts-title">
+          <h2 id="scripts-title">编写与调试 Rhai 脚本</h2>
+          <p>
+            业务扩展以<strong>脚本包</strong>为单元，由 <code>manifest.toml</code>（唯一作者契约，声明 <code>id</code>、入口
+            <code>entries</code>、<code>load_order</code>、<code>requires</code>、<code>exposure</code>、<code>permissions</code>、
+            <code>entry_permissions</code> 与限额等）、<code>main.rhai</code> 与可选的 <code>schema.sql</code> 组成。通常通过管理控制台的
+            Script Studio 生成脚手架、在线编辑三件套、校验回滚、灰度预览并发布，无需修改平台源码。
+          </p>
+          <ul>
+            <li>本地调试默认使用 <code>SCRIPTS_SOURCE=dir</code>，后端从 <code>SCRIPTS_DIR</code>（默认 <code>scripts</code>）加载系统脚本与业务脚本。</li>
+            <li>脚本 ID 即脚本工具码；<code>entry_permissions</code> 声明的入口按钮权限以脚本 ID 为前缀登记。登录后将对应权限授予角色，即可在页面与 Invoke API 中使用。</li>
+            <li>需要多实例共享发布产物时，将 <code>SCRIPTS_SOURCE</code> 设为 <code>file_library</code>，发布产物写入文件库的
+              <code>SCRIPTS_FILE_FOLDER</code>（默认 <code>system/script</code>）。</li>
+            <li>单次调用限额由 <code>SCRIPTS_TIMEOUT_MS</code>（默认 5000 ms）与 <code>SCRIPTS_MAX_OPERATIONS</code>（默认 200000）控制。</li>
+            <li>数据范围可通过 <code>db.query_scoped</code> 与 <code>db.exec_scoped</code> 按调用者裁剪行。</li>
+          </ul>
+        </section>
+
+        <section id="skills" aria-labelledby="skills-title">
+          <h2 id="skills-title">二次开发 Skills</h2>
+          <p>
+            仓库在 <code>.agents/skills/</code> 下内置三套面向 AI 编程助手的技能（遵循 Agent Skills 规范），把脚本包、后端与前端三条扩展路径沉淀为可复用的检查清单。
+            支持 <code>.agents/skills/&lt;name&gt;/SKILL.md</code> 的编程助手可直接发现并加载，其他助手也能读取同一份文件或复制到自己的技能目录。
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Skill</th>
+                  <th>路径</th>
+                  <th>何时使用</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>lingsense-script-package</code></td>
+                  <td><code>.agents/skills/lingsense-script-package/SKILL.md</code></td>
+                  <td>编写或修改 Rhai 脚本包（<code>manifest.toml</code>、<code>main.rhai</code>、脚本 SQL、Host API、<code>entry_permissions</code>、Schema 页面）或用 Script Studio 调试、发布；业务扩展首选的零源码改动路径。</td>
+                </tr>
+                <tr>
+                  <td><code>lingsense-backend-dev</code></td>
+                  <td><code>.agents/skills/lingsense-backend-dev/SKILL.md</code></td>
+                  <td>扩展 Rust 平台：HTTP 处理器与 DTO、OpenAPI 登记、数据库迁移、Repository 事务、权限码、内置工具与 <code>AppState</code> 装配。</td>
+                </tr>
+                <tr>
+                  <td><code>lingsense-frontend-dev</code></td>
+                  <td><code>.agents/skills/lingsense-frontend-dev/SKILL.md</code></td>
+                  <td>扩展 Vue 管理台：页面、API 模块与类型、中英 locale、按钮权限、后端驱动菜单与脚本页面组件。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p>
+            每个 Skill 的主流程放在 <code>SKILL.md</code>，分层代码骨架与契约放在同目录的 <code>resources/</code>（如
+            <code>store-write-pattern.md</code>、<code>crud-example.md</code>、<code>schema-contract.md</code>）。先加载 Skill，进入对应步骤再读引用文件；Skill 与代码不一致时以代码与
+            <code>AGENTS.md</code> 为准，并在同一次改动里更新 Skill。
+          </p>
+        </section>
+
+        <section id="checks" aria-labelledby="checks-title">
+          <h2 id="checks-title">提交前检查与工程约定</h2>
+          <p>提交代码前，在本地运行与 CI 一致的检查：</p>
+          <div class="doc-code">
+            <div class="doc-code-bar">
+              <span class="doc-code-label">bash</span>
+              <button class="copy-btn" type="button" aria-label="复制命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <rect x="9" y="9" width="11" height="11" rx="2" />
+                  <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+                </svg>
+              </button>
+            </div>
+            <pre><code># Rust 工作区
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# 管理控制台（改动 web/ 时）
+cd web
+pnpm lint
+pnpm build</code></pre>
+          </div>
+          <p>
+            CI 在每次 push 与 PR 执行格式化检查、Clippy（<code>-D warnings</code>）、整个工作区测试、依赖边界审计（拒绝
+            <code>pdf</code>、<code>lopdf</code>、<code>epub</code>、<code>rig-tungstenite</code>
+            等依赖并确认 <code>rig-core</code> 在位）以及 <code>cargo-deny</code> 许可证与漏洞检查。
+          </p>
+          <h3>工程约定速览</h3>
+          <ul>
+            <li>禁止 <code>unsafe</code> 代码（工作区 lint 为 <code>forbid</code>）。</li>
+            <li>实体 ID 是 <code>lingsense-core</code> 生成的 64 位雪花 ID，JSON 中序列化为字符串。</li>
+            <li>接口使用统一响应信封与中英双语错误信息；对外时间戳为毫秒时间戳。</li>
+            <li>数据库迁移只向前，文件命名为 <code>&lt;version&gt;_&lt;description&gt;.sql</code>。</li>
+            <li>保持 crate 边界：只有 <code>lingsense-llm</code> 依赖 <code>rig-core</code>，只有 <code>lingsense-mcp</code> 依赖 <code>rmcp</code>。</li>
+            <li>提交信息使用 Conventional Commits（如 <code>feat:</code>、<code>fix:</code>、<code>docs:</code>），从 <code>dev</code> 分支创建主题分支。</li>
+          </ul>
+        </section>
+
+        <section id="faq" aria-labelledby="faq-title">
+          <h2 id="faq-title">常见问题</h2>
+          <div class="faq-list">
+            <details class="faq-item">
+              <summary>
+                <span>开发环境需要哪些工具？</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>需要 Rust 1.100.0（由 rust-toolchain.toml 固定）、Node.js 20+ 与 pnpm，以及 Docker 与 Compose，用于启动 PostgreSQL、Redis、NATS 与 MinIO。</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>配置从哪里读取，优先级是什么？</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>优先级从高到低为进程环境变量、.env 与 config/config.toml。.env 从进程工作目录读取，不存在时忽略；数据库、Redis、NATS、对象存储与模型凭据只从环境变量或 .env 读取，不写入 config/config.toml。</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>后端首次启动会做什么？</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>后端连接 PostgreSQL 并执行数据库迁移；当不存在启用的超级管理员时，按 BOOTSTRAP_ADMIN_USERNAME 与 BOOTSTRAP_ADMIN_PASSWORD（或系统参数 sys.user.init_password）创建引导超级管理员；随后对账内置工具、加载 Rhai 脚本、确保 NATS JetStream 流存在并探测 MinIO 等依赖。</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>如何同时启动前后端并查看日志？</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>在仓库根目录执行 node scripts/dev.mjs start all；node scripts/dev.mjs status 查看状态；PID 与日志写入 .run/，日志位于 .run/logs/backend.log 与 .run/logs/frontend.log；node scripts/dev.mjs stop all 停止。</p>
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>
+                <span>提交 PR 前需要运行哪些检查？</span>
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </summary>
+              <div class="faq-answer">
+                <p>Rust 侧运行 cargo fmt --all --check、cargo clippy --workspace --all-targets -- -D warnings 与 cargo test --workspace；改动 web/ 时再运行 pnpm lint 与 pnpm build。CI 会在每次 push 与 PR 重复运行同一套 Rust 门禁。</p>
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <nav class="doc-pager" aria-label="文档导航">
+          <a class="doc-pager-link" href="/docs/">
+            <span>上一篇</span>
+            <strong>文档中心</strong>
+          </a>
+          <a class="doc-pager-link next" href="/docs/deployment/">
+            <span>下一篇</span>
+            <strong>部署指南</strong>
+          </a>
+        </nav>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-top">
+      <div class="footer-brand">
+        <a class="footer-logo" href="/" aria-label="返回 LingSense 首页">
+          <img src="/assets/img/logo.png" width="130" height="97" alt="LingoMesh 标志" loading="lazy" decoding="async">
+        </a>
+        <p>LingoMesh · LingSense<br>Rust 原生的权限内建脚本化扩展底座。</p>
+      </div>
+
+      <nav class="footer-col" aria-label="页脚产品导航">
+        <h3>产品</h3>
+        <ul>
+          <li><a href="/#features">核心能力</a></li>
+          <li><a href="/#how">扩展机制</a></li>
+          <li><a href="/#preview">产品界面</a></li>
+          <li><a href="/#architecture">架构与技术栈</a></li>
+        </ul>
+      </nav>
+
+      <nav class="footer-col" aria-label="页脚资源导航">
+        <h3>资源</h3>
+        <ul>
+          <li><a href="/docs/">文档中心</a></li>
+          <li><a href="/docs/development/">开发指南</a></li>
+          <li><a href="/docs/deployment/">部署指南</a></li>
+          <li><a href="/#quickstart">快速开始</a></li>
+          <li><a href="/#faq">常见问题</a></li>
+          <li><a href="/llms.txt">llms.txt（面向 AI 阅读）</a></li>
+        </ul>
+      </nav>
+    </div>
+
+    <div class="container footer-bottom">
+      <p>© 2026 LingoMesh · LingSense · Apache-2.0 License</p>
+      <p class="footer-beian">
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">黔ICP备2025061132号</a>
+      </p>
+    </div>
+  </footer>
+
+  <script src="/assets/js/main.js" defer></script>
+</body>
+
+</html>

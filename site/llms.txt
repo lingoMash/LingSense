@@ -24,6 +24,24 @@
 - [架构](https://www.lingomesh.top/#architecture): 分层架构、crate 职责与技术栈
 - [快速开始](https://www.lingomesh.top/#quickstart): 三条命令在本地启动完整平台
 - [常见问题](https://www.lingomesh.top/#faq): 定位、扩展方式、权限模型、私有化与国密、AI 能力边界、开源协议
+- [文档中心](https://www.lingomesh.top/docs/): 官方开发与部署文档入口
+- [开发指南](https://www.lingomesh.top/docs/development/): 环境要求、本地基础设施、配置优先级、启动后端与管理控制台、Rhai 脚本、二次开发 Skills（脚本包 / 后端 / 前端）与提交前检查
+- [部署指南](https://www.lingomesh.top/docs/deployment/): Docker Compose 全栈部署、生产环境变量、服务端口与数据卷、TLS 反向代理、国密 SM2 传输加密、备份升级与安全上线清单
+- [English Docs](https://www.lingomesh.top/en/docs/): Development Guide and Deployment Guide in English
+
+## 开发与部署速览
+
+- 开发环境：Rust 1.100.0（由 `rust-toolchain.toml` 固定）、Node.js 20+ 与 pnpm、Docker 与 Compose。
+- 本地基础设施：`docker compose -f docker/compose.yaml up -d` 启动 PostgreSQL 18.7、Redis 8.12.2、NATS 2.15.3（JetStream）与 MinIO，并创建私有桶 `lingsense`。
+- 启动后端：`cargo run -p lingsense-server`（默认监听 `0.0.0.0:8088`）；启动管理控制台：`cd web && pnpm install && pnpm dev`（`http://127.0.0.1:9980`，Vite 代理 `/api` 等路径到 `127.0.0.1:8088`）。
+- 同时启停前后端：`node scripts/dev.mjs start all`，PID 与日志写入 `.run/`（日志在 `.run/logs/backend.log` 与 `.run/logs/frontend.log`）。
+- 配置优先级：进程环境变量 > `.env` > `config/config.toml`；数据库、Redis、NATS、对象存储与模型凭据只从环境变量或 `.env` 读取。
+- 提交前检查：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`；改动 `web/` 时运行 `pnpm lint` 与 `pnpm build`。
+- 全栈部署：在仓库根目录执行 `docker compose up -d --build`；仅 `web`（Nginx + 静态前端）发布 `${HTTP_PORT:-80}`，内部服务为 `backend:8088`、`postgres:5432`、`redis:6379`、`nats:4222`、`minio:9000`。
+- 生产必改项：`POSTGRES_PASSWORD`、`REDIS_PASSWORD`、`NATS_PASSWORD`、`MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`、`BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_PASSWORD`。
+- 国密传输加密：设置 64 位十六进制 `DEPLOY_CRYPTO_SM2_PRIVATE_KEY`（注入后端为 `CRYPTO_SM2_PRIVATE_KEY`）启用 SM2 + SM4 + SM3；脚本 `invoke` / `schema` 的强制加密由 `manifest.toml` 的 `require_encryption` 控制（默认 `true`）。
+- 健康检查与观测：`/healthz`、`/readyz`、`/metrics`（Prometheus）、`/api-docs/openapi.json`；数据卷：`pgdata`、`redisdata`、`natsdata`、`miniodata`、`scriptsdata`。
+- 详细步骤见[开发指南](https://www.lingomesh.top/docs/development/)与[部署指南](https://www.lingomesh.top/docs/deployment/)。
 
 ## 核心概念
 
@@ -42,7 +60,7 @@
 - Schema 驱动页面：业务脚本的 `schema` 入口返回页面 JSON，由前端通用组件树渲染；系统脚本注册菜单与页面。
 - 脚本数据库：清单声明 `sql` 后在单个事务内整份幂等执行；`db.query` / `db.exec` 位置参数绑定；`*_scoped` 按调用者数据范围追加行级条件。
 - 文件库：目录树与 MinIO/S3 对象存储；同内容多目录共享对象、最后一条引用删除时清理对象；鉴权下载；发布目录写操作追加 `sys_package_publish` 校验。
-- 受权工具注册表：23 个内置工具（用户、部门、菜单、字典的查询与增删改），`/api/v1/tools` 只向拥有对应权限码的主体展示，调用复用权限判定、数据范围裁剪与审计。
+- 受权工具注册表：100 个内置工具（用户、部门、菜单、字典、角色、岗位、参数、日志、在线会话、基础设施监控、定时任务、文件库、脚本管理、脚本功能页面、工具管理、认证、界面导航、健康观测与测试演示），`/api/v1/tools` 只向拥有对应权限码的主体展示，调用复用权限判定、数据范围裁剪与审计。
 - 安全：Argon2id 密码哈希；登录失败限流；URL 白名单；可选 SM2 + SM4 + SM3 传输加密（脚本 `invoke` / `schema` 接口默认强制加密）。
 - 可观测性：`/healthz`、`/readyz`、`/metrics`（Prometheus）、`/api-docs/openapi.json` 与结构化 JSON 日志；基础设施监控页展示主机指标与依赖健康。
 
