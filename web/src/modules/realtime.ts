@@ -59,7 +59,10 @@ export function install() {
   realtimeMessageHub.attach(client)
   const messageCenter = useMessageCenterStore()
   realtimeMessageHub.onCategory('notification', message => messageCenter.receive(message))
-  realtimeMessageHub.onCategory('message', message => messageCenter.receive(message))
+  // 站内消息信号只携带资源引用：触发未读数与已加载列表的静默刷新，详情由个人消息接口提供。
+  realtimeMessageHub.onCategory('message', () => {
+    void messageCenter.handleMessageCreated()
+  })
   realtimeMessageHub.onCategory('todo', message => messageCenter.receive(message))
 
   let activeUserId: string | null = null
@@ -71,6 +74,8 @@ export function install() {
           messageCenter.reset()
         activeUserId = userId
         startRealtimeSession(userId)
+        // 登录或切换用户后同步离线消息未读角标。
+        void messageCenter.refreshUnreadCount(true)
       }
       else {
         activeUserId = null

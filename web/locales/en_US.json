@@ -948,6 +948,31 @@
     "probeAll": "Probe All Enabled Models",
     "probeSummary": "Probe complete: {total} total, {answerable} answerable, {authReachable} reachable only, {unreachable} unreachable"
   },
+  "messageCenter": {
+    "title": "Message Center",
+    "subtitle": "View in-app messages sent to you, filter unread items and mark them as read",
+    "unreadBadge": "{count} unread",
+    "markAllRead": "Mark all read",
+    "markedAll": "Marked {count} message(s) as read",
+    "markRead": "Mark as read",
+    "unread": "Unread",
+    "filterAll": "All",
+    "filterUnread": "Unread",
+    "total": "{total} total",
+    "createdAt": "Sent at",
+    "readAt": "Read at",
+    "empty": "No messages yet",
+    "emptyUnread": "No unread messages",
+    "selectHint": "Select a message to view details",
+    "loadFailed": "Failed to load messages. Please try again later.",
+    "viewAll": "View all",
+    "level": {
+      "info": "Info",
+      "success": "Success",
+      "warning": "Warning",
+      "error": "Error"
+    }
+  },
   "route": {
     "appRoot": "Home",
     "login": "Sign in",
@@ -956,7 +981,8 @@
     "500": "Server error",
     "lingsense": "LingSense",
     "status": "Platform status",
-    "chat": "Spike chat"
+    "chat": "Spike chat",
+    "messages": "Message Center"
   },
   "http": {
     "400": "Syntax error in the request",

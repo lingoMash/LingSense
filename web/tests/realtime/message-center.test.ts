@@ -1,7 +1,14 @@
 import type { MessageCenterMessage } from '@/store/message-center'
 import { useMessageCenterStore } from '@/store/message-center'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('@/service', () => ({
+  fetchMessages: vi.fn(),
+  fetchMessageUnreadCount: vi.fn(),
+  markAllMessagesRead: vi.fn(),
+  markMessageRead: vi.fn(),
+}))
 
 function notification(id: string, data?: Record<string, unknown>): MessageCenterMessage {
   return {

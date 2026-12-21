@@ -1,6 +1,7 @@
 export * from './api/file'
 export * from './api/lingsense'
 export * from './api/login'
+export * from './api/message'
 export * from './api/model'
 export * from './api/realtime'
 export * from './api/schedule'

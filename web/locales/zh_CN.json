@@ -1006,6 +1006,31 @@
     "probeAll": "巡检全部启用模型",
     "probeSummary": "巡检完成：共 {total} 个，可答 {answerable}，仅连接可达 {authReachable}，不可达 {unreachable}"
   },
+  "messageCenter": {
+    "title": "消息中心",
+    "subtitle": "查看发给你的站内消息，支持按未读筛选与标记已读",
+    "unreadBadge": "{count} 条未读",
+    "markAllRead": "全部已读",
+    "markedAll": "已将 {count} 条消息标为已读",
+    "markRead": "标为已读",
+    "unread": "未读",
+    "filterAll": "全部",
+    "filterUnread": "未读",
+    "total": "共 {total} 条",
+    "createdAt": "发送时间",
+    "readAt": "已读时间",
+    "empty": "暂无消息",
+    "emptyUnread": "没有未读消息",
+    "selectHint": "选择一条消息查看全文",
+    "loadFailed": "消息加载失败，请稍后重试",
+    "viewAll": "查看全部",
+    "level": {
+      "info": "普通",
+      "success": "成功",
+      "warning": "警告",
+      "error": "错误"
+    }
+  },
   "route": {
     "appRoot": "首页",
     "login": "登录",
@@ -1014,6 +1039,7 @@
     "500": "服务器错误",
     "lingsense": "LingSense",
     "status": "平台状态",
-    "chat": "Spike 对话"
+    "chat": "Spike 对话",
+    "messages": "消息中心"
   }
 }
