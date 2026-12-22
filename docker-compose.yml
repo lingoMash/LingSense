@@ -90,7 +90,7 @@ services:
     build:
       context: .
       dockerfile: docker/backend.Dockerfile
-    image: lingsense/backend:0.1.0
+    image: lingsense/backend:0.2.0
     restart: unless-stopped
     depends_on:
       postgres:
@@ -132,7 +132,7 @@ services:
     build:
       context: ./web
       dockerfile: docker/Dockerfile
-    image: lingsense/web:0.1.0
+    image: lingsense/web:0.2.0
     restart: unless-stopped
     depends_on:
       backend:

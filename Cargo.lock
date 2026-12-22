@@ -1803,7 +1803,7 @@ dependencies = [
 
 [[package]]
 name = "lingsense-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1844,7 +1844,7 @@ dependencies = [
 
 [[package]]
 name = "lingsense-auth"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "async-trait",
@@ -1864,7 +1864,7 @@ dependencies = [
 
 [[package]]
 name = "lingsense-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "serde",
@@ -1875,7 +1875,7 @@ dependencies = [
 
 [[package]]
 name = "lingsense-llm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "futures",
  "metrics",
@@ -1890,11 +1890,11 @@ dependencies = [
 
 [[package]]
 name = "lingsense-mcp"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "lingsense-mq"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-nats",
  "futures",
@@ -1907,7 +1907,7 @@ dependencies = [
 
 [[package]]
 name = "lingsense-rhai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lingsense-core",
  "metrics",
@@ -1922,11 +1922,11 @@ dependencies = [
 
 [[package]]
 name = "lingsense-runtime"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "lingsense-schedule"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "chrono-tz 0.10.4",
@@ -1938,7 +1938,7 @@ dependencies = [
 
 [[package]]
 name = "lingsense-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "lingsense-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "futures",
@@ -1985,7 +1985,7 @@ dependencies = [
 
 [[package]]
 name = "lingsense-tool"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",

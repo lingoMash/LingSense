@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100.0"
 license = "Apache-2.0"
@@ -24,15 +24,15 @@ publish = false
 
 [workspace.dependencies]
 # 内部 crate：统一在此声明，各模块只引用不写版本。
-lingsense-api = { version = "0.1.0", path = "crates/lingsense-api" }
-lingsense-auth = { version = "0.1.0", path = "crates/lingsense-auth" }
-lingsense-core = { version = "0.1.0", path = "crates/lingsense-core" }
-lingsense-llm = { version = "0.1.0", path = "crates/lingsense-llm" }
-lingsense-mq = { version = "0.1.0", path = "crates/lingsense-mq" }
-lingsense-rhai = { version = "0.1.0", path = "crates/lingsense-rhai" }
-lingsense-schedule = { version = "0.1.0", path = "crates/lingsense-schedule" }
-lingsense-store = { version = "0.1.0", path = "crates/lingsense-store" }
-lingsense-tool = { version = "0.1.0", path = "crates/lingsense-tool" }
+lingsense-api = { version = "0.2.0", path = "crates/lingsense-api" }
+lingsense-auth = { version = "0.2.0", path = "crates/lingsense-auth" }
+lingsense-core = { version = "0.2.0", path = "crates/lingsense-core" }
+lingsense-llm = { version = "0.2.0", path = "crates/lingsense-llm" }
+lingsense-mq = { version = "0.2.0", path = "crates/lingsense-mq" }
+lingsense-rhai = { version = "0.2.0", path = "crates/lingsense-rhai" }
+lingsense-schedule = { version = "0.2.0", path = "crates/lingsense-schedule" }
+lingsense-store = { version = "0.2.0", path = "crates/lingsense-store" }
+lingsense-tool = { version = "0.2.0", path = "crates/lingsense-tool" }
 
 # 运行时与 Web 框架。
 # ws feature 仅供实时网关使用；其他模块不得直接依赖 tungstenite（ADR 0007）。
