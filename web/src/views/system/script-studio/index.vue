@@ -64,6 +64,13 @@ const filteredScripts = computed(() => {
 const entryOptions = computed(() =>
   (selectedScript.value?.entries ?? []).map(entry => ({ label: entry, value: entry })),
 )
+/** 仅开放 frontend 通道的业务脚本才能生成页面并发布为功能页；api 专用脚本自动登记为工具。 */
+const publishDisabledReason = computed(() => {
+  const script = selectedScript.value
+  if (!script || (script.exposure ?? []).includes('frontend'))
+    return ''
+  return t('system.studio.publishDisabledNotFrontend')
+})
 
 /* ---------- 脚本文件 ---------- */
 interface ScriptFileDraft {
@@ -435,10 +442,11 @@ async function executeRun() {
     return
   runLoading.value = true
   runError.value = ''
+  const channel = (script.exposure ?? []).includes('frontend') ? 'frontend' : 'api'
   try {
     const { isSuccess, data, message } = await invokeScript(script.id, {
       entry: runEntry.value,
-      channel: 'frontend',
+      channel,
       args,
     }, { encrypt: script.requireEncryption })
     if (!isSuccess || !data) {
@@ -463,6 +471,11 @@ async function loadPreview() {
   const script = selectedScript.value
   if (!script) {
     previewSchema.value = null
+    return
+  }
+  if (!(script.exposure ?? []).includes('frontend')) {
+    previewSchema.value = null
+    previewError.value = t('system.studio.publishDisabledNotFrontend')
     return
   }
   previewLoading.value = true
@@ -569,6 +582,10 @@ async function openPublish(page: ScriptPageRecord | null = null) {
   const script = selectedScript.value
   if (!script)
     return
+  if (publishDisabledReason.value) {
+    window.$message?.warning(publishDisabledReason.value)
+    return
+  }
   await loadPublishOptions()
   editingPage.value = page
   if (page) {
@@ -880,15 +897,20 @@ function logTagType(level: ScriptLog['level']) {
         >
           {{ t('system.studio.reload') }}
         </NButton>
-        <NButton
-          v-permission="'sys_package_publish'"
-          size="small"
-          type="primary"
-          :disabled="!selectedScript"
-          @click="openPublish()"
-        >
-          {{ t('system.studio.publish') }}
-        </NButton>
+        <n-tooltip :disabled="!publishDisabledReason">
+          <template #trigger>
+            <NButton
+              v-permission="'sys_package_publish'"
+              size="small"
+              type="primary"
+              :disabled="!selectedScript || Boolean(publishDisabledReason)"
+              @click="openPublish()"
+            >
+              {{ t('system.studio.publish') }}
+            </NButton>
+          </template>
+          {{ publishDisabledReason }}
+        </n-tooltip>
       </div>
     </header>
 
@@ -1172,9 +1194,20 @@ function logTagType(level: ScriptLog['level']) {
             <n-tab-pane name="published" :tab="t('system.studio.tabs.published')">
               <div class="published-head">
                 <span class="panel-title">{{ t('system.studio.published.title') }}</span>
-                <NButton v-permission="'sys_package_publish'" size="small" type="primary" @click="openPublish()">
-                  {{ t('system.studio.publish') }}
-                </NButton>
+                <n-tooltip :disabled="!publishDisabledReason">
+                  <template #trigger>
+                    <NButton
+                      v-permission="'sys_package_publish'"
+                      size="small"
+                      type="primary"
+                      :disabled="Boolean(publishDisabledReason)"
+                      @click="openPublish()"
+                    >
+                      {{ t('system.studio.publish') }}
+                    </NButton>
+                  </template>
+                  {{ publishDisabledReason }}
+                </n-tooltip>
               </div>
               <n-data-table
                 :bordered="false"

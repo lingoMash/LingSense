@@ -309,7 +309,14 @@ pub(crate) async fn run_schema_entry(
             InvocationChannel::Frontend,
             Some(caller),
         )
-        .await?;
+        .await
+        .map_err(|error| match error {
+            // 未开放 frontend 通道属于脚本/入口不适用页面，不是调用者缺少权限。
+            ScriptError::NotExposed { .. } => SchemaRunError::Invalid(format!(
+                "script `{script_id}` is not exposed to the frontend channel"
+            )),
+            other => SchemaRunError::Script(other),
+        })?;
     validate_schema_result(runtime, script_id, &invocation.result)
         .map_err(SchemaRunError::Invalid)?;
     Ok(SchemaRun {
@@ -526,8 +533,8 @@ pub(crate) async fn invoke_script_tool(
     request_body = SchemaPreviewRequest,
     responses(
         (status = 200, description = "生成成功", body = SchemaPreviewResponse),
-        (status = 400, description = "入口或 Schema 非法"),
-        (status = 403, description = "无权限或未开放 frontend 通道"),
+        (status = 400, description = "入口、Schema 非法或脚本未开放 frontend 通道"),
+        (status = 403, description = "无权限"),
         (status = 404, description = "脚本不存在")
     )
 )]
@@ -1054,6 +1061,32 @@ mod tests {
         let details = mapped.0.details.expect("details");
         assert_eq!(details["field"], json!("schema"));
         assert_eq!(details["reason"], json!("unknown node"));
+    }
+
+    #[tokio::test]
+    async fn schema_entry_rejects_script_not_exposed_to_frontend() {
+        let (dir, runtime) = tool_runtime();
+        let caller = ScriptCaller {
+            user_id: None,
+            dept_id: None,
+            data_scope: ScriptDataScope::default(),
+            permissions: Vec::new(),
+        };
+        let request_id = RequestId("req-schema".to_owned());
+        let result = run_schema_entry(&runtime, "exposed_tool", "run", json!({}), caller).await;
+        let error = match result {
+            Ok(_) => panic!("仅 api 通道的脚本不能生成页面 Schema"),
+            Err(error) => schema_error(&request_id, Locale::ZhCn, error),
+        };
+        assert_eq!(error.0.error_code, ErrorCode::InvalidArguments);
+        let details = error.0.details.expect("details");
+        assert_eq!(details["field"], json!("schema"));
+        assert_eq!(
+            details["reason"],
+            json!("script `exposed_tool` is not exposed to the frontend channel")
+        );
+        drop(runtime);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn principal_with(tools: &[ToolCode], is_super_admin: bool) -> Principal {
