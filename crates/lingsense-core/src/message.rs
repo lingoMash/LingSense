@@ -53,6 +53,44 @@ impl MessageLevel {
     }
 }
 
+/// 统一发送入口的消息类别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SendKind {
+    /// 站内通知。
+    Notification,
+    /// 站内消息。
+    Message,
+    /// 站内待办。
+    Todo,
+}
+
+impl SendKind {
+    /// 接口与审计使用的稳定字面值。
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Notification => "notification",
+            Self::Message => "message",
+            Self::Todo => "todo",
+        }
+    }
+
+    /// 解析类别字面值；仅接受当前支持的三类。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "notification" => Some(Self::Notification),
+            "message" => Some(Self::Message),
+            "todo" => Some(Self::Todo),
+            _ => None,
+        }
+    }
+}
+
+/// 解析统一发送类别；去除首尾空白后只接受已支持的类别。
+pub fn normalize_kind(raw: &str) -> Result<SendKind, MessageValidationError> {
+    SendKind::parse(raw.trim()).ok_or(MessageValidationError::InvalidKind)
+}
+
 /// 收件人入参（未解析）：全员或用户 ID 字符串数组。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecipientInput {
@@ -167,6 +205,9 @@ pub enum MessageValidationError {
     /// 级别不在枚举内。
     #[error("message level must be one of: info, success, warning, error")]
     InvalidLevel,
+    /// 消息类别不在支持的枚举内。
+    #[error("message kind must be one of: notification, message, todo")]
+    InvalidKind,
     /// 收件人列表为空。
     #[error("recipients must contain at least one user id")]
     RecipientsEmpty,
@@ -345,6 +386,32 @@ mod tests {
                 "用例：{raw:?}"
             );
         }
+    }
+
+    #[test]
+    fn parses_supported_send_kinds() {
+        let cases = [
+            ("notification", SendKind::Notification),
+            ("message", SendKind::Message),
+            (" message ", SendKind::Message),
+            ("todo", SendKind::Todo),
+            (" todo ", SendKind::Todo),
+        ];
+        for (raw, expected) in cases {
+            assert_eq!(normalize_kind(raw), Ok(expected), "用例：{raw}");
+            assert_eq!(expected.as_str(), raw.trim());
+        }
+        for raw in ["", "notice", "NOTIFICATION", "bogus"] {
+            assert_eq!(
+                normalize_kind(raw),
+                Err(MessageValidationError::InvalidKind),
+                "用例：{raw}"
+            );
+        }
+        let encoded = serde_json::to_string(&SendKind::Notification).expect("序列化失败");
+        assert_eq!(encoded, "\"notification\"");
+        let encoded = serde_json::to_string(&SendKind::Todo).expect("序列化失败");
+        assert_eq!(encoded, "\"todo\"");
     }
 
     #[test]

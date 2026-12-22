@@ -14,6 +14,13 @@ vi.mock('@/service', () => ({
   fetchMessageUnreadCount: vi.fn(),
   markMessageRead: vi.fn(),
   markAllMessagesRead: vi.fn(),
+  fetchNotifications: vi.fn(),
+  fetchNotificationUnreadCount: vi.fn(),
+  markNotificationRead: vi.fn(),
+  markAllNotificationsRead: vi.fn(),
+  fetchTodos: vi.fn(),
+  fetchTodoOpenCount: vi.fn(),
+  completeTodo: vi.fn(),
 }))
 
 function record(id: string, overrides: Partial<MessageRecord> = {}): MessageRecord {

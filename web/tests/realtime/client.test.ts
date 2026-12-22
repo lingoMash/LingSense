@@ -479,6 +479,40 @@ describe('shared realtime client', () => {
     expect(env.sockets).toHaveLength(4)
   })
 
+  it('auto-subscribes ensured topics after connect and restores them on reconnect', async () => {
+    const env = createClientEnv({ tabId: 'tab-a' })
+    const store = new RealtimeCursorStore(env.storage, NAMESPACE)
+    env.client.start('user-1')
+    env.client.ensureSubscription('sys.user')
+    await flushMicrotasks()
+    env.sockets[0].open()
+
+    const firstFrame = env.sockets[0].sentFrames()[0]
+    expect(firstFrame).toMatchObject({ v: 1, type: 'subscribe', topic: 'sys.user' })
+    expect(firstFrame.cursor).toBeUndefined()
+    env.sockets[0].receive(subscribeReply(firstFrame.id as string, 'c1'))
+    await flushMicrotasks()
+    expect(store.get('user-1', 'sys.user')?.cursor).toBe('c1')
+
+    // 重复登记保持原有订阅与游标，不重复发送。
+    env.client.ensureSubscription('sys.user')
+    expect(env.sockets[0].sentFrames()).toHaveLength(1)
+
+    // 断线重连后按持久化游标自动恢复订阅，无需再次显式登记。
+    env.sockets[0].serverClose(4004)
+    await env.timers.advance(1000)
+    await flushMicrotasks()
+    env.sockets[1].open()
+    const restoreFrame = env.sockets[1].sentFrames()[0]
+    expect(restoreFrame).toMatchObject({ v: 1, type: 'subscribe', topic: 'sys.user', cursor: 'c1' })
+    env.sockets[1].receive(subscribeReply(restoreFrame.id as string, 'c1'))
+    await flushMicrotasks()
+
+    // 连接已打开时登记新主题会立即发送订阅帧。
+    env.client.ensureSubscription('script:s1:*')
+    expect(env.sockets[1].sentFrames().at(-1)).toMatchObject({ v: 1, type: 'subscribe', topic: 'script:s1:*' })
+  })
+
   it('emits resync when restored subscription window expired and broadcasts to followers', async () => {
     const storage = new MemoryStorage()
     const timers = new FakeTimers()

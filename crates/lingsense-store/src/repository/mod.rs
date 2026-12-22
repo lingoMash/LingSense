@@ -14,12 +14,15 @@ mod menu;
 mod message;
 mod model;
 mod model_connection;
+mod notification;
 mod param;
 mod position;
+mod recipients;
 mod role;
 mod schedule;
 mod scheduler_lease;
 mod script_page;
+mod todo;
 mod tool;
 mod usage;
 mod user;
@@ -45,8 +48,13 @@ pub use model_connection::{
     SysModelConnection, SysModelConnectionInput, SysModelConnectionRepository,
     SysModelConnectionTarget, mask_api_key,
 };
+pub use notification::{
+    SysNotification, SysNotificationReadResult, SysNotificationRepository,
+    SysNotificationSendResult,
+};
 pub use param::{SysParameter, SysParameterInput, SysParameterRepository};
 pub use position::{SysPosition, SysPositionInput, SysPositionRepository};
+pub use recipients::{SendAuditMeta, SysRecipientOption};
 pub use role::{
     RoleQueryScope, RoleVisibilityFilter, SysRole, SysRoleDetail, SysRoleGrant, SysRoleInput,
     SysRoleRef, SysRoleRepository,
@@ -66,6 +74,7 @@ pub use script_page::{
     SysScriptPageBinding, SysScriptPageCreate, SysScriptPageDetail, SysScriptPagePermission,
     SysScriptPageRepository, SysScriptPageUpdate,
 };
+pub use todo::{SysTodo, SysTodoCompleteResult, SysTodoRepository, SysTodoSendResult};
 pub use tool::{
     SysTool, SysToolGroupStat, SysToolInput, SysToolReconcile, SysToolRepository,
     TOOL_SOURCE_BUILTIN, TOOL_SOURCE_MANUAL, TOOL_SOURCE_SCRIPT, TOOL_STATUS_ACTIVE,

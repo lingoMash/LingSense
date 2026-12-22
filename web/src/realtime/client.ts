@@ -314,6 +314,25 @@ export class RealtimeClient {
     return completion.then(toSubscribeResult)
   }
 
+  /**
+   * 登记需要持续保持的主题订阅。
+   *
+   * 主题尚未在本地订阅表中时以空游标登记（表示从当前末尾开始），连接建立、重连或
+   * 选主切换后由恢复流程自动发送 subscribe；已登记的订阅保持原有游标不变。
+   */
+  ensureSubscription(topic: string): void {
+    if (!this.sessionActive || !this.userId || !isValidRealtimeTopic(topic))
+      return
+    if (this.cursorStore.get(this.userId, topic))
+      return
+    this.cursorStore.set(this.userId, topic, null)
+    if (this.leader && this.socketOpen) {
+      const id = this.nextRequestId()
+      void this.registerPending(id, 'restore', topic)
+      this.sendRawFrame(encodeSubscribeFrame(id, topic, null))
+    }
+  }
+
   /** 取消订阅主题并移除本地订阅状态。 */
   unsubscribe(topic: string): Promise<RealtimeRequestResult> {
     if (!this.sessionActive || !this.userId)

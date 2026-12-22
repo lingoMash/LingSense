@@ -21,7 +21,8 @@ use lingsense_core::message::{
 use lingsense_core::page::PageParams;
 use lingsense_core::time::to_millis;
 use lingsense_store::{
-    Database, StoreError, SysMessage, SysMessageReadResult, SysMessageRepository, WorkspaceScope,
+    Database, SendAuditMeta, StoreError, SysMessage, SysMessageReadResult, SysMessageRepository,
+    WorkspaceScope,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -62,7 +63,7 @@ pub enum MessageServiceError {
 
 impl MessageServiceError {
     /// 把存储层错误映射为服务错误；收件人校验类错误保留可读说明。
-    fn from_store(error: StoreError) -> Self {
+    pub(crate) fn from_store(error: StoreError) -> Self {
         match error {
             StoreError::Invalid(message) => Self::Invalid(message),
             other => Self::Storage(other.to_string()),
@@ -194,10 +195,33 @@ impl MessageService {
             recipients: normalize_recipients(recipients)
                 .map_err(|error| MessageServiceError::Invalid(error.to_string()))?,
         };
+        self.deliver(workspace_id, sender_id, &input, None).await
+    }
+
+    /// 使用已校验入参发送消息并写发送审计；统一发送入口与脚本入口共用同一投递与推送逻辑。
+    pub async fn send_with_audit(
+        &self,
+        workspace_id: SnowflakeId,
+        sender_id: Option<SnowflakeId>,
+        input: &SendMessageInput,
+        audit: &SendAuditMeta,
+    ) -> Result<SendMessageResult, MessageServiceError> {
+        self.deliver(workspace_id, sender_id, input, Some(audit))
+            .await
+    }
+
+    /// 事务内解析收件人并落库，提交后按收件人逐条推送 `message.created`。
+    async fn deliver(
+        &self,
+        workspace_id: SnowflakeId,
+        sender_id: Option<SnowflakeId>,
+        input: &SendMessageInput,
+        audit: Option<&SendAuditMeta>,
+    ) -> Result<SendMessageResult, MessageServiceError> {
         let scope = WorkspaceScope::new(workspace_id);
         let repository = SysMessageRepository::new(&self.database, &scope);
         let outcome = repository
-            .send(sender_id, &input)
+            .send_with_audit(sender_id, input, audit)
             .await
             .map_err(MessageServiceError::from_store)?;
         // 事务已提交：按解析后的收件人逐条推送 message.created；推送失败不影响发送结果。
@@ -517,7 +541,7 @@ pub async fn read_all(
 }
 
 /// 当前登录用户 ID；个人消息接口仅面向人类用户。
-fn current_user_id(
+pub(crate) fn current_user_id(
     request_id: &RequestId,
     locale: Locale,
     principal: &Principal,
@@ -545,7 +569,7 @@ fn unread_only_filter(
 }
 
 /// 消息服务错误映射为统一错误信封。
-fn map_service_error(
+pub(crate) fn map_service_error(
     request_id: &RequestId,
     locale: Locale,
     error: MessageServiceError,

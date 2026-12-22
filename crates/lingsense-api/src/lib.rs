@@ -9,6 +9,7 @@ pub mod envelope;
 pub mod error;
 pub mod file;
 pub mod health;
+pub mod inbox;
 pub mod infra;
 pub mod locale;
 pub mod log;
@@ -17,6 +18,7 @@ pub mod metrics;
 pub mod model;
 pub mod model_probe;
 pub mod model_seed;
+pub mod notification;
 pub mod online;
 pub mod openapi;
 pub mod query;
@@ -33,6 +35,7 @@ pub mod script_scaffold;
 pub mod scripts;
 pub mod system;
 pub mod test_cases;
+pub mod todo;
 pub mod tool_builtin;
 pub mod tools;
 pub mod ui;
@@ -103,6 +106,12 @@ pub struct AppState {
     pub realtime: Arc<realtime::RealtimeGateway>,
     /// 站内消息服务：发送落库与个人查询/已读。
     pub messages: Arc<message::MessageService>,
+    /// 站内通知服务：通知落库与个人查询/已读。
+    pub notifications: Arc<notification::NotificationService>,
+    /// 站内待办服务：待办落库与个人查询/完成。
+    pub todos: Arc<todo::TodoService>,
+    /// 统一站内发送服务：按类别路由到通知 / 消息 / 待办服务。
+    pub inbox: Arc<inbox::UnifiedSendService>,
     /// 定时任务运行时：租约选主、到期扫描、派发、run worker 与回收循环。
     pub schedule: Arc<schedule_runtime::ScheduleRuntime>,
     /// 内置定时任务处理器注册表。
@@ -123,6 +132,18 @@ pub fn router(state: AppState) -> Router {
         auth: state.auth.clone(),
         service: state.messages.clone(),
     };
+    let notification_state = notification::NotificationState {
+        auth: state.auth.clone(),
+        service: state.notifications.clone(),
+    };
+    let todo_state = todo::TodoState {
+        auth: state.auth.clone(),
+        service: state.todos.clone(),
+    };
+    let inbox_state = inbox::InboxState {
+        auth: state.auth.clone(),
+        service: state.inbox.clone(),
+    };
     // multipart 边界与字段头需要少量额外空间；超限由上传流与提取器统一返回 413。
     let upload_limit = usize::try_from(state.max_upload_bytes)
         .unwrap_or(usize::MAX)
@@ -141,6 +162,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/ui/dicts/{code}", get(ui::dict_items))
         .merge(realtime::router().with_state(state.realtime.clone()))
         .merge(message::router().with_state(message_state))
+        .merge(inbox::router().with_state(inbox_state))
+        .merge(notification::router().with_state(notification_state))
+        .merge(todo::router().with_state(todo_state))
         .merge(system::router())
         .merge(model::router())
         .merge(schedule::router())

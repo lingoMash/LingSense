@@ -3,14 +3,13 @@
 //! 所有查询都以构造时的 [`WorkspaceScope`] 为边界；个人查询额外限定
 //! `recipient_id`，他人或不存在记录按不存在处理。
 
-use std::collections::{HashMap, HashSet};
-
 use chrono::{DateTime, Utc};
 use lingsense_core::id::SnowflakeId;
-use lingsense_core::message::{MessageRecipients, SendMessageInput};
+use lingsense_core::message::SendMessageInput;
 use lingsense_core::page::PageParams;
 
 use super::Repository;
+use super::recipients::{SendAuditMeta, SysRecipientOption, insert_send_audit, resolve_recipients};
 use crate::db::Database;
 use crate::error::StoreError;
 use crate::scope::WorkspaceScope;
@@ -82,14 +81,22 @@ impl<'a> SysMessageRepository<'a> {
         sender_id: Option<SnowflakeId>,
         input: &SendMessageInput,
     ) -> Result<SysMessageSendResult, StoreError> {
+        self.send_with_audit(sender_id, input, None).await
+    }
+
+    /// 在同一事务内解析收件人、批量写入消息并按需写发送审计。
+    ///
+    /// 收件人解析与校验口径与通知发送共用；传入审计元数据时审计事件与消息同事务提交，
+    /// 任一校验或写入失败回滚事务，不留下部分记录或成功审计。
+    pub async fn send_with_audit(
+        &self,
+        sender_id: Option<SnowflakeId>,
+        input: &SendMessageInput,
+        audit: Option<&SendAuditMeta>,
+    ) -> Result<SysMessageSendResult, StoreError> {
         let workspace_id = self.inner.scope().workspace_id();
         let mut tx = self.inner.pool().begin().await?;
-        let recipients = match &input.recipients {
-            MessageRecipients::All => resolve_all_recipients(&mut tx, workspace_id).await?,
-            MessageRecipients::Users(ids) => {
-                resolve_user_recipients(&mut tx, workspace_id, ids).await?
-            }
-        };
+        let recipients = resolve_recipients(&mut tx, workspace_id, &input.recipients).await?;
         let mut message_ids = Vec::with_capacity(recipients.len());
         for recipient_id in &recipients {
             let id = self.inner.ids().next_id();
@@ -111,11 +118,48 @@ impl<'a> SysMessageRepository<'a> {
             .map_err(StoreError::from_sqlx)?;
             message_ids.push(id);
         }
+        if let Some(meta) = audit {
+            let audit_id = self.inner.ids().next_id();
+            insert_send_audit(
+                &mut tx,
+                workspace_id,
+                audit_id,
+                meta,
+                &input.recipients,
+                recipients.len(),
+            )
+            .await?;
+        }
         tx.commit().await?;
         Ok(SysMessageSendResult {
             recipients,
             message_ids,
         })
+    }
+
+    /// 查询当前工作区启用成员的精简选项，按用户 ID 升序。
+    ///
+    /// 仅返回账号启用的成员，停用用户与跨工作区用户不出现。
+    pub async fn list_active_recipients(&self) -> Result<Vec<SysRecipientOption>, StoreError> {
+        let rows = sqlx::query_as::<_, (i64, String, String)>(
+            "SELECT user_account.id, user_account.username, user_account.nickname
+             FROM sys_memberships AS membership
+             JOIN sys_users AS user_account ON user_account.id = membership.user_id
+             WHERE membership.workspace_id = $1
+               AND user_account.status = 'active'
+             ORDER BY user_account.id ASC",
+        )
+        .bind(self.inner.scope().workspace_id().as_i64())
+        .fetch_all(self.inner.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, username, nickname)| SysRecipientOption {
+                id: SnowflakeId::from(id),
+                username,
+                nickname,
+            })
+            .collect())
     }
 
     /// 分页查询指定收件人的消息：按创建时间倒序、同时间按 ID 倒序。
@@ -219,86 +263,6 @@ impl<'a> SysMessageRepository<'a> {
         .await?;
         Ok(result.rows_affected())
     }
-}
-
-/// 全体启用成员快照：工作区成员且账号启用，按用户 ID 升序。
-async fn resolve_all_recipients(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    workspace_id: SnowflakeId,
-) -> Result<Vec<SnowflakeId>, StoreError> {
-    let rows = sqlx::query_scalar::<_, i64>(
-        "SELECT user_account.id
-         FROM sys_memberships AS membership
-         JOIN sys_users AS user_account ON user_account.id = membership.user_id
-         WHERE membership.workspace_id = $1
-           AND user_account.status = 'active'
-         ORDER BY user_account.id ASC",
-    )
-    .bind(workspace_id.as_i64())
-    .fetch_all(&mut **tx)
-    .await?;
-    if rows.is_empty() {
-        return Err(StoreError::Invalid(
-            "workspace has no active recipients".to_owned(),
-        ));
-    }
-    Ok(rows.into_iter().map(SnowflakeId::from).collect())
-}
-
-/// 指定用户校验：去重保留首次顺序，逐个要求存在、属于当前工作区且处于启用状态。
-async fn resolve_user_recipients(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    workspace_id: SnowflakeId,
-    requested: &[SnowflakeId],
-) -> Result<Vec<SnowflakeId>, StoreError> {
-    if requested.is_empty() {
-        return Err(StoreError::Invalid(
-            "recipients must contain at least one user id".to_owned(),
-        ));
-    }
-    let mut seen = HashSet::with_capacity(requested.len());
-    let mut ordered = Vec::with_capacity(requested.len());
-    for id in requested {
-        if seen.insert(*id) {
-            ordered.push(*id);
-        }
-    }
-    let raw_ids: Vec<i64> = ordered.iter().map(|id| id.as_i64()).collect();
-    let rows = sqlx::query_as::<_, (i64, String, bool)>(
-        "SELECT user_account.id,
-                user_account.status,
-                (membership.user_id IS NOT NULL) AS is_member
-         FROM sys_users AS user_account
-         LEFT JOIN sys_memberships AS membership
-           ON membership.user_id = user_account.id AND membership.workspace_id = $1
-         WHERE user_account.id = ANY($2)",
-    )
-    .bind(workspace_id.as_i64())
-    .bind(&raw_ids)
-    .fetch_all(&mut **tx)
-    .await?;
-    let mut accounts: HashMap<i64, (String, bool)> = HashMap::with_capacity(rows.len());
-    for (id, status, is_member) in rows {
-        accounts.insert(id, (status, is_member));
-    }
-    let mut recipients = Vec::with_capacity(ordered.len());
-    for id in ordered {
-        let Some((status, is_member)) = accounts.get(&id.as_i64()) else {
-            return Err(StoreError::Invalid(format!(
-                "recipient {id} does not exist"
-            )));
-        };
-        if !*is_member {
-            return Err(StoreError::Invalid(format!(
-                "recipient {id} is not a member of this workspace"
-            )));
-        }
-        if status != "active" {
-            return Err(StoreError::Invalid(format!("recipient {id} is disabled")));
-        }
-        recipients.push(id);
-    }
-    Ok(recipients)
 }
 
 /// `sys_messages` 行映射。

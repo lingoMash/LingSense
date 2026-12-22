@@ -13,14 +13,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
-use axum::http::header::{AUTHORIZATION, HOST, ORIGIN};
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use axum::http::{Request, StatusCode};
 use axum::middleware;
 use http_body_util::BodyExt;
 use lingsense_api::crypto::{CryptoContext, LayerState};
 use lingsense_api::envelope;
+use lingsense_api::inbox::{InboxState, UnifiedSendService};
 use lingsense_api::message::{
     MessageService, MessageState, RealtimeMessageNotifier, ScriptMessageSender,
+};
+use lingsense_api::notification::{
+    NotificationService, NotificationState, RealtimeNotificationNotifier,
 };
 use lingsense_api::realtime::backend::{BackendError, EventBackend, UserEventMessage};
 use lingsense_api::realtime::protocol::{EventSignal, parse_cursor};
@@ -31,6 +35,7 @@ use lingsense_api::realtime::{
 };
 use lingsense_api::request_id;
 use lingsense_api::request_log;
+use lingsense_api::todo::{RealtimeTodoNotifier, TodoService, TodoState};
 use lingsense_api::whitelist::{self, Gate, UrlWhitelist};
 use lingsense_auth::{
     AuthError, AuthService, ChangePasswordRequest, ClientInfo, Credential, KickOutRequest,
@@ -2083,11 +2088,14 @@ impl EventBackend for FlakyBackend {
     }
 }
 
-/// 实时 + 个人消息路由组合：覆盖真实 WebSocket 与个人消息 REST 链路。
+/// 实时 + 个人消息 + 统一发送 + 通知 + 待办路由组合：覆盖真实 WebSocket 与 REST 链路。
 fn full_router_with_messages(
     gateway: Arc<RealtimeGateway>,
     auth: Arc<dyn AuthService>,
     messages: Arc<MessageService>,
+    notifications: Arc<NotificationService>,
+    todos: Arc<TodoService>,
+    inbox: Arc<UnifiedSendService>,
 ) -> Router {
     let gate = Gate::new(
         Arc::new(UrlWhitelist::new(["/api/v1/auth/login"])),
@@ -2105,9 +2113,24 @@ fn full_router_with_messages(
         auth: auth.clone(),
         service: messages,
     };
+    let notification_state = NotificationState {
+        auth: auth.clone(),
+        service: notifications,
+    };
+    let todo_state = TodoState {
+        auth: auth.clone(),
+        service: todos,
+    };
+    let inbox_state = InboxState {
+        auth: auth.clone(),
+        service: inbox,
+    };
     Router::new()
         .merge(realtime::router().with_state(gateway))
         .merge(lingsense_api::message::router().with_state(message_state))
+        .merge(lingsense_api::inbox::router().with_state(inbox_state))
+        .merge(lingsense_api::notification::router().with_state(notification_state))
+        .merge(lingsense_api::todo::router().with_state(todo_state))
         .layer(middleware::from_fn(envelope::layer))
         .layer(middleware::from_fn_with_state(gate, whitelist::layer))
         .layer(middleware::from_fn(request_log::layer))
@@ -2131,6 +2154,46 @@ async fn request_json(
     let response = router
         .clone()
         .oneshot(builder.body(Body::empty()).expect("构造请求"))
+        .await
+        .expect("路由执行失败");
+    let status = response.status();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("读取响应体")
+        .to_bytes();
+    let json = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
+    (status, json)
+}
+
+async fn request_json_body(
+    router: &Router,
+    method: &str,
+    uri: &str,
+    token: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(CONTENT_TYPE, "application/json");
+    if let Some(token) = token {
+        builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let response = router
+        .clone()
+        .oneshot(
+            builder
+                .body(Body::from(
+                    serde_json::to_vec(&body).expect("序列化请求体失败"),
+                ))
+                .expect("构造请求"),
+        )
         .await
         .expect("路由执行失败");
     let status = response.status();
@@ -2340,7 +2403,22 @@ async fn real_message_send_script_pushes_message_created_and_serves_personal_api
         MessageService::new(database.clone())
             .with_notifier(Arc::new(RealtimeMessageNotifier::new(gateway.clone()))),
     );
-    let router = full_router_with_messages(gateway.clone(), auth.clone(), messages.clone());
+    let notifications = Arc::new(NotificationService::new(database.clone()));
+    let todos = Arc::new(TodoService::new(database.clone()));
+    let inbox = Arc::new(UnifiedSendService::from_services(
+        database.clone(),
+        Arc::clone(&messages),
+        Arc::clone(&notifications),
+        Arc::clone(&todos),
+    ));
+    let router = full_router_with_messages(
+        gateway.clone(),
+        auth.clone(),
+        messages.clone(),
+        notifications,
+        todos,
+        inbox,
+    );
     let addr = spawn_server(router.clone()).await;
 
     // 装载真实 scripts/message_send 包，调用者来自真实登录的超级管理员主体。
@@ -2805,6 +2883,1302 @@ async fn real_message_send_script_pushes_message_created_and_serves_personal_api
         .execute(&mut connection)
         .await
         .expect("清理测试消息失败");
+    sqlx::query("DELETE FROM sys_login_logs WHERE user_id = ANY($1)")
+        .bind(&raw_user_ids)
+        .execute(&mut connection)
+        .await
+        .expect("清理登录日志失败");
+    sqlx::query("DELETE FROM sys_memberships WHERE user_id = ANY($1)")
+        .bind(&raw_user_ids)
+        .execute(&mut connection)
+        .await
+        .expect("清理成员归属失败");
+    sqlx::query("DELETE FROM sys_workspaces WHERE id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试工作区失败");
+    sqlx::query("DELETE FROM sys_users WHERE id = ANY($1)")
+        .bind(&raw_user_ids)
+        .execute(&mut connection)
+        .await
+        .expect("清理测试用户失败");
+}
+
+async fn count_workspace_notifications(
+    connection: &mut sqlx::PgConnection,
+    workspace_id: SnowflakeId,
+) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM sys_notifications WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .fetch_one(connection)
+        .await
+        .expect("统计通知数量失败")
+}
+
+async fn count_send_audits(connection: &mut sqlx::PgConnection, workspace_id: SnowflakeId) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM sys_audit_logs
+         WHERE workspace_id = $1 AND action = 'system.message.send'",
+    )
+    .bind(workspace_id.as_i64())
+    .fetch_one(connection)
+    .await
+    .expect("统计发送审计数量失败")
+}
+
+async fn count_workspace_todos(
+    connection: &mut sqlx::PgConnection,
+    workspace_id: SnowflakeId,
+) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM sys_todos WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .fetch_one(connection)
+        .await
+        .expect("统计待办数量失败")
+}
+
+/// 统一发送与站内通知端到端集成测试，默认忽略：
+/// `DATABASE_URL=postgres://lemon:lemon@wslpc:5432/lingsense REDIS_URL=... NATS_URL=... \
+///  cargo test -p lingsense-api --test realtime real_unified_send -- --ignored`
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL、Redis 与 NATS"]
+async fn real_unified_send_pushes_notify_created_and_serves_notification_api() {
+    let database_url = env_or(
+        "DATABASE_URL",
+        "postgres://lemon:lemon@localhost:5432/lingsense",
+    );
+    let redis_url = env_or("REDIS_URL", "redis://:123123@localhost:6379");
+    let nats_url = env_or("NATS_URL", "nats://lemon:lemon@localhost:4222");
+    let database = lingsense_store::Database::connect(&database_url, 8, ids())
+        .await
+        .expect("连接 PostgreSQL 失败");
+    database.migrate().await.expect("数据库迁移失败");
+    let mut connection = sqlx::PgConnection::connect(&database_url)
+        .await
+        .expect("直连 PostgreSQL 失败");
+    let redis = lingsense_store::RedisOps::connect(&redis_url)
+        .await
+        .expect("连接 Redis 失败");
+    let nats = lingsense_mq::Nats::connect(&nats_url, "LINGSENSE_RUNS")
+        .await
+        .expect("连接 NATS 失败");
+
+    let sessions = Arc::new(lingsense_auth::RedisSessionStore::new(redis.clone()));
+    let settings = lingsense_auth::AuthSettings {
+        session_ttl_seconds: 3_600,
+        remember_ttl_seconds: 3_600,
+        login_max_failures: 100,
+        login_failure_window_seconds: 60,
+    };
+    let auth: Arc<dyn AuthService> = Arc::new(lingsense_auth::DefaultAuthService::new(
+        database.clone(),
+        sessions,
+        settings,
+    ));
+
+    // 独立测试工作区：隔离全员发送的收件人快照与审计记录。
+    let workspace_id = ids().next_id();
+    sqlx::query("INSERT INTO sys_workspaces (id, name) VALUES ($1, 'notify-e2e-test')")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("创建测试工作区失败");
+    let sender_id = ids().next_id();
+    let alice_id = ids().next_id();
+    let bob_id = ids().next_id();
+    let offline_id = ids().next_id();
+    let disabled_id = ids().next_id();
+    let outsider_id = ids().next_id();
+    let password = "Notify#12345";
+    let password_hash = lingsense_auth::hash_password(password).expect("哈希密码失败");
+    let user_specs = [
+        (sender_id, "active", true, true),
+        (alice_id, "active", true, false),
+        (bob_id, "active", true, false),
+        (offline_id, "active", true, false),
+        (disabled_id, "disabled", true, false),
+        (outsider_id, "active", false, false),
+    ];
+    let mut user_ids = Vec::new();
+    for (user_id, status, in_test_workspace, super_admin) in user_specs {
+        sqlx::query(
+            "INSERT INTO sys_users (id, username, nickname, password_hash, status, is_super_admin)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(user_id.as_i64())
+        .bind(format!("notify_{}", user_id.as_i64()))
+        .bind("通知端到端测试用户")
+        .bind(&password_hash)
+        .bind(status)
+        .bind(super_admin)
+        .execute(&mut connection)
+        .await
+        .expect("创建测试用户失败");
+        let membership_workspace = if in_test_workspace {
+            workspace_id
+        } else {
+            lingsense_store::WorkspaceScope::bootstrap().workspace_id()
+        };
+        sqlx::query("INSERT INTO sys_memberships (workspace_id, user_id) VALUES ($1, $2)")
+            .bind(membership_workspace.as_i64())
+            .bind(user_id.as_i64())
+            .execute(&mut connection)
+            .await
+            .expect("创建测试成员归属失败");
+        user_ids.push(user_id);
+    }
+    let (sender_principal, sender_token) = login_in_workspace(
+        &auth,
+        &format!("notify_{}", sender_id.as_i64()),
+        password,
+        workspace_id,
+    )
+    .await;
+    let (alice_principal, alice_token) = login_in_workspace(
+        &auth,
+        &format!("notify_{}", alice_id.as_i64()),
+        password,
+        workspace_id,
+    )
+    .await;
+    let (bob_principal, bob_token) = login_in_workspace(
+        &auth,
+        &format!("notify_{}", bob_id.as_i64()),
+        password,
+        workspace_id,
+    )
+    .await;
+    let (offline_principal, offline_token) = login_in_workspace(
+        &auth,
+        &format!("notify_{}", offline_id.as_i64()),
+        password,
+        workspace_id,
+    )
+    .await;
+
+    // 真实实时网关 + 通知 / 消息服务（事务提交后推送对应信号）。
+    let redis_backend: Arc<dyn EventBackend> = Arc::new(
+        lingsense_api::realtime::backend::RedisNatsBackend::new(redis.clone(), nats.clone()),
+    );
+    let flaky_backend = Arc::new(FlakyBackend::new(redis_backend));
+    let gateway = Arc::new(RealtimeGateway::new(
+        auth.clone(),
+        ids(),
+        RealtimeOptions::default(),
+        Arc::new(lingsense_api::realtime::ticket::RedisTicketStore::new(
+            redis.clone(),
+        )),
+        flaky_backend.clone(),
+    ));
+    let fanout = realtime::spawn_fanout_listener(gateway.clone(), nats.clone())
+        .await
+        .expect("启动扇出监听失败");
+    let messages = Arc::new(
+        MessageService::new(database.clone())
+            .with_notifier(Arc::new(RealtimeMessageNotifier::new(gateway.clone()))),
+    );
+    let notifications = Arc::new(
+        NotificationService::new(database.clone())
+            .with_notifier(Arc::new(RealtimeNotificationNotifier::new(gateway.clone()))),
+    );
+    let todos = Arc::new(
+        TodoService::new(database.clone())
+            .with_notifier(Arc::new(RealtimeTodoNotifier::new(gateway.clone()))),
+    );
+    let inbox = Arc::new(UnifiedSendService::from_services(
+        database.clone(),
+        messages.clone(),
+        notifications.clone(),
+        todos.clone(),
+    ));
+    let router = full_router_with_messages(
+        gateway.clone(),
+        auth.clone(),
+        messages.clone(),
+        notifications.clone(),
+        todos.clone(),
+        inbox,
+    );
+    let addr = spawn_server(router.clone()).await;
+
+    // Alice 在线订阅个人主题；初始事件流为空。
+    let mut alice_ws = connect_client(addr, &router, &alice_token, None).await;
+    let reply = subscribe(&mut alice_ws, "alice-sub", "sys.user", None).await;
+    assert_eq!(reply["ok"], true);
+    assert!(reply["data"]["cursor"].is_null(), "新用户事件流应为空");
+
+    // 无发送权限的成员：统一发送与成员选择均返回 403，且带缺失权限码。
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&alice_token),
+        json!({
+            "kind": "notification",
+            "recipients": "all",
+            "title": "越权通知",
+            "content": "正文"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["error_code"], "forbidden");
+    assert_eq!(body["details"]["tool"], "sys_message_send");
+    let (status, body) = request_json(
+        &router,
+        "GET",
+        "/api/v1/messages/recipients",
+        Some(&alice_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["details"]["tool"], "sys_message_send");
+
+    // 启用成员选择：按用户 ID 升序，仅包含启用成员，不含停用与跨工作区用户。
+    let (status, body) = request_json(
+        &router,
+        "GET",
+        "/api/v1/messages/recipients",
+        Some(&sender_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let options = body["data"].as_array().expect("成员选项应为数组");
+    let option_ids: Vec<i64> = options
+        .iter()
+        .map(|option| {
+            option["id"]
+                .as_str()
+                .expect("成员 ID")
+                .parse::<i64>()
+                .expect("成员 ID 应为数字")
+        })
+        .collect();
+    let mut expected_active = vec![
+        sender_id.as_i64(),
+        alice_id.as_i64(),
+        bob_id.as_i64(),
+        offline_id.as_i64(),
+    ];
+    expected_active.sort();
+    assert_eq!(option_ids, expected_active);
+    assert!(
+        options.iter().all(|option| option["username"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty())
+            && option["nickname"].as_str().is_some()),
+        "成员选项应包含用户名与昵称"
+    );
+
+    // 全员发送通知：4 个启用且属于当前工作区的成员落库并各收到一条 notify.created。
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&sender_token),
+        json!({
+            "kind": "notification",
+            "recipients": "all",
+            "title": "全员通知",
+            "content": "全员通知正文"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["code"], 200);
+    assert_eq!(body["data"]["kind"], "notification");
+    assert_eq!(body["data"]["recipientCount"], 4);
+    let all_ids: Vec<String> = body["data"]["ids"]
+        .as_array()
+        .expect("通知 ID 数组")
+        .iter()
+        .map(|value| value.as_str().expect("通知 ID 字符串").to_owned())
+        .collect();
+    assert_eq!(all_ids.len(), 4);
+
+    let alice_frame = alice_ws
+        .recv_text(Duration::from_secs(3))
+        .await
+        .expect("alice 应收到 notify.created");
+    assert_eq!(alice_frame["type"], "event");
+    assert_eq!(alice_frame["topic"], "sys.user");
+    let alice_cursor_all = alice_frame["cursor"].as_str().expect("游标").to_owned();
+    assert!(parse_cursor(&alice_cursor_all).is_some());
+    assert_eq!(alice_frame["event"]["type"], "notify.created");
+    assert_eq!(alice_frame["event"]["resource"]["kind"], "notification");
+    assert!(alice_frame["event"]["ts"].as_i64().unwrap_or_default() > 0);
+    assert!(
+        alice_frame["event"].get("data").is_none(),
+        "notify.created 信号不得携带正文负载"
+    );
+    let alice_notification_id = alice_frame["event"]["resource"]["id"]
+        .as_str()
+        .expect("资源 ID")
+        .to_owned();
+    assert!(all_ids.contains(&alice_notification_id));
+
+    // 个人通知接口与数据库均按收件人可见；停用与跨工作区用户没有记录。
+    for token in [&alice_token, &bob_token, &offline_token] {
+        let (status, body) =
+            request_json(&router, "GET", "/api/v1/notifications", Some(token)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["data"]["total"], 1);
+        let item = &body["data"]["items"][0];
+        assert_eq!(item["title"], "全员通知");
+        assert_eq!(item["content"], "全员通知正文");
+        assert_eq!(item["level"], "info");
+        assert!(item["readAt"].is_null());
+        assert!(item["createdAt"].as_i64().unwrap_or_default() > 0);
+        let item_id = item["id"].as_str().expect("通知 ID");
+        assert!(all_ids.iter().any(|id| id == item_id));
+    }
+    let sender_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_notifications WHERE workspace_id = $1 AND recipient_id = $2",
+    )
+    .bind(workspace_id.as_i64())
+    .bind(sender_id.as_i64())
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询发送者通知数量失败");
+    assert_eq!(sender_count, 1, "全员发送应包含启用中的发送者本人");
+    for user in [disabled_id, outsider_id] {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sys_notifications WHERE workspace_id = $1 AND recipient_id = $2",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(user.as_i64())
+        .fetch_one(&mut connection)
+        .await
+        .expect("查询收件人通知数量失败");
+        assert_eq!(count, 0, "停用或跨工作区用户不应收到通知");
+    }
+    let sender_rows: Vec<i64> = sqlx::query_scalar(
+        "SELECT sender_id FROM sys_notifications WHERE workspace_id = $1 AND title = '全员通知'",
+    )
+    .bind(workspace_id.as_i64())
+    .fetch_all(&mut connection)
+    .await
+    .expect("查询发送者失败");
+    assert_eq!(sender_rows.len(), 4);
+    assert!(sender_rows.iter().all(|id| *id == sender_id.as_i64()));
+
+    // 发送审计：记录发送者、类别、范围、投递人数、标题与结果，不含正文。
+    let (actor, target, detail): (String, Option<String>, Value) = sqlx::query_as(
+        "SELECT actor, target, detail_json FROM sys_audit_logs
+         WHERE workspace_id = $1 AND action = 'system.message.send'",
+    )
+    .bind(workspace_id.as_i64())
+    .fetch_one(&mut connection)
+    .await
+    .expect("应写入发送审计");
+    assert_eq!(actor, format!("user:{sender_id}"));
+    assert_eq!(target.as_deref(), Some("notification:全员通知"));
+    assert_eq!(detail["kind"], "notification");
+    assert_eq!(detail["scope"], "all");
+    assert_eq!(detail["recipientCount"], 4);
+    assert_eq!(detail["title"], "全员通知");
+    assert_eq!(detail["result"], "success");
+    assert!(detail.get("content").is_none(), "审计明细不得包含正文");
+    assert_eq!(count_send_audits(&mut connection, workspace_id).await, 1);
+
+    // Bob 离线：通过个人接口查看未读、单条已读，并验证不能操作他人通知。
+    let (status, body) = request_json(
+        &router,
+        "GET",
+        "/api/v1/notifications/unread-count",
+        Some(&bob_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["unreadCount"], 1);
+    let (_, bob_list) =
+        request_json(&router, "GET", "/api/v1/notifications", Some(&bob_token)).await;
+    assert_eq!(bob_list["data"]["total"], 1);
+    let bob_all_notification_id = bob_list["data"]["items"][0]["id"]
+        .as_str()
+        .expect("bob 通知 ID")
+        .to_owned();
+    let (status, body) = request_json(
+        &router,
+        "POST",
+        &format!("/api/v1/notifications/{bob_all_notification_id}/read"),
+        Some(&bob_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["id"], bob_all_notification_id);
+    let bob_read_at = body["data"]["readAt"].as_i64().expect("已读时间");
+    let (status, body) = request_json(
+        &router,
+        "POST",
+        &format!("/api/v1/notifications/{bob_all_notification_id}/read"),
+        Some(&bob_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["readAt"], bob_read_at, "重复标记应幂等");
+    let (_, body) = request_json(
+        &router,
+        "GET",
+        "/api/v1/notifications/unread-count",
+        Some(&bob_token),
+    )
+    .await;
+    assert_eq!(body["data"]["unreadCount"], 0);
+    let (status, body) = request_json(
+        &router,
+        "POST",
+        &format!("/api/v1/notifications/{bob_all_notification_id}/read"),
+        Some(&alice_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error_code"], "not_found", "标记他人通知按不存在处理");
+
+    // Bob 从历史起点带游标重连：补发离线期间的全员通知信号。
+    let mut bob_ws = connect_client(addr, &router, &bob_token, None).await;
+    let reply = subscribe(&mut bob_ws, "bob-backfill", "sys.user", Some("0-0")).await;
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["data"]["windowExpired"], false);
+    let bob_frame = bob_ws
+        .recv_text(Duration::from_secs(3))
+        .await
+        .expect("bob 应收到补发的全员通知信号");
+    let bob_cursor_all = bob_frame["cursor"].as_str().expect("游标").to_owned();
+    assert!(parse_cursor(&bob_cursor_all).is_some());
+    assert_eq!(bob_frame["event"]["type"], "notify.created");
+    assert_eq!(
+        bob_frame["event"]["resource"]["id"],
+        bob_all_notification_id
+    );
+    assert!(bob_frame["event"].get("data").is_none());
+    drop(bob_ws);
+    wait_until(
+        || gateway.local_connection_count() == 1,
+        Duration::from_secs(3),
+        "bob 旧连接注销",
+    )
+    .await;
+
+    // 定向发送通知：重复用户 ID 去重；只有 alice/bob 落库并收到信号。
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&sender_token),
+        json!({
+            "kind": "notification",
+            "recipients": [
+                bob_id.to_string(),
+                alice_id.to_string(),
+                bob_id.to_string()
+            ],
+            "title": "定向通知",
+            "content": "定向正文",
+            "level": "warning"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["kind"], "notification");
+    assert_eq!(body["data"]["recipientCount"], 2);
+    let targeted_ids: Vec<String> = body["data"]["ids"]
+        .as_array()
+        .expect("通知 ID 数组")
+        .iter()
+        .map(|value| value.as_str().expect("通知 ID 字符串").to_owned())
+        .collect();
+    assert_eq!(targeted_ids.len(), 2);
+
+    let alice_target_frame = alice_ws
+        .recv_text(Duration::from_secs(3))
+        .await
+        .expect("alice 应收到定向通知信号");
+    let alice_cursor_target = alice_target_frame["cursor"].as_str().expect("游标");
+    assert!(
+        parse_cursor(alice_cursor_target) > parse_cursor(&alice_cursor_all),
+        "同一用户的事件游标应单调递增"
+    );
+    assert_eq!(alice_target_frame["event"]["type"], "notify.created");
+    assert_eq!(
+        alice_target_frame["event"]["resource"]["kind"],
+        "notification"
+    );
+    let alice_target_id = alice_target_frame["event"]["resource"]["id"]
+        .as_str()
+        .expect("资源 ID");
+    assert!(targeted_ids.iter().any(|id| id == alice_target_id));
+    assert!(alice_target_frame["event"].get("data").is_none());
+
+    let (_, bob_list) =
+        request_json(&router, "GET", "/api/v1/notifications", Some(&bob_token)).await;
+    assert_eq!(bob_list["data"]["total"], 2);
+    let bob_target_item = &bob_list["data"]["items"][0];
+    assert_eq!(bob_target_item["title"], "定向通知");
+    assert_eq!(bob_target_item["content"], "定向正文");
+    assert_eq!(bob_target_item["level"], "warning");
+    let bob_target_notification_id = bob_target_item["id"].as_str().expect("bob 定向通知 ID");
+    assert!(
+        targeted_ids
+            .iter()
+            .any(|id| id == bob_target_notification_id)
+    );
+    let (_, body) = request_json(
+        &router,
+        "GET",
+        "/api/v1/notifications/unread-count",
+        Some(&bob_token),
+    )
+    .await;
+    assert_eq!(body["data"]["unreadCount"], 1);
+    let sender_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_notifications WHERE workspace_id = $1 AND recipient_id = $2",
+    )
+    .bind(workspace_id.as_i64())
+    .bind(sender_id.as_i64())
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询发送者通知数量失败");
+    assert_eq!(sender_count, 1, "定向通知不应投递给未指定的发送者");
+    let offline_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_notifications WHERE workspace_id = $1 AND recipient_id = $2",
+    )
+    .bind(workspace_id.as_i64())
+    .bind(offline_id.as_i64())
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询离线用户通知数量失败");
+    assert_eq!(offline_count, 1, "定向通知不应投递给未指定的离线用户");
+
+    // Bob 带上次游标重连：只补发定向通知，不重复补发全员通知。
+    let mut bob_ws = connect_client(addr, &router, &bob_token, None).await;
+    let reply = subscribe(&mut bob_ws, "bob-resume", "sys.user", Some(&bob_cursor_all)).await;
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["data"]["windowExpired"], false);
+    assert_eq!(reply["data"]["cursor"], bob_cursor_all);
+    let bob_target_frame = bob_ws
+        .recv_text(Duration::from_secs(3))
+        .await
+        .expect("bob 应收到补发的定向通知信号");
+    let bob_cursor_target = bob_target_frame["cursor"].as_str().expect("游标");
+    assert!(
+        parse_cursor(bob_cursor_target) > parse_cursor(&bob_cursor_all),
+        "重连续传游标应前进"
+    );
+    assert_eq!(bob_target_frame["event"]["type"], "notify.created");
+    assert_eq!(
+        bob_target_frame["event"]["resource"]["id"],
+        bob_target_notification_id
+    );
+    assert!(bob_target_frame["event"].get("data").is_none());
+    bob_ws.expect_no_frame(Duration::from_millis(300)).await;
+    drop(bob_ws);
+
+    // Bob 全部标记已读。
+    let (status, body) = request_json(
+        &router,
+        "POST",
+        "/api/v1/notifications/read-all",
+        Some(&bob_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["data"]["updated"], 1);
+    let (_, body) = request_json(
+        &router,
+        "GET",
+        "/api/v1/notifications/unread-count",
+        Some(&bob_token),
+    )
+    .await;
+    assert_eq!(body["data"]["unreadCount"], 0);
+
+    // 统一发送接口的“消息”类别复用现有站内消息服务：落库、推送 message.created 与个人消息接口一致。
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&sender_token),
+        json!({
+            "kind": "message",
+            "recipients": [alice_id.to_string()],
+            "title": "站内消息",
+            "content": "消息正文",
+            "level": "success"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["kind"], "message");
+    assert_eq!(body["data"]["recipientCount"], 1);
+    let message_id = body["data"]["ids"][0].as_str().expect("消息 ID").to_owned();
+    let alice_message_frame = alice_ws
+        .recv_text(Duration::from_secs(3))
+        .await
+        .expect("alice 应收到 message.created");
+    assert_eq!(alice_message_frame["event"]["type"], "message.created");
+    assert_eq!(alice_message_frame["event"]["resource"]["kind"], "message");
+    assert_eq!(alice_message_frame["event"]["resource"]["id"], message_id);
+    assert!(alice_message_frame["event"].get("data").is_none());
+    let (_, alice_messages) =
+        request_json(&router, "GET", "/api/v1/messages", Some(&alice_token)).await;
+    assert_eq!(alice_messages["data"]["total"], 1);
+    assert_eq!(alice_messages["data"]["items"][0]["title"], "站内消息");
+    assert_eq!(alice_messages["data"]["items"][0]["level"], "success");
+
+    // 统一发送的“消息”类别也支持全员发送：4 位启用成员落库并各收到 message.created。
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&sender_token),
+        json!({
+            "kind": "message",
+            "recipients": "all",
+            "title": "全员消息",
+            "content": "全员消息正文"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["kind"], "message");
+    assert_eq!(body["data"]["recipientCount"], 4);
+    let all_message_ids: Vec<String> = body["data"]["ids"]
+        .as_array()
+        .expect("消息 ID 数组")
+        .iter()
+        .map(|value| value.as_str().expect("消息 ID 字符串").to_owned())
+        .collect();
+    assert_eq!(all_message_ids.len(), 4);
+    let alice_message_all_frame = alice_ws
+        .recv_text(Duration::from_secs(3))
+        .await
+        .expect("alice 应收到全员消息 message.created");
+    assert_eq!(alice_message_all_frame["event"]["type"], "message.created");
+    assert_eq!(
+        alice_message_all_frame["event"]["resource"]["kind"],
+        "message"
+    );
+    let alice_message_all_id = alice_message_all_frame["event"]["resource"]["id"]
+        .as_str()
+        .expect("资源 ID");
+    assert!(all_message_ids.iter().any(|id| id == alice_message_all_id));
+    assert!(alice_message_all_frame["event"].get("data").is_none());
+    let (_, alice_messages) =
+        request_json(&router, "GET", "/api/v1/messages", Some(&alice_token)).await;
+    assert_eq!(alice_messages["data"]["total"], 2);
+    let (_, bob_messages) =
+        request_json(&router, "GET", "/api/v1/messages", Some(&bob_token)).await;
+    assert_eq!(
+        bob_messages["data"]["total"], 1,
+        "全员消息应投递给未指定的启用成员"
+    );
+    assert_eq!(bob_messages["data"]["items"][0]["title"], "全员消息");
+    assert_eq!(
+        count_send_audits(&mut connection, workspace_id).await,
+        4,
+        "全员通知、定向通知、定向站内消息与全员站内消息各写一条发送审计"
+    );
+
+    // 非法收件人、非法级别与未知类别整批失败：无落库、无审计、无信号。
+    let notifications_before = count_workspace_notifications(&mut connection, workspace_id).await;
+    assert_eq!(notifications_before, 6);
+    let audits_before = count_send_audits(&mut connection, workspace_id).await;
+    let invalid_payloads = [
+        json!({
+            "kind": "notification",
+            "recipients": [alice_id.to_string(), disabled_id.to_string()],
+            "title": "失败通知",
+            "content": "正文"
+        }),
+        json!({
+            "kind": "notification",
+            "recipients": [alice_id.to_string(), outsider_id.to_string()],
+            "title": "失败通知",
+            "content": "正文"
+        }),
+        json!({
+            "kind": "notification",
+            "recipients": "all",
+            "title": "失败通知",
+            "content": "正文",
+            "level": "fatal"
+        }),
+        json!({
+            "kind": "bogus",
+            "recipients": "all",
+            "title": "失败通知",
+            "content": "正文"
+        }),
+    ];
+    for payload in invalid_payloads {
+        let (status, body) = request_json_body(
+            &router,
+            "POST",
+            "/api/v1/messages/send",
+            Some(&sender_token),
+            payload.clone(),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "非法发送应返回 400：{payload} -> {body}"
+        );
+        assert_eq!(body["error_code"], "invalid_arguments");
+    }
+    assert_eq!(
+        count_workspace_notifications(&mut connection, workspace_id).await,
+        notifications_before,
+        "失败发送不得留下任何通知"
+    );
+    assert_eq!(
+        count_send_audits(&mut connection, workspace_id).await,
+        audits_before,
+        "失败发送不得写入成功审计"
+    );
+    alice_ws.expect_no_frame(Duration::from_millis(300)).await;
+
+    // 模拟数据库写入失败：触发器中止插入，整批回滚且不产生信号与审计。
+    sqlx::raw_sql(
+        "DROP TRIGGER IF EXISTS lingsense_test_fail_notification_insert_trigger ON sys_notifications;
+         DROP FUNCTION IF EXISTS lingsense_test_fail_notification_insert();
+         CREATE FUNCTION lingsense_test_fail_notification_insert() RETURNS trigger AS $$
+         BEGIN
+             IF NEW.title = '__force_fail__' THEN
+                 RAISE EXCEPTION 'simulated notification insert failure';
+             END IF;
+             RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql;
+         CREATE TRIGGER lingsense_test_fail_notification_insert_trigger
+         BEFORE INSERT ON sys_notifications
+         FOR EACH ROW EXECUTE FUNCTION lingsense_test_fail_notification_insert();",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("创建测试触发器失败");
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&sender_token),
+        json!({
+            "kind": "notification",
+            "recipients": "all",
+            "title": "__force_fail__",
+            "content": "正文"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["error_code"], "internal");
+    assert_eq!(
+        count_workspace_notifications(&mut connection, workspace_id).await,
+        notifications_before,
+        "写入失败不得留下部分通知"
+    );
+    assert_eq!(
+        count_send_audits(&mut connection, workspace_id).await,
+        audits_before,
+        "写入失败不得写入成功审计"
+    );
+    alice_ws.expect_no_frame(Duration::from_millis(300)).await;
+    sqlx::raw_sql(
+        "DROP TRIGGER IF EXISTS lingsense_test_fail_notification_insert_trigger ON sys_notifications;
+         DROP FUNCTION IF EXISTS lingsense_test_fail_notification_insert();",
+    )
+    .execute(&mut connection)
+    .await
+    .expect("清理测试触发器失败");
+
+    // 实时扇出失败：通知仍成功落库，接口仍返回成功，仅缺少实时帧。
+    flaky_backend.set_fail_publish(true);
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&sender_token),
+        json!({
+            "kind": "notification",
+            "recipients": [alice_id.to_string()],
+            "title": "发布失败通知",
+            "content": "正文"
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "NATS 扇出失败不应让发送失败：{body}"
+    );
+    assert_eq!(body["data"]["recipientCount"], 1);
+    let (_, alice_list) =
+        request_json(&router, "GET", "/api/v1/notifications", Some(&alice_token)).await;
+    assert_eq!(alice_list["data"]["total"], 3);
+    assert_eq!(alice_list["data"]["items"][0]["title"], "发布失败通知");
+    alice_ws.expect_no_frame(Duration::from_millis(300)).await;
+    flaky_backend.set_fail_publish(false);
+
+    // 实时事件流追加失败：通知仍成功落库，接口仍返回成功，仅缺少实时帧。
+    flaky_backend.set_fail_append(true);
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&sender_token),
+        json!({
+            "kind": "notification",
+            "recipients": [alice_id.to_string()],
+            "title": "追加失败通知",
+            "content": "正文"
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "事件流追加失败不应让发送失败：{body}"
+    );
+    assert_eq!(body["data"]["recipientCount"], 1);
+    let (_, alice_list) =
+        request_json(&router, "GET", "/api/v1/notifications", Some(&alice_token)).await;
+    assert_eq!(alice_list["data"]["total"], 4);
+    assert_eq!(alice_list["data"]["items"][0]["title"], "追加失败通知");
+    alice_ws.expect_no_frame(Duration::from_millis(300)).await;
+    flaky_backend.set_fail_append(false);
+
+    // 统一发送接口的“待办”类别：无发送权限的成员仍返回 403 且带缺失权限码。
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&alice_token),
+        json!({
+            "kind": "todo",
+            "recipients": "all",
+            "title": "越权待办",
+            "content": "正文"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error_code"], "forbidden");
+    assert_eq!(body["details"]["tool"], "sys_message_send");
+
+    // 全员待办：4 个启用且属于当前工作区的成员落库并各收到一条 todo.created。
+    let audits_before_todo = count_send_audits(&mut connection, workspace_id).await;
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&sender_token),
+        json!({
+            "kind": "todo",
+            "recipients": "all",
+            "title": "全员待办",
+            "content": "全员待办正文"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["kind"], "todo");
+    assert_eq!(body["data"]["recipientCount"], 4);
+    let all_todo_ids: Vec<String> = body["data"]["ids"]
+        .as_array()
+        .expect("待办 ID 数组")
+        .iter()
+        .map(|value| value.as_str().expect("待办 ID 字符串").to_owned())
+        .collect();
+    assert_eq!(all_todo_ids.len(), 4);
+
+    let alice_todo_all_frame = alice_ws
+        .recv_text(Duration::from_secs(3))
+        .await
+        .expect("alice 应收到 todo.created");
+    assert_eq!(alice_todo_all_frame["type"], "event");
+    assert_eq!(alice_todo_all_frame["topic"], "sys.user");
+    let alice_cursor_todo_all = alice_todo_all_frame["cursor"]
+        .as_str()
+        .expect("游标")
+        .to_owned();
+    assert!(
+        parse_cursor(&alice_cursor_todo_all)
+            > parse_cursor(
+                alice_message_all_frame["cursor"]
+                    .as_str()
+                    .expect("上一条游标")
+            ),
+        "todo.created 游标应沿用同一事件流并单调递增"
+    );
+    assert_eq!(alice_todo_all_frame["event"]["type"], "todo.created");
+    assert_eq!(alice_todo_all_frame["event"]["resource"]["kind"], "todo");
+    assert!(
+        alice_todo_all_frame["event"]["ts"]
+            .as_i64()
+            .unwrap_or_default()
+            > 0
+    );
+    assert!(
+        alice_todo_all_frame["event"].get("data").is_none(),
+        "todo.created 信号不得携带正文负载"
+    );
+    let alice_todo_all_id = alice_todo_all_frame["event"]["resource"]["id"]
+        .as_str()
+        .expect("资源 ID")
+        .to_owned();
+    assert!(all_todo_ids.contains(&alice_todo_all_id));
+
+    // 全员待办落库到每位启用成员；个人待办接口与未完成数只对本人可见。
+    for token in [&alice_token, &bob_token, &offline_token] {
+        let (status, body) = request_json(&router, "GET", "/api/v1/todos", Some(token)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["data"]["total"], 1);
+        let item = &body["data"]["items"][0];
+        assert_eq!(item["title"], "全员待办");
+        assert_eq!(item["content"], "全员待办正文");
+        assert_eq!(item["level"], "info");
+        assert!(item["readAt"].is_null());
+        assert!(item["completedAt"].is_null());
+        assert!(item["createdAt"].as_i64().unwrap_or_default() > 0);
+        let (_, open) = request_json(&router, "GET", "/api/v1/todos/open-count", Some(token)).await;
+        assert_eq!(open["data"]["openCount"], 1);
+    }
+    for user in [disabled_id, outsider_id] {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sys_todos WHERE workspace_id = $1 AND recipient_id = $2",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(user.as_i64())
+        .fetch_one(&mut connection)
+        .await
+        .expect("查询收件人待办数量失败");
+        assert_eq!(count, 0, "停用或跨工作区用户不应收到待办");
+    }
+    let sender_todo_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sys_todos WHERE workspace_id = $1 AND recipient_id = $2",
+    )
+    .bind(workspace_id.as_i64())
+    .bind(sender_id.as_i64())
+    .fetch_one(&mut connection)
+    .await
+    .expect("查询发送者待办数量失败");
+    assert_eq!(sender_todo_count, 1, "全员发送应包含启用中的发送者本人");
+
+    // 定向待办：重复收件人去重，只投递给指定收件人，并沿用同一事件流推进游标。
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&sender_token),
+        json!({
+            "kind": "todo",
+            "recipients": [alice_id.to_string(), alice_id.to_string()],
+            "title": "定向待办",
+            "content": "定向待办正文",
+            "level": "warning"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["kind"], "todo");
+    assert_eq!(body["data"]["recipientCount"], 1, "重复收件人应去重");
+    let targeted_todo_id = body["data"]["ids"][0].as_str().expect("待办 ID").to_owned();
+
+    let alice_todo_target_frame = alice_ws
+        .recv_text(Duration::from_secs(3))
+        .await
+        .expect("alice 应收到定向待办 todo.created");
+    let alice_cursor_todo_target = alice_todo_target_frame["cursor"]
+        .as_str()
+        .expect("游标")
+        .to_owned();
+    assert!(
+        parse_cursor(&alice_cursor_todo_target) > parse_cursor(&alice_cursor_todo_all),
+        "同一用户的事件游标应单调递增"
+    );
+    assert_eq!(alice_todo_target_frame["event"]["type"], "todo.created");
+    assert_eq!(alice_todo_target_frame["event"]["resource"]["kind"], "todo");
+    assert_eq!(
+        alice_todo_target_frame["event"]["resource"]["id"],
+        targeted_todo_id
+    );
+    assert!(alice_todo_target_frame["event"].get("data").is_none());
+
+    let (_, alice_todos) = request_json(&router, "GET", "/api/v1/todos", Some(&alice_token)).await;
+    assert_eq!(alice_todos["data"]["total"], 2);
+    assert_eq!(alice_todos["data"]["items"][0]["title"], "定向待办");
+    assert_eq!(alice_todos["data"]["items"][0]["level"], "warning");
+    assert_eq!(alice_todos["data"]["items"][1]["title"], "全员待办");
+    let (_, open) = request_json(
+        &router,
+        "GET",
+        "/api/v1/todos/open-count",
+        Some(&alice_token),
+    )
+    .await;
+    assert_eq!(open["data"]["openCount"], 2);
+    let (_, bob_todos) = request_json(&router, "GET", "/api/v1/todos", Some(&bob_token)).await;
+    assert_eq!(
+        bob_todos["data"]["total"], 1,
+        "定向待办不应投递给未指定的用户"
+    );
+
+    // 完成待办：写 completedAt 并在 readAt 为空时补写，扇出 todo.completed。
+    let (status, body) = request_json(
+        &router,
+        "POST",
+        &format!("/api/v1/todos/{targeted_todo_id}/complete"),
+        Some(&alice_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["id"], targeted_todo_id);
+    let completed_at = body["data"]["completedAt"].as_i64().expect("完成时间");
+    let read_at = body["data"]["readAt"].as_i64().expect("已读时间");
+    assert!(completed_at > 0 && read_at > 0);
+
+    let alice_todo_completed_frame = alice_ws
+        .recv_text(Duration::from_secs(3))
+        .await
+        .expect("alice 应收到 todo.completed");
+    let alice_cursor_todo_completed = alice_todo_completed_frame["cursor"]
+        .as_str()
+        .expect("游标")
+        .to_owned();
+    assert!(
+        parse_cursor(&alice_cursor_todo_completed) > parse_cursor(&alice_cursor_todo_target),
+        "完成信号应沿用同一事件流并推进游标"
+    );
+    assert_eq!(
+        alice_todo_completed_frame["event"]["type"],
+        "todo.completed"
+    );
+    assert_eq!(
+        alice_todo_completed_frame["event"]["resource"]["kind"],
+        "todo"
+    );
+    assert_eq!(
+        alice_todo_completed_frame["event"]["resource"]["id"],
+        targeted_todo_id
+    );
+    assert!(alice_todo_completed_frame["event"].get("data").is_none());
+
+    // 重复完成幂等返回原值，且不产生重复信号。
+    let (status, body) = request_json(
+        &router,
+        "POST",
+        &format!("/api/v1/todos/{targeted_todo_id}/complete"),
+        Some(&alice_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["completedAt"], completed_at);
+    assert_eq!(body["data"]["readAt"], read_at);
+    alice_ws.expect_no_frame(Duration::from_millis(300)).await;
+
+    // 完成后的未完成数、筛选与条目字段。
+    let (_, open) = request_json(
+        &router,
+        "GET",
+        "/api/v1/todos/open-count",
+        Some(&alice_token),
+    )
+    .await;
+    assert_eq!(open["data"]["openCount"], 1);
+    let (_, open_items) = request_json(
+        &router,
+        "GET",
+        "/api/v1/todos?completed=false",
+        Some(&alice_token),
+    )
+    .await;
+    assert_eq!(
+        open_items["data"]["total"], 1,
+        "completed=false 仅返回未完成"
+    );
+    assert_eq!(open_items["data"]["items"][0]["title"], "全员待办");
+    let (_, done_items) = request_json(
+        &router,
+        "GET",
+        "/api/v1/todos?completed=true",
+        Some(&alice_token),
+    )
+    .await;
+    assert_eq!(
+        done_items["data"]["total"], 1,
+        "completed=true 仅返回已完成"
+    );
+    assert_eq!(done_items["data"]["items"][0]["id"], targeted_todo_id);
+    assert_eq!(done_items["data"]["items"][0]["completedAt"], completed_at);
+    assert_eq!(done_items["data"]["items"][0]["readAt"], read_at);
+
+    // 他人待办与非法筛选：跨用户按不存在处理，非法 completed 返回 400。
+    let (status, body) = request_json(
+        &router,
+        "POST",
+        &format!("/api/v1/todos/{targeted_todo_id}/complete"),
+        Some(&bob_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error_code"], "not_found", "完成他人待办按不存在处理");
+    let (status, body) = request_json(
+        &router,
+        "GET",
+        "/api/v1/todos?completed=maybe",
+        Some(&alice_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error_code"], "invalid_arguments");
+    assert_eq!(body["details"]["field"], "completed");
+
+    // 发送审计：全员与定向待办各写一条，明细含类别、范围、人数、标题与结果，不含正文。
+    let (actor, target, detail): (String, Option<String>, Value) = sqlx::query_as(
+        "SELECT actor, target, detail_json FROM sys_audit_logs
+         WHERE workspace_id = $1 AND target = 'todo:定向待办'",
+    )
+    .bind(workspace_id.as_i64())
+    .fetch_one(&mut connection)
+    .await
+    .expect("应写入定向待办发送审计");
+    assert_eq!(actor, format!("user:{sender_id}"));
+    assert_eq!(target.as_deref(), Some("todo:定向待办"));
+    assert_eq!(detail["kind"], "todo");
+    assert_eq!(detail["scope"], "users");
+    assert_eq!(detail["targetCount"], 1);
+    assert_eq!(detail["recipientCount"], 1);
+    assert_eq!(detail["result"], "success");
+    assert!(detail.get("content").is_none(), "审计明细不得包含正文");
+    let (target, detail): (Option<String>, Value) = sqlx::query_as(
+        "SELECT target, detail_json FROM sys_audit_logs
+         WHERE workspace_id = $1 AND target = 'todo:全员待办'",
+    )
+    .bind(workspace_id.as_i64())
+    .fetch_one(&mut connection)
+    .await
+    .expect("应写入全员待办发送审计");
+    assert_eq!(target.as_deref(), Some("todo:全员待办"));
+    assert_eq!(detail["kind"], "todo");
+    assert_eq!(detail["scope"], "all");
+    assert_eq!(detail["recipientCount"], 4);
+    assert_eq!(detail["result"], "success");
+    assert!(detail.get("content").is_none(), "审计明细不得包含正文");
+    assert_eq!(
+        count_send_audits(&mut connection, workspace_id).await,
+        audits_before_todo + 2,
+        "全员待办与定向待办各写一条发送审计"
+    );
+
+    // 非法收件人整批失败：无待办、无审计、无信号。
+    let todos_before_invalid = count_workspace_todos(&mut connection, workspace_id).await;
+    assert_eq!(todos_before_invalid, 5);
+    let audits_before_invalid = count_send_audits(&mut connection, workspace_id).await;
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&sender_token),
+        json!({
+            "kind": "todo",
+            "recipients": [alice_id.to_string(), disabled_id.to_string()],
+            "title": "失败待办",
+            "content": "正文"
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error_code"], "invalid_arguments");
+    assert_eq!(
+        count_workspace_todos(&mut connection, workspace_id).await,
+        todos_before_invalid,
+        "失败批次不得留下任何待办"
+    );
+    assert_eq!(
+        count_send_audits(&mut connection, workspace_id).await,
+        audits_before_invalid,
+        "失败批次不得写入成功审计"
+    );
+    alice_ws.expect_no_frame(Duration::from_millis(300)).await;
+
+    // 待办推送失败隔离：待办仍成功落库，接口仍返回成功，仅缺少实时帧。
+    flaky_backend.set_fail_publish(true);
+    let (status, body) = request_json_body(
+        &router,
+        "POST",
+        "/api/v1/messages/send",
+        Some(&sender_token),
+        json!({
+            "kind": "todo",
+            "recipients": [alice_id.to_string()],
+            "title": "发布失败待办",
+            "content": "正文"
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "NATS 扇出失败不应让待办发送失败：{body}"
+    );
+    assert_eq!(body["data"]["kind"], "todo");
+    assert_eq!(body["data"]["recipientCount"], 1);
+    let (_, alice_todos) = request_json(&router, "GET", "/api/v1/todos", Some(&alice_token)).await;
+    assert_eq!(alice_todos["data"]["total"], 3);
+    assert_eq!(alice_todos["data"]["items"][0]["title"], "发布失败待办");
+    let (_, open) = request_json(
+        &router,
+        "GET",
+        "/api/v1/todos/open-count",
+        Some(&alice_token),
+    )
+    .await;
+    assert_eq!(open["data"]["openCount"], 2);
+    alice_ws.expect_no_frame(Duration::from_millis(300)).await;
+    flaky_backend.set_fail_publish(false);
+
+    // 清理测试数据与资源。
+    drop(alice_ws);
+    fanout.abort();
+    let _ = auth.logout(&sender_principal).await;
+    let _ = auth.logout(&alice_principal).await;
+    let _ = auth.logout(&bob_principal).await;
+    let _ = auth.logout(&offline_principal).await;
+    for user in [
+        sender_id,
+        alice_id,
+        bob_id,
+        offline_id,
+        disabled_id,
+        outsider_id,
+    ] {
+        let _ = redis
+            .delete(&lingsense_api::realtime::backend::user_stream_key(user))
+            .await;
+    }
+    let raw_user_ids: Vec<i64> = user_ids.iter().map(|id| id.as_i64()).collect();
+    sqlx::query("DELETE FROM sys_notifications WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试通知失败");
+    sqlx::query("DELETE FROM sys_messages WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试消息失败");
+    sqlx::query("DELETE FROM sys_todos WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试待办失败");
+    sqlx::query("DELETE FROM sys_audit_logs WHERE workspace_id = $1")
+        .bind(workspace_id.as_i64())
+        .execute(&mut connection)
+        .await
+        .expect("清理测试审计失败");
     sqlx::query("DELETE FROM sys_login_logs WHERE user_id = ANY($1)")
         .bind(&raw_user_ids)
         .execute(&mut connection)

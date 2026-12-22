@@ -26,6 +26,15 @@ use utoipa::OpenApi;
         crate::message::unread_count,
         crate::message::mark_read,
         crate::message::read_all,
+        crate::inbox::send_message,
+        crate::inbox::list_recipients,
+        crate::notification::list_notifications,
+        crate::notification::unread_count,
+        crate::notification::mark_read,
+        crate::notification::read_all,
+        crate::todo::list_todos,
+        crate::todo::open_count,
+        crate::todo::complete_todo,
         crate::ui::navigation,
         crate::ui::dict_items,
         crate::log::list_audit_logs,
@@ -142,6 +151,19 @@ use utoipa::OpenApi;
         crate::message::MarkReadResponse,
         crate::message::ReadAllResponse,
         crate::query::PageResponse<crate::message::MessageDto>,
+        crate::inbox::SendInboxPayload,
+        crate::inbox::RecipientsPayload,
+        crate::inbox::SendInboxResponse,
+        crate::inbox::RecipientOptionDto,
+        crate::notification::NotificationDto,
+        crate::notification::NotificationUnreadCountResponse,
+        crate::notification::NotificationMarkReadResponse,
+        crate::notification::NotificationReadAllResponse,
+        crate::query::PageResponse<crate::notification::NotificationDto>,
+        crate::todo::TodoDto,
+        crate::todo::TodoOpenCountResponse,
+        crate::todo::TodoCompleteResponse,
+        crate::query::PageResponse<crate::todo::TodoDto>,
         crate::envelope::ApiSuccessEnvelope,
         lingsense_core::error::ErrorEnvelope,
         lingsense_core::error::ErrorCode,
@@ -582,6 +604,113 @@ mod tests {
             assert!(
                 components.schemas.contains_key(schema),
                 "缺少个人消息 DTO：{schema}"
+            );
+        }
+    }
+
+    #[test]
+    fn documents_unified_send_and_notification_endpoints() {
+        let document = ApiDoc::openapi();
+        for path in [
+            "/api/v1/messages/send",
+            "/api/v1/messages/recipients",
+            "/api/v1/notifications",
+            "/api/v1/notifications/unread-count",
+            "/api/v1/notifications/{id}/read",
+            "/api/v1/notifications/read-all",
+        ] {
+            assert!(
+                document.paths.paths.contains_key(path),
+                "缺少统一发送或通知接口：{path}"
+            );
+        }
+        assert!(
+            document.paths.paths["/api/v1/messages/send"].post.is_some(),
+            "统一发送接口应为 POST"
+        );
+        assert!(
+            document.paths.paths["/api/v1/messages/recipients"]
+                .get
+                .is_some(),
+            "成员选择接口应为 GET"
+        );
+        assert!(
+            document.paths.paths["/api/v1/notifications"].get.is_some(),
+            "通知列表接口应为 GET"
+        );
+        assert!(
+            document.paths.paths["/api/v1/notifications/{id}/read"]
+                .post
+                .is_some(),
+            "通知单条已读接口应为 POST"
+        );
+        assert!(
+            document.paths.paths["/api/v1/notifications/read-all"]
+                .post
+                .is_some(),
+            "通知全部已读接口应为 POST"
+        );
+        let components = document
+            .components
+            .as_ref()
+            .expect("应包含统一发送与通知 DTO");
+        for schema in [
+            "SendInboxPayload",
+            "RecipientsPayload",
+            "SendInboxResponse",
+            "RecipientOptionDto",
+            "NotificationDto",
+            "NotificationUnreadCountResponse",
+            "NotificationMarkReadResponse",
+            "NotificationReadAllResponse",
+            "PageResponse_NotificationDto",
+        ] {
+            assert!(
+                components.schemas.contains_key(schema),
+                "缺少统一发送或通知 DTO：{schema}"
+            );
+        }
+    }
+
+    #[test]
+    fn documents_todo_endpoints() {
+        let document = ApiDoc::openapi();
+        for path in [
+            "/api/v1/todos",
+            "/api/v1/todos/open-count",
+            "/api/v1/todos/{id}/complete",
+        ] {
+            assert!(
+                document.paths.paths.contains_key(path),
+                "缺少待办接口：{path}"
+            );
+        }
+        assert!(
+            document.paths.paths["/api/v1/todos"].get.is_some(),
+            "待办列表接口应为 GET"
+        );
+        assert!(
+            document.paths.paths["/api/v1/todos/open-count"]
+                .get
+                .is_some(),
+            "未完成待办数接口应为 GET"
+        );
+        assert!(
+            document.paths.paths["/api/v1/todos/{id}/complete"]
+                .post
+                .is_some(),
+            "待办完成接口应为 POST"
+        );
+        let components = document.components.as_ref().expect("应包含待办 DTO");
+        for schema in [
+            "TodoDto",
+            "TodoOpenCountResponse",
+            "TodoCompleteResponse",
+            "PageResponse_TodoDto",
+        ] {
+            assert!(
+                components.schemas.contains_key(schema),
+                "缺少待办 DTO：{schema}"
             );
         }
     }

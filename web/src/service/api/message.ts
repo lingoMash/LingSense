@@ -88,3 +88,47 @@ export function markAllMessagesRead(options: MessageRequestOptions = {}) {
     silentConfig(options),
   )
 }
+
+/** 统一发送的消息类别。 */
+export type SendKind = 'notification' | 'message' | 'todo'
+
+/** 发送对象：全部启用成员或指定用户 ID 数组。 */
+export type SendRecipients = 'all' | string[]
+
+/** 统一发送请求载荷。 */
+export interface SendMessagePayload {
+  kind: SendKind
+  recipients: SendRecipients
+  title: string
+  content: string
+  level?: MessageLevel
+}
+
+/** 统一发送结果。 */
+export interface SendMessageResult {
+  kind: SendKind
+  /** 实际投递人数。 */
+  recipientCount: number
+  /** 与解析后收件人顺序一一对应的记录 ID。 */
+  ids: string[]
+}
+
+/** 启用成员精简选项。 */
+export interface RecipientOption {
+  id: string
+  username: string
+  nickname: string
+}
+
+/** 统一发送站内通知 / 站内消息 / 待办。 */
+export function sendInboxMessage(payload: SendMessagePayload) {
+  return request.Post<Service.ResponseResult<SendMessageResult>>('/api/v1/messages/send', payload)
+}
+
+/** 查询当前工作区启用成员，供发送页选择收件人。 */
+export function fetchMessageRecipients(options: MessageRequestOptions = {}) {
+  return request.Get<Service.ResponseResult<RecipientOption[]>>(
+    '/api/v1/messages/recipients',
+    silentConfig(options),
+  )
+}

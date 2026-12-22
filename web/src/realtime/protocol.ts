@@ -8,6 +8,9 @@
 
 export const REALTIME_PROTOCOL_VERSION = 1
 
+/** 个人主题：已登录用户免权限码订阅，接收发给自己的全部事件信号。 */
+export const REALTIME_USER_TOPIC = 'sys.user'
+
 /** 关闭码：被同一会话的新连接顶替（不自动重连）。 */
 export const REALTIME_CLOSE_REPLACED = 4001
 /** 关闭码：会话失效（清理登录态回登录页）。 */

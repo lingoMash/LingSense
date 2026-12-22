@@ -2,8 +2,9 @@ import type { RealtimeBroadcastChannel, RealtimeLockManager, RealtimeSocket } fr
 import { fetchWsTicket } from '@/service'
 import { useAuthStore, useMessageCenterStore } from '@/store'
 import { createRealtimeClient } from '@/realtime/client'
-import { resetRealtimeSession, setRealtimeClient, startRealtimeSession } from '@/realtime/controller'
+import { getRealtimeClient, resetRealtimeSession, setRealtimeClient, startRealtimeSession } from '@/realtime/controller'
 import { realtimeMessageHub } from '@/realtime/message-dispatcher'
+import { REALTIME_USER_TOPIC } from '@/realtime/protocol'
 import { resolveRealtimeWsUrl } from '@/realtime/url'
 import { watch } from 'vue'
 
@@ -58,12 +59,16 @@ export function install() {
   // 统一接收：底层事件帧归一化为消息后按类别分发到通知/消息/待办展示与 AI 对话页面。
   realtimeMessageHub.attach(client)
   const messageCenter = useMessageCenterStore()
-  realtimeMessageHub.onCategory('notification', message => messageCenter.receive(message))
-  // 站内消息信号只携带资源引用：触发未读数与已加载列表的静默刷新，详情由个人消息接口提供。
+  // 业务信号只携带资源引用：触发对应类别未读数与已加载列表的静默刷新，详情由个人接口提供。
+  realtimeMessageHub.onCategory('notification', () => {
+    void messageCenter.handleNotifyCreated()
+  })
   realtimeMessageHub.onCategory('message', () => {
     void messageCenter.handleMessageCreated()
   })
-  realtimeMessageHub.onCategory('todo', message => messageCenter.receive(message))
+  realtimeMessageHub.onCategory('todo', () => {
+    void messageCenter.handleTodoSignal()
+  })
 
   let activeUserId: string | null = null
   watch(
@@ -74,8 +79,10 @@ export function install() {
           messageCenter.reset()
         activeUserId = userId
         startRealtimeSession(userId)
-        // 登录或切换用户后同步离线消息未读角标。
-        void messageCenter.refreshUnreadCount(true)
+        // 登录或切换用户后保持个人主题订阅：消息、通知等信号均经 sys.user 下发，重连时按本地游标自动恢复。
+        getRealtimeClient()?.ensureSubscription(REALTIME_USER_TOPIC)
+        // 登录或切换用户后同步通知未读、消息未读与未完成待办三类初始角标。
+        void messageCenter.refreshAllCounts(true)
       }
       else {
         activeUserId = null

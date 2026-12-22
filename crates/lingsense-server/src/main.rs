@@ -211,6 +211,27 @@ async fn main() -> Result<()> {
             lingsense_api::message::RealtimeMessageNotifier::new(realtime.clone()),
         )),
     );
+    // 通知服务在事务提交后经实时网关推送 notify.created；与消息服务共用同一实时网关与个人事件流。
+    let notifications = Arc::new(
+        lingsense_api::notification::NotificationService::new(database.clone()).with_notifier(
+            Arc::new(
+                lingsense_api::notification::RealtimeNotificationNotifier::new(realtime.clone()),
+            ),
+        ),
+    );
+    // 待办服务在事务提交后经实时网关推送 todo.created / todo.completed。
+    let todos = Arc::new(
+        lingsense_api::todo::TodoService::new(database.clone()).with_notifier(Arc::new(
+            lingsense_api::todo::RealtimeTodoNotifier::new(realtime.clone()),
+        )),
+    );
+    // 统一发送服务按类别路由到通知 / 消息 / 待办服务，并复用同一套收件人解析与发送审计。
+    let inbox = Arc::new(lingsense_api::inbox::UnifiedSendService::from_services(
+        database.clone(),
+        Arc::clone(&messages),
+        Arc::clone(&notifications),
+        Arc::clone(&todos),
+    ));
     let script_workspace = WorkspaceScope::bootstrap().workspace_id();
     let script_file_folder = file_folder_segments(&config.scripts.file_folder);
     let script_publish_folder =
@@ -327,6 +348,9 @@ async fn main() -> Result<()> {
         script_source_is_dir,
         realtime,
         messages,
+        notifications,
+        todos,
+        inbox,
         schedule: schedule.clone(),
         schedule_tasks,
         metrics: lingsense_api::metrics::install(),

@@ -126,6 +126,8 @@ impl ToolCode {
     pub const SYS_ONLINE_READ: Self = Self(Cow::Borrowed("sys_online_read"));
     /// 强制下线在线会话。
     pub const SYS_ONLINE_KICK: Self = Self(Cow::Borrowed("sys_online_kick"));
+    /// 发送站内通知 / 消息 / 待办与选择收件人。
+    pub const SYS_MESSAGE_SEND: Self = Self(Cow::Borrowed("sys_message_send"));
     /// 查看定时任务。
     pub const SYS_SCHEDULE_READ: Self = Self(Cow::Borrowed("sys_schedule_read"));
     /// 新增定时任务。

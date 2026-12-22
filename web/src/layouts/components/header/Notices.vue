@@ -1,10 +1,7 @@
 <script setup lang="ts">
 import type { MessageLevel, MessageRecord } from '@/service/api/message'
-import type { MessageCenterCategory, MessageCenterItem } from '@/store/message-center'
-import { REALTIME_MESSAGE_TYPES } from '@/realtime/message-types'
 import { useMessageCenterStore } from '@/store'
 import { formatDateTime } from '@/utils'
-import NoticeList from '../common/NoticeList.vue'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -13,30 +10,6 @@ const messageCenter = useMessageCenterStore()
 type TabKey = 0 | 1 | 2
 const currentTab = ref<TabKey>(0)
 const visible = ref(false)
-
-const TAB_CATEGORIES: Record<TabKey, MessageCenterCategory> = {
-  0: 'notification',
-  1: 'message',
-  2: 'todo',
-}
-
-const TYPE_TITLE_KEYS: Record<string, string> = {
-  [REALTIME_MESSAGE_TYPES.notifyCreated]: 'realtime.types.notifyCreated',
-  [REALTIME_MESSAGE_TYPES.messageCreated]: 'realtime.types.messageCreated',
-  [REALTIME_MESSAGE_TYPES.todoCreated]: 'realtime.types.todoCreated',
-  [REALTIME_MESSAGE_TYPES.todoUpdated]: 'realtime.types.todoUpdated',
-  [REALTIME_MESSAGE_TYPES.todoCompleted]: 'realtime.types.todoCompleted',
-}
-
-const TYPE_ICONS: Record<string, string> = {
-  [REALTIME_MESSAGE_TYPES.notifyCreated]: 'icon-park-outline:remind',
-  [REALTIME_MESSAGE_TYPES.messageCreated]: 'icon-park-outline:comment-one',
-  [REALTIME_MESSAGE_TYPES.todoCreated]: 'icon-park-outline:tips-one',
-  [REALTIME_MESSAGE_TYPES.todoUpdated]: 'icon-park-outline:tips-one',
-  [REALTIME_MESSAGE_TYPES.todoCompleted]: 'icon-park-outline:check-one',
-}
-
-const LEVEL_TAG_TYPES: Array<NonNullable<Entity.Message['tagType']>> = ['error', 'info', 'success', 'warning']
 
 const MESSAGE_LEVEL_LABEL_KEYS: Record<MessageLevel, string> = {
   info: 'messageCenter.level.info',
@@ -52,58 +25,40 @@ const MESSAGE_LEVEL_TAG_TYPES: Record<MessageLevel, 'info' | 'success' | 'warnin
   error: 'error',
 }
 
+const notifications = computed(() => messageCenter.notifications)
+const todos = computed(() => messageCenter.todos)
 const inbox = computed(() => messageCenter.inbox)
+const notificationUnread = computed(() => messageCenter.notificationUnreadCount)
+const messageUnread = computed(() => messageCenter.messageUnreadCount)
+const todoUnread = computed(() => messageCenter.todoOpenCount)
+const totalUnread = computed(() => messageCenter.unreadCount)
 
-function dataOf(item: MessageCenterItem): Record<string, unknown> {
-  const data = item.message.data
-  if (typeof data !== 'object' || data === null || Array.isArray(data))
-    return {}
-  return data as Record<string, unknown>
+watch(visible, (open) => {
+  if (open)
+    ensurePanelLoaded()
+})
+
+watch(currentTab, (tab) => {
+  if (tab === 0 && !messageCenter.notifications.loaded)
+    void messageCenter.refreshNotifications({ silent: true })
+  if (tab === 1)
+    ensureInboxLoaded()
+  if (tab === 2 && !messageCenter.todos.loaded)
+    void messageCenter.refreshTodos({ silent: true })
+})
+
+function ensurePanelLoaded() {
+  void messageCenter.refreshAllCounts(true)
+  if (!messageCenter.inbox.loaded || messageCenter.inbox.dirty)
+    void messageCenter.loadInbox({ silent: true })
+  void messageCenter.refreshNotifications({ silent: true })
+  void messageCenter.refreshTodos({ silent: true })
 }
 
-function readText(item: MessageCenterItem, keys: string[]): string | undefined {
-  const data = dataOf(item)
-  for (const key of keys) {
-    const value = data[key]
-    if (typeof value === 'string' && value.trim())
-      return value.trim()
-  }
-  return undefined
-}
-
-function resolveTagType(item: MessageCenterItem): NonNullable<Entity.Message['tagType']> {
-  const level = dataOf(item).level
-  if (typeof level === 'string' && LEVEL_TAG_TYPES.includes(level as NonNullable<Entity.Message['tagType']>))
-    return level as NonNullable<Entity.Message['tagType']>
-  if (item.message.type === REALTIME_MESSAGE_TYPES.todoCompleted)
-    return 'success'
-  if (item.message.type === REALTIME_MESSAGE_TYPES.todoUpdated)
-    return 'warning'
-  return 'info'
-}
-
-function resolveTagTitle(type: string): string {
-  if (type === REALTIME_MESSAGE_TYPES.todoCompleted)
-    return t('realtime.tags.completed')
-  if (type === REALTIME_MESSAGE_TYPES.todoUpdated)
-    return t('realtime.tags.updated')
-  return t('realtime.tags.new')
-}
-
-function toDisplayItem(item: MessageCenterItem): Entity.Message {
-  const message = item.message
-  const titleKey = TYPE_TITLE_KEYS[message.type]
-  return {
-    id: item.key,
-    type: item.category === 'notification' ? 0 : item.category === 'message' ? 1 : 2,
-    title: readText(item, ['title', 'subject']) ?? t(titleKey ?? 'realtime.types.unknown'),
-    icon: TYPE_ICONS[message.type] ?? 'icon-park-outline:remind',
-    tagTitle: resolveTagTitle(message.type),
-    tagType: resolveTagType(item),
-    description: readText(item, ['description', 'content', 'summary', 'body']),
-    isRead: item.isRead,
-    date: formatDateTime(message.ts),
-  }
+function ensureInboxLoaded() {
+  void messageCenter.refreshUnreadCount(true)
+  if (!messageCenter.inbox.loaded || messageCenter.inbox.dirty)
+    void messageCenter.loadInbox({ silent: true })
 }
 
 function messageLevelLabel(level: MessageLevel) {
@@ -114,31 +69,39 @@ function messageLevelTagType(level: MessageLevel) {
   return MESSAGE_LEVEL_TAG_TYPES[level] ?? 'info'
 }
 
-const notificationList = computed(() => messageCenter.notifications.map(toDisplayItem))
-const todoList = computed(() => messageCenter.todos.map(toDisplayItem))
-const notificationUnread = computed(() => messageCenter.notifications.filter(item => !item.isRead).length)
-const messageUnread = computed(() => messageCenter.inbox.unreadCount)
-const todoUnread = computed(() => messageCenter.todos.filter(item => !item.isRead).length)
-const totalUnread = computed(() => messageCenter.unreadCount)
+function todoEmptyKey() {
+  return todos.value.filter === 'completed' ? 'notices.todoEmptyCompleted' : 'notices.todoEmptyOpen'
+}
 
-watch(visible, (open) => {
-  if (open)
-    ensureInboxLoaded()
-})
+async function readNotification(id: string) {
+  await messageCenter.markNotificationAsRead(id)
+}
 
-watch(currentTab, (tab) => {
-  if (tab === 1)
-    ensureInboxLoaded()
-})
+async function markAllNotificationsRead() {
+  const updated = await messageCenter.markAllNotificationsAsRead()
+  if (updated > 0)
+    window.$message?.success(t('notices.notificationMarkedAll', { count: updated }))
+}
 
-function ensureInboxLoaded() {
-  void messageCenter.refreshUnreadCount(true)
-  if (!messageCenter.inbox.loaded || messageCenter.inbox.dirty)
-    void messageCenter.loadInbox({ silent: true })
+function changeTodoFilter(value: string | number | boolean) {
+  const filter = value === 'completed' ? 'completed' : 'open'
+  if (filter === todos.value.filter)
+    return
+  void messageCenter.setTodoFilter(filter)
+}
+
+async function completeTodoItem(id: string) {
+  const result = await messageCenter.completeTodoItem(id)
+  if (!result) {
+    window.$message?.error(t('notices.todoCompleteFailed'))
+    return
+  }
+  window.$message?.success(t('notices.todoCompleteSuccess'))
 }
 
 function handleRead(id: string) {
-  messageCenter.markRead(TAB_CATEGORIES[currentTab.value], id)
+  if (currentTab.value === 0)
+    void readNotification(id)
 }
 
 async function markAllRead() {
@@ -187,7 +150,60 @@ function goMessageCenter() {
             <n-badge type="info" :value="notificationUnread" :max="99" />
           </n-space>
         </template>
-        <NoticeList :list="notificationList" :empty-text="$t('realtime.empty')" @read="handleRead" />
+        <div class="panel">
+          <div class="panel-bar">
+            <n-text depth="3" class="text-xs">
+              {{ t('messageCenter.unreadBadge', { count: notificationUnread }) }}
+            </n-text>
+            <n-button
+              text
+              type="primary"
+              size="tiny"
+              :disabled="notificationUnread === 0"
+              :loading="notifications.markingAll"
+              @click="markAllNotificationsRead"
+            >
+              {{ t('notices.notificationMarkAllRead') }}
+            </n-button>
+          </div>
+          <div v-if="notifications.loading && !notifications.loaded" class="notice-empty">
+            <n-spin size="small" />
+          </div>
+          <div v-else-if="notifications.items.length === 0" class="notice-empty">
+            <n-empty
+              :description="notifications.error ? t('notices.notificationLoadFailed') : t('notices.notificationEmpty')"
+            />
+          </div>
+          <n-scrollbar v-else style="height: 360px">
+            <n-list hoverable clickable>
+              <n-list-item v-for="item in notifications.items" :key="item.id" @click="handleRead(item.id)">
+                <n-thing content-indented :class="{ 'opacity-30': item.readAt !== null }">
+                  <template #header>
+                    <n-ellipsis :line-clamp="1">
+                      {{ item.title }}
+                    </n-ellipsis>
+                  </template>
+                  <template #avatar>
+                    <nova-icon icon="icon-park-outline:remind" :size="30" class="c-primary" />
+                  </template>
+                  <template #header-extra>
+                    <n-tag :bordered="false" :type="messageLevelTagType(item.level)" size="small">
+                      {{ messageLevelLabel(item.level) }}
+                    </n-tag>
+                  </template>
+                  <template #description>
+                    <n-ellipsis :line-clamp="2">
+                      {{ item.content }}
+                    </n-ellipsis>
+                  </template>
+                  <template #footer>
+                    {{ formatDateTime(item.createdAt) }}
+                  </template>
+                </n-thing>
+              </n-list-item>
+            </n-list>
+          </n-scrollbar>
+        </div>
       </n-tab-pane>
       <n-tab-pane :name="1">
         <template #tab>
@@ -196,8 +212,8 @@ function goMessageCenter() {
             <n-badge type="warning" :value="messageUnread" :max="99" />
           </n-space>
         </template>
-        <div class="message-panel">
-          <div class="message-panel-bar">
+        <div class="panel">
+          <div class="panel-bar">
             <n-text depth="3" class="text-xs">
               {{ t('messageCenter.unreadBadge', { count: inbox.unreadCount }) }}
             </n-text>
@@ -261,17 +277,96 @@ function goMessageCenter() {
             <n-badge type="error" :value="todoUnread" :max="99" />
           </n-space>
         </template>
-        <NoticeList :list="todoList" :empty-text="$t('realtime.empty')" @read="handleRead" />
+        <div class="panel">
+          <div class="panel-bar">
+            <n-radio-group
+              :value="todos.filter === 'completed' ? 'completed' : 'open'"
+              size="small"
+              @update:value="changeTodoFilter"
+            >
+              <n-radio-button value="open">
+                {{ t('notices.todoFilterOpen') }}
+              </n-radio-button>
+              <n-radio-button value="completed">
+                {{ t('notices.todoFilterCompleted') }}
+              </n-radio-button>
+            </n-radio-group>
+            <n-text depth="3" class="text-xs">
+              {{ t('notices.todoOpenBadge', { count: todoUnread }) }}
+            </n-text>
+          </div>
+          <div v-if="todos.loading && !todos.loaded" class="notice-empty">
+            <n-spin size="small" />
+          </div>
+          <div v-else-if="todos.items.length === 0" class="notice-empty">
+            <n-empty
+              :description="todos.error ? t('notices.todoLoadFailed') : t(todoEmptyKey())"
+            />
+          </div>
+          <n-scrollbar v-else style="height: 360px">
+            <n-list hoverable>
+              <n-list-item v-for="item in todos.items" :key="item.id">
+                <n-thing content-indented :class="{ 'opacity-30': item.completedAt !== null }">
+                  <template #header>
+                    <n-ellipsis :line-clamp="1">
+                      {{ item.title }}
+                    </n-ellipsis>
+                  </template>
+                  <template #avatar>
+                    <nova-icon
+                      :icon="item.completedAt !== null ? 'icon-park-outline:check-one' : 'icon-park-outline:tips-one'"
+                      :size="30"
+                      class="todo-icon"
+                      :class="{ 'is-done': item.completedAt !== null }"
+                    />
+                  </template>
+                  <template #header-extra>
+                    <n-space :size="6" align="center">
+                      <n-tag :bordered="false" :type="messageLevelTagType(item.level)" size="small">
+                        {{ messageLevelLabel(item.level) }}
+                      </n-tag>
+                      <n-button
+                        v-if="item.completedAt === null"
+                        text
+                        type="primary"
+                        size="tiny"
+                        :loading="todos.completingId === item.id"
+                        @click="completeTodoItem(item.id)"
+                      >
+                        {{ t('notices.todoComplete') }}
+                      </n-button>
+                      <n-tag v-else :bordered="false" type="success" size="small">
+                        {{ t('notices.todoCompleted') }}
+                      </n-tag>
+                    </n-space>
+                  </template>
+                  <template #description>
+                    <n-ellipsis :line-clamp="2">
+                      {{ item.content }}
+                    </n-ellipsis>
+                  </template>
+                  <template #footer>
+                    {{ formatDateTime(item.createdAt) }}
+                    <span v-if="item.completedAt !== null">
+                      · {{ t('notices.todoCompletedAt', { time: formatDateTime(item.completedAt) }) }}
+                    </span>
+                  </template>
+                </n-thing>
+              </n-list-item>
+            </n-list>
+          </n-scrollbar>
+        </div>
       </n-tab-pane>
     </n-tabs>
   </n-popover>
 </template>
 
 <style scoped>
-.message-panel-bar {
+.panel-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 34px;
   padding: 8px 16px 4px;
   border-bottom: 1px solid var(--divider-color);
 }
@@ -281,5 +376,13 @@ function goMessageCenter() {
   align-items: center;
   justify-content: center;
   height: 160px;
+}
+
+.todo-icon {
+  color: var(--primary-color);
+}
+
+.todo-icon.is-done {
+  color: var(--success-color);
 }
 </style>
