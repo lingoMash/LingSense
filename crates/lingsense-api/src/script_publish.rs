@@ -105,7 +105,15 @@ async fn upload_package_file(
         .latest_file_in_folder(folder_id, name)
         .await
         .map_err(|error| map_store(request_id, locale, error))?;
-    if latest.is_some_and(|file| file.hash == hash) {
+    // 数据库记录存在不代表对象仍在：对象缺失时必须重新上传并写回最终键。
+    if let Some(file) = latest
+        && file.hash == hash
+        && state
+            .blob
+            .exists(&file.object_key)
+            .await
+            .map_err(|error| map_store(request_id, locale, error))?
+    {
         return Ok(false);
     }
     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
@@ -161,7 +169,7 @@ async fn upload_package_file(
             },
             &entry,
             async |content_reused| {
-                if content_reused {
+                if content_reused && state.blob.exists(&object_key).await? {
                     return Ok(());
                 }
                 state.blob.copy(&pending_key, &object_key).await

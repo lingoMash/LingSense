@@ -8,12 +8,49 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use metrics::{counter, histogram};
-use rig_core::completion::message::AssistantContent;
-use rig_core::completion::{FinishReason, Usage};
+use rig_core::completion::message::{
+    AssistantContent, DocumentSourceKind, Image, ImageMediaType, UserContent,
+};
+use rig_core::completion::{FinishReason, Message, Usage};
 use rig_core::streaming::{Item, Relayed, StreamEvent, StreamEvents};
 
-use crate::chat::{ChatEvent, ChatStream};
+use crate::chat::{ChatEvent, ChatImage, ChatStream};
 use crate::error::LlmError;
+
+/// 构造图文用户消息：文本在前，图片按给定顺序附后；未识别的媒体类型返回配置错误。
+pub(crate) fn build_user_message(prompt: &str, images: &[ChatImage]) -> Result<Message, LlmError> {
+    let mut content = Vec::with_capacity(images.len() + 1);
+    content.push(UserContent::text(prompt.to_owned()));
+    for image in images {
+        let media_type = media_type_from_mime(&image.media_type).ok_or_else(|| {
+            LlmError::Configuration(format!(
+                "unsupported image media type: {}",
+                image.media_type
+            ))
+        })?;
+        content.push(UserContent::Image(Image {
+            data: DocumentSourceKind::Base64(image.base64.clone()),
+            media_type: Some(media_type),
+            detail: None,
+            native: None,
+        }));
+    }
+    Ok(Message::User { content })
+}
+
+/// 把平台 MIME 字符串映射为 rig 图片媒体类型。
+fn media_type_from_mime(value: &str) -> Option<ImageMediaType> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "image/jpeg" | "image/jpg" => Some(ImageMediaType::JPEG),
+        "image/png" => Some(ImageMediaType::PNG),
+        "image/gif" => Some(ImageMediaType::GIF),
+        "image/webp" => Some(ImageMediaType::WEBP),
+        "image/heic" => Some(ImageMediaType::HEIC),
+        "image/heif" => Some(ImageMediaType::HEIF),
+        "image/svg+xml" => Some(ImageMediaType::SVG),
+        _ => None,
+    }
+}
 
 /// rig 的 relay 流状态机：把协议事件折叠为归一化事件。
 struct RelayState {

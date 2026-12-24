@@ -157,17 +157,68 @@ impl MeilisearchClient {
         query: &str,
         limit: u64,
     ) -> Result<SearchResults, StoreError> {
+        self.search_with_filter(index, query, limit, None).await
+    }
+
+    /// 关键字检索，可附带 Meilisearch 过滤表达式（要求索引已配置对应可过滤属性）。
+    pub async fn search_with_filter(
+        &self,
+        index: &str,
+        query: &str,
+        limit: u64,
+        filter: Option<&str>,
+    ) -> Result<SearchResults, StoreError> {
         let path = format!("/indexes/{index}/search");
+        let mut payload = json!({
+            "q": query,
+            "limit": limit,
+        });
+        if let Some(filter) = filter {
+            payload["filter"] = json!(filter);
+        }
         let (status, body) = self
-            .send(self.http.post(self.url(&path)).json(&json!({
-                "q": query,
-                "limit": limit,
-            })))
+            .send(self.http.post(self.url(&path)).json(&payload))
             .await?;
         if !status.is_success() {
             return Err(self.failure("search documents", status, &body));
         }
         Self::parse(&body, "search documents")
+    }
+
+    /// 更新索引设置（如可过滤属性）；返回异步任务句柄。
+    pub async fn update_settings(
+        &self,
+        index: &str,
+        settings: &Value,
+    ) -> Result<SearchTask, StoreError> {
+        let path = format!("/indexes/{index}/settings");
+        let (status, body) = self
+            .send(self.http.patch(self.url(&path)).json(settings))
+            .await?;
+        if !status.is_success() {
+            return Err(self.failure("update index settings", status, &body));
+        }
+        Self::parse(&body, "update index settings")
+    }
+
+    /// 按过滤表达式删除索引中的文档；索引不存在按 Meilisearch 任务语义处理。
+    pub async fn delete_documents_by_filter(
+        &self,
+        index: &str,
+        filter: &str,
+    ) -> Result<SearchTask, StoreError> {
+        let path = format!("/indexes/{index}/documents/delete");
+        let (status, body) = self
+            .send(
+                self.http
+                    .post(self.url(&path))
+                    .json(&json!({ "filter": filter })),
+            )
+            .await?;
+        if !status.is_success() {
+            return Err(self.failure("delete documents", status, &body));
+        }
+        Self::parse(&body, "delete documents")
     }
 
     /// 读取异步任务状态，供写入后等待索引完成。

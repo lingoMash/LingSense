@@ -204,6 +204,7 @@ async fn seed_import_is_idempotent_and_respects_existing_configuration() {
                 format: "openai".to_owned(),
                 base_url: "https://proxy.example.com/v1".to_owned(),
                 api_key: None,
+                proxy_url: None,
                 timeout_ms: 45_000,
             },
             &lingsense_store::SysAuditEntry::new("test", "test.online-edit"),

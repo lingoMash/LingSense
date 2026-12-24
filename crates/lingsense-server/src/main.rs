@@ -15,7 +15,7 @@ use lingsense_auth::{
 };
 use lingsense_core::config::{AppConfig, ModelConfig, ScheduleConfig, ScriptsConfig};
 use lingsense_core::id::IdGenerator;
-use lingsense_llm::{ChatModel, OpenAiChatModel, OpenAiModelConfig};
+use lingsense_gateway::{ModelGateway, ModelRuntimeConfig};
 use lingsense_mq::Nats;
 use lingsense_rhai::{ScriptLimits, ScriptRuntime, ScriptRuntimeConfig};
 use lingsense_store::{
@@ -326,8 +326,23 @@ async fn main() -> Result<()> {
         config.schedule.clone(),
         config.id.node_id,
     );
+    // 模型调用网关端口：统一解析连接配置、调用上游并回写用量 / 探活。
+    let model_gateway = ModelGateway::new();
+    // 知识库入库 worker：后台认领待处理文档并执行解析 / 嵌入 / 关系抽取。
+    let knowledge_worker = lingsense_knowledge::worker::spawn_worker(
+        lingsense_knowledge::KnowledgeDeps {
+            database: database.clone(),
+            gateway: model_gateway,
+            blob: blob.clone(),
+            vector: vector.clone(),
+            search: search.clone(),
+            graph: graph.clone(),
+        },
+        WorkspaceScope::bootstrap(),
+    );
     let state = AppState {
         database,
+        model_gateway,
         cache,
         nats,
         blob,
@@ -356,7 +371,8 @@ async fn main() -> Result<()> {
         metrics: lingsense_api::metrics::install(),
     };
     let spike_state = spike::SpikeState {
-        model: build_model(&config.model),
+        gateway: model_gateway,
+        model: build_model(&model_gateway, &config.model),
         database: state.database.clone(),
         auth,
     };
@@ -379,6 +395,7 @@ async fn main() -> Result<()> {
     .await
     .context("HTTP server exited with an error")?;
     schedule.shutdown().await;
+    knowledge_worker.abort();
     Ok(())
 }
 
@@ -929,8 +946,10 @@ fn valid_file_folder(folder: &str) -> bool {
     })
 }
 
-/// 按配置构造模型客户端；未配置密钥或供应商不支持时返回 `None`。
-fn build_model(config: &ModelConfig) -> Option<Arc<dyn ChatModel>> {
+/// 按配置构造旧 `/spike/chat` 通道的运行时配置；未配置密钥或供应商不支持时返回 `None`。
+///
+/// 客户端构造与调用统一经模型调用网关端口；启动时只做配置预检，不发起网络请求。
+fn build_model(gateway: &ModelGateway, config: &ModelConfig) -> Option<ModelRuntimeConfig> {
     if config.api_key.trim().is_empty() {
         tracing::warn!("model.api_key is empty; /spike/chat is disabled");
         return None;
@@ -942,13 +961,9 @@ fn build_model(config: &ModelConfig) -> Option<Arc<dyn ChatModel>> {
         );
         return None;
     }
-    match OpenAiChatModel::new(OpenAiModelConfig {
-        base_url: config.base_url.clone(),
-        api_key: config.api_key.clone(),
-        name: config.name.clone(),
-        timeout: Duration::from_millis(config.timeout_ms),
-    }) {
-        Ok(model) => Some(Arc::new(model)),
+    let runtime = ModelRuntimeConfig::from_model_config(config);
+    match gateway.validate_chat_config(&runtime) {
+        Ok(()) => Some(runtime),
         Err(error) => {
             tracing::warn!(error = %error, "invalid model configuration; /spike/chat is disabled");
             None

@@ -31,6 +31,10 @@ pub struct SysModelConnection {
     pub api_key_masked: Option<String>,
     /// 是否已配置凭据。
     pub has_api_key: bool,
+    /// 代理地址掩码（隐藏口令）；未配置代理时为空。
+    pub proxy_url_masked: Option<String>,
+    /// 是否已配置代理。
+    pub has_proxy: bool,
     /// 请求超时（毫秒）。
     pub timeout_ms: i32,
     /// 状态：`active` / `disabled`。
@@ -62,6 +66,8 @@ pub struct SysModelConnectionTarget {
     pub base_url: String,
     /// 明文凭据；免认证连接为空串。
     pub api_key: String,
+    /// 出站代理地址；`None` 表示直连。
+    pub proxy_url: Option<String>,
     /// 请求超时（毫秒）。
     pub timeout_ms: i32,
 }
@@ -73,6 +79,7 @@ impl std::fmt::Debug for SysModelConnectionTarget {
             .field("format", &self.format)
             .field("base_url", &self.base_url)
             .field("api_key", &"[redacted]")
+            .field("proxy_url", &self.proxy_url.as_ref().map(|_| "[redacted]"))
             .field("timeout_ms", &self.timeout_ms)
             .finish()
     }
@@ -91,6 +98,8 @@ pub struct SysModelConnectionInput {
     pub base_url: String,
     /// 凭据；创建时缺省存空串，更新时 `None` 或空串表示保留原值。
     pub api_key: Option<String>,
+    /// 出站代理地址；创建时 `None`/空串表示直连，更新时 `None` 保留原值、空串清除、非空设置。
+    pub proxy_url: Option<String>,
     /// 请求超时（毫秒）。
     pub timeout_ms: i32,
 }
@@ -104,6 +113,7 @@ impl std::fmt::Debug for SysModelConnectionInput {
             .field("format", &self.format)
             .field("base_url", &self.base_url)
             .field("api_key", &self.api_key.as_ref().map(|_| "[redacted]"))
+            .field("proxy_url", &self.proxy_url.as_ref().map(|_| "[redacted]"))
             .field("timeout_ms", &self.timeout_ms)
             .finish()
     }
@@ -125,6 +135,28 @@ pub fn mask_api_key(secret: &str) -> String {
     };
     let prefix: String = chars[..prefix_len].iter().collect();
     format!("{prefix}****{suffix}")
+}
+
+/// 代理地址掩码：隐藏 URL 口令，保留协议、用户名、主机与端口；无口令时原样返回。
+pub fn mask_proxy_url(secret: &str) -> String {
+    let trimmed = secret.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let Ok(mut url) = url::Url::parse(trimmed) else {
+        return "****".to_owned();
+    };
+    if url.password().is_none() {
+        return trimmed.to_owned();
+    }
+    let _ = url.set_password(Some("****"));
+    let mut masked = url.to_string();
+    if !trimmed.ends_with('/')
+        && let Some(stripped) = masked.strip_suffix('/')
+    {
+        masked = stripped.to_owned();
+    }
+    masked
 }
 
 /// 连接名归一化：去除首尾空白并校验长度与非控制字符。
@@ -161,7 +193,7 @@ impl<'a> SysModelConnectionRepository<'a> {
     ) -> Result<(Vec<SysModelConnection>, i64), StoreError> {
         let workspace_id = self.inner.scope().workspace_id().as_i64();
         let rows = sqlx::query_as::<_, SysModelConnectionRow>(
-            "SELECT id, workspace_id, name, vendor, format, base_url, api_key, timeout_ms,
+            "SELECT id, workspace_id, name, vendor, format, base_url, api_key, proxy_url, timeout_ms,
                     status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                     created_at, updated_at
              FROM sys_model_connections
@@ -202,7 +234,7 @@ impl<'a> SysModelConnectionRepository<'a> {
     /// 按 ID 读取连接。
     pub async fn find(&self, id: SnowflakeId) -> Result<Option<SysModelConnection>, StoreError> {
         let row = sqlx::query_as::<_, SysModelConnectionRow>(
-            "SELECT id, workspace_id, name, vendor, format, base_url, api_key, timeout_ms,
+            "SELECT id, workspace_id, name, vendor, format, base_url, api_key, proxy_url, timeout_ms,
                     status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                     created_at, updated_at
              FROM sys_model_connections
@@ -232,7 +264,7 @@ impl<'a> SysModelConnectionRepository<'a> {
         id: SnowflakeId,
     ) -> Result<Option<SysModelConnectionTarget>, StoreError> {
         let row = sqlx::query_as::<_, SysModelConnectionTargetRow>(
-            "SELECT format, base_url, api_key, timeout_ms
+            "SELECT format, base_url, api_key, proxy_url, timeout_ms
              FROM sys_model_connections
              WHERE workspace_id = $1 AND id = $2",
         )
@@ -254,11 +286,12 @@ impl<'a> SysModelConnectionRepository<'a> {
         let mut tx = self.inner.pool().begin().await?;
         let id = self.inner.ids().next_id();
         let api_key = input.api_key.unwrap_or_default();
+        let proxy_url = input.proxy_url.unwrap_or_default();
         let row = sqlx::query_as::<_, SysModelConnectionRow>(
             "INSERT INTO sys_model_connections
-                 (id, workspace_id, name, vendor, format, base_url, api_key, timeout_ms, version)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1)
-             RETURNING id, workspace_id, name, vendor, format, base_url, api_key, timeout_ms,
+                 (id, workspace_id, name, vendor, format, base_url, api_key, proxy_url, timeout_ms, version)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)
+             RETURNING id, workspace_id, name, vendor, format, base_url, api_key, proxy_url, timeout_ms,
                        status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                        created_at, updated_at",
         )
@@ -269,6 +302,7 @@ impl<'a> SysModelConnectionRepository<'a> {
         .bind(&input.format)
         .bind(&input.base_url)
         .bind(&api_key)
+        .bind(&proxy_url)
         .bind(input.timeout_ms)
         .fetch_one(&mut *tx)
         .await
@@ -291,7 +325,7 @@ impl<'a> SysModelConnectionRepository<'a> {
         let workspace_id = self.inner.scope().workspace_id();
         let mut tx = self.inner.pool().begin().await?;
         let current = sqlx::query_as::<_, SysModelConnectionRow>(
-            "SELECT id, workspace_id, name, vendor, format, base_url, api_key, timeout_ms,
+            "SELECT id, workspace_id, name, vendor, format, base_url, api_key, proxy_url, timeout_ms,
                     status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                     created_at, updated_at
              FROM sys_model_connections
@@ -312,12 +346,16 @@ impl<'a> SysModelConnectionRepository<'a> {
             Some(value) if !value.is_empty() => value,
             _ => current.api_key,
         };
+        let proxy_url = match input.proxy_url {
+            Some(value) => value,
+            None => current.proxy_url,
+        };
         let updated = sqlx::query_as::<_, SysModelConnectionRow>(
             "UPDATE sys_model_connections
              SET name = $1, vendor = $2, format = $3, base_url = $4, api_key = $5,
-                 timeout_ms = $6, version = version + 1, updated_at = now()
-             WHERE workspace_id = $7 AND id = $8 AND version = $9
-             RETURNING id, workspace_id, name, vendor, format, base_url, api_key, timeout_ms,
+                 proxy_url = $6, timeout_ms = $7, version = version + 1, updated_at = now()
+             WHERE workspace_id = $8 AND id = $9 AND version = $10
+             RETURNING id, workspace_id, name, vendor, format, base_url, api_key, proxy_url, timeout_ms,
                        status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                        created_at, updated_at",
         )
@@ -326,6 +364,7 @@ impl<'a> SysModelConnectionRepository<'a> {
         .bind(&input.format)
         .bind(&input.base_url)
         .bind(&api_key)
+        .bind(&proxy_url)
         .bind(input.timeout_ms)
         .bind(workspace_id.as_i64())
         .bind(id.as_i64())
@@ -353,7 +392,7 @@ impl<'a> SysModelConnectionRepository<'a> {
         let workspace_id = self.inner.scope().workspace_id();
         let mut tx = self.inner.pool().begin().await?;
         let current = sqlx::query_as::<_, SysModelConnectionRow>(
-            "SELECT id, workspace_id, name, vendor, format, base_url, api_key, timeout_ms,
+            "SELECT id, workspace_id, name, vendor, format, base_url, api_key, proxy_url, timeout_ms,
                     status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                     created_at, updated_at
              FROM sys_model_connections
@@ -374,7 +413,7 @@ impl<'a> SysModelConnectionRepository<'a> {
             "UPDATE sys_model_connections
              SET status = $1, version = version + 1, updated_at = now()
              WHERE workspace_id = $2 AND id = $3 AND version = $4
-             RETURNING id, workspace_id, name, vendor, format, base_url, api_key, timeout_ms,
+             RETURNING id, workspace_id, name, vendor, format, base_url, api_key, proxy_url, timeout_ms,
                        status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                        created_at, updated_at",
         )
@@ -408,7 +447,7 @@ impl<'a> SysModelConnectionRepository<'a> {
              SET probe_state = $1, probe_reason = $2, probe_latency_ms = $3, probe_error = $4,
                  probe_at = now(), updated_at = now()
              WHERE workspace_id = $5 AND id = $6
-             RETURNING id, workspace_id, name, vendor, format, base_url, api_key, timeout_ms,
+             RETURNING id, workspace_id, name, vendor, format, base_url, api_key, proxy_url, timeout_ms,
                        status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                        created_at, updated_at",
         )
@@ -485,6 +524,7 @@ struct SysModelConnectionRow {
     format: String,
     base_url: String,
     api_key: String,
+    proxy_url: String,
     timeout_ms: i32,
     status: String,
     probe_state: String,
@@ -503,6 +543,7 @@ struct SysModelConnectionTargetRow {
     format: String,
     base_url: String,
     api_key: String,
+    proxy_url: String,
     timeout_ms: i32,
 }
 
@@ -512,6 +553,7 @@ impl From<SysModelConnectionTargetRow> for SysModelConnectionTarget {
             format: row.format,
             base_url: row.base_url,
             api_key: row.api_key,
+            proxy_url: (!row.proxy_url.is_empty()).then_some(row.proxy_url),
             timeout_ms: row.timeout_ms,
         }
     }
@@ -521,6 +563,8 @@ impl From<SysModelConnectionRow> for SysModelConnection {
     fn from(row: SysModelConnectionRow) -> Self {
         let has_api_key = !row.api_key.is_empty();
         let api_key_masked = has_api_key.then(|| mask_api_key(&row.api_key));
+        let has_proxy = !row.proxy_url.is_empty();
+        let proxy_url_masked = has_proxy.then(|| mask_proxy_url(&row.proxy_url));
         Self {
             id: SnowflakeId::from(row.id),
             workspace_id: SnowflakeId::from(row.workspace_id),
@@ -530,6 +574,8 @@ impl From<SysModelConnectionRow> for SysModelConnection {
             base_url: row.base_url,
             api_key_masked,
             has_api_key,
+            proxy_url_masked,
+            has_proxy,
             timeout_ms: row.timeout_ms,
             status: row.status,
             probe_state: row.probe_state,
@@ -565,6 +611,25 @@ mod tests {
     }
 
     #[test]
+    fn masks_proxy_url_password() {
+        let cases = [
+            ("", ""),
+            ("http://127.0.0.1:7890", "http://127.0.0.1:7890"),
+            (
+                "http://user:secret@127.0.0.1:7890",
+                "http://user:****@127.0.0.1:7890",
+            ),
+            (
+                "socks5://alice:p%40ss@proxy.local:1080",
+                "socks5://alice:****@proxy.local:1080",
+            ),
+        ];
+        for (secret, expected) in cases {
+            assert_eq!(mask_proxy_url(secret), expected, "用例：{secret}");
+        }
+    }
+
+    #[test]
     fn normalizes_and_rejects_connection_name() {
         assert_eq!(normalize_name("  default  ").expect("应合法"), "default");
         for bad in ["", "   ", "a\nb"] {
@@ -588,12 +653,17 @@ mod tests {
             format: "openai".to_owned(),
             base_url: "https://api.openai.com/v1".to_owned(),
             api_key: Some("sk-super-secret-value".to_owned()),
+            proxy_url: Some("http://user:proxy-secret@127.0.0.1:7890".to_owned()),
             timeout_ms: 60_000,
         };
         let rendered = format!("{input:?}");
         assert!(
             !rendered.contains("sk-super-secret-value"),
             "调试输出不得包含密钥"
+        );
+        assert!(
+            !rendered.contains("proxy-secret"),
+            "调试输出不得包含代理口令"
         );
         assert!(rendered.contains("[redacted]"));
     }

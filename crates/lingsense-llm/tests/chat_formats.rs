@@ -39,6 +39,7 @@ async fn anthropic_streams_text_usage_and_done() {
         api_key: "test-key".to_owned(),
         name: "claude-test".to_owned(),
         timeout: Duration::from_secs(2),
+        proxy_url: None,
     })
     .expect("模型客户端应可构造");
     assert_eq!(model.provider(), "anthropic");
@@ -46,6 +47,7 @@ async fn anthropic_streams_text_usage_and_done() {
 
     let request = ChatRequest {
         prompt: "hi".to_owned(),
+        images: Vec::new(),
         max_tokens: Some(16),
         temperature: None,
     };
@@ -94,12 +96,14 @@ async fn gemini_streams_text_usage_and_done() {
         api_key: "test-key".to_owned(),
         name: "gemini-test".to_owned(),
         timeout: Duration::from_secs(2),
+        proxy_url: None,
     })
     .expect("模型客户端应可构造");
     assert_eq!(model.provider(), "gemini");
 
     let request = ChatRequest {
         prompt: "hi".to_owned(),
+        images: Vec::new(),
         max_tokens: Some(16),
         temperature: None,
     };
@@ -137,6 +141,7 @@ fn rejects_invalid_anthropic_and_gemini_configs() {
                 api_key: "key".to_owned(),
                 name: "model".to_owned(),
                 timeout: Duration::from_secs(1),
+                proxy_url: None,
             })
             .map(|_| ()),
             "anthropic 空端点",
@@ -147,6 +152,7 @@ fn rejects_invalid_anthropic_and_gemini_configs() {
                 api_key: String::new(),
                 name: "model".to_owned(),
                 timeout: Duration::from_secs(1),
+                proxy_url: None,
             })
             .map(|_| ()),
             "gemini 空密钥",
@@ -157,6 +163,7 @@ fn rejects_invalid_anthropic_and_gemini_configs() {
                 api_key: "key".to_owned(),
                 name: "model".to_owned(),
                 timeout: Duration::ZERO,
+                proxy_url: None,
             })
             .map(|_| ()),
             "gemini 零超时",

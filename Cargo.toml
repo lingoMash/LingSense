@@ -4,6 +4,8 @@ members = [
   "crates/lingsense-api",
   "crates/lingsense-auth",
   "crates/lingsense-core",
+  "crates/lingsense-gateway",
+  "crates/lingsense-knowledge",
   "crates/lingsense-llm",
   "crates/lingsense-mcp",
   "crates/lingsense-mq",
@@ -27,6 +29,8 @@ publish = false
 lingsense-api = { version = "0.2.0", path = "crates/lingsense-api" }
 lingsense-auth = { version = "0.2.0", path = "crates/lingsense-auth" }
 lingsense-core = { version = "0.2.0", path = "crates/lingsense-core" }
+lingsense-gateway = { version = "0.2.0", path = "crates/lingsense-gateway" }
+lingsense-knowledge = { version = "0.2.0", path = "crates/lingsense-knowledge" }
 lingsense-llm = { version = "0.2.0", path = "crates/lingsense-llm" }
 lingsense-mq = { version = "0.2.0", path = "crates/lingsense-mq" }
 lingsense-rhai = { version = "0.2.0", path = "crates/lingsense-rhai" }
@@ -96,18 +100,25 @@ url = "2"
 
 # 对象存储：S3 协议客户端，MinIO 只是默认实现。
 object_store = { version = "=0.14.2", default-features = false, features = ["aws"] }
+# 对象键还原：列举返回的编码键需百分号解码回业务原始键。
+percent-encoding = "=2.3.2"
 
 # 检索基础设施：Qdrant / Meilisearch 走 HTTP，Memgraph 走 Bolt。
-# reqwest 的 rustls 由 rig-core 统一启用，这里只补 JSON 能力。
+# reqwest 的 rustls 由 rig-core 统一启用，这里只补 JSON 与 multipart（语音转写上传）能力。
 reqwest = { version = "=0.13.5", default-features = false, features = [
   "json",
+  "multipart",
   "query",
   "rustls",
+  "socks",
 ] }
 neo4rs = { version = "=0.8.0", features = ["json"] }
 
 # 脚本引擎：业务脚本与系统脚本；`sync` 允许 Engine 跨线程复用，`serde` 负责 Dynamic ↔ JSON。
 rhai = { version = "=1.27.0", features = ["sync", "serde"] }
+
+# 知识库本地可读表格解析：CSV 读取与 Markdown 化（复杂文档与表格走外部文档解析模型）。
+csv = "=1.4.0"
 
 # 观测。
 tracing = "0.1.44"
@@ -137,6 +148,10 @@ wiremock = "0.6.5"
 # 关闭默认 feature 以排除 pdf / epub / tungstenite 相关的可选依赖。
 rig-core = { version = "=0.47.2", default-features = false, features = [
   "reqwest",
+  "rustls",
+] }
+# rig 的 reqwest 传输包装：仅 lingsense-llm 引用，用于注入带代理配置的 HTTP 客户端。
+rig-reqwest = { version = "=0.47.2", default-features = false, features = [
   "rustls",
 ] }
 

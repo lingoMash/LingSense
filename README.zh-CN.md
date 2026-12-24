@@ -45,6 +45,7 @@ crates/lingsense-auth      会话、主体快照、权限码、数据范围
 crates/lingsense-core      领域类型、ID、错误、配置 schema（不做 IO）
 crates/lingsense-store     PostgreSQL、Redis 缓存、迁移与 Repository
 crates/lingsense-llm       ChatModel 接口与 rig-core 适配
+crates/lingsense-gateway   进程内模型调用网关端口
 crates/lingsense-mcp       MCP 客户端与服务端
 crates/lingsense-rhai      Rhai 脚本运行时与 Host API
 crates/lingsense-runtime   Agent 执行循环、检查点、预算、审批
@@ -62,6 +63,7 @@ web/                       Vue 3 + Naive UI 管理控制台
 | `lingsense-core` | 领域类型、ID、错误码、事件、配置 schema 与稳定 DTO；不做任何 IO。 |
 | `lingsense-store` | 数据访问层：PostgreSQL 连接池与迁移、Repository、Redis 缓存封装与对象存储实现。 |
 | `lingsense-llm` | `ChatModel` 接口、`rig-core` 适配、模型注册表、流式归一化与用量计价。 |
+| `lingsense-gateway` | 进程内模型调用网关端口：统一连接运行时配置、上游调用、错误映射与用量 / 探活回写；唯一允许依赖 `lingsense-llm` 的 crate。 |
 | `lingsense-mcp` | MCP 客户端与服务端；唯一允许依赖 `rmcp` 的 crate。 |
 | `lingsense-rhai` | Rhai 脚本运行时：清单、加载顺序、Host API、跨脚本调用、菜单/页面注册与限额。 |
 | `lingsense-runtime` | Agent 定义与执行引擎：run loop、检查点、预算、审批、取消、恢复与 authz 快照。 |

@@ -6,7 +6,7 @@
 
 use lingsense_core::config::ModelConfig;
 use lingsense_core::id::SnowflakeId;
-use lingsense_llm::find_provider_option;
+use lingsense_gateway::find_provider_option;
 use lingsense_store::{
     Database, StoreError, SysAuditEntry, SysModelConnectionInput, SysModelConnectionRepository,
     SysModelInput, SysModelRepository, WorkspaceScope,
@@ -104,6 +104,7 @@ pub async fn import_model_seed(
                 format: SEED_FORMAT.to_owned(),
                 base_url: spec.base_url,
                 api_key: (!spec.api_key.is_empty()).then_some(spec.api_key),
+                proxy_url: None,
                 timeout_ms: spec.timeout_ms,
             },
             &connection_audit,
@@ -129,6 +130,7 @@ pub async fn import_model_seed(
                 connection_id: connection.id,
                 model: spec.model,
                 model_type: SEED_MODEL_TYPE.to_owned(),
+                context_window: None,
             },
             &model_audit,
         )

@@ -175,19 +175,53 @@ impl QdrantClient {
         vector: &[f32],
         limit: u64,
     ) -> Result<Vec<VectorHit>, StoreError> {
+        self.search_with_filter(collection, vector, limit, None)
+            .await
+    }
+
+    /// 按向量检索最相近的点，可附带 Qdrant 过滤条件（如按知识库 / 分类 / 文档过滤）。
+    pub async fn search_with_filter(
+        &self,
+        collection: &str,
+        vector: &[f32],
+        limit: u64,
+        filter: Option<&Value>,
+    ) -> Result<Vec<VectorHit>, StoreError> {
         let path = format!("/collections/{collection}/points/search");
+        let mut payload = json!({
+            "vector": vector,
+            "limit": limit,
+            "with_payload": true,
+        });
+        if let Some(filter) = filter {
+            payload["filter"] = filter.clone();
+        }
         let (status, body) = self
-            .send(self.http.post(self.url(&path)).json(&json!({
-                "vector": vector,
-                "limit": limit,
-                "with_payload": true,
-            })))
+            .send(self.http.post(self.url(&path)).json(&payload))
             .await?;
         if !status.is_success() {
             return Err(self.failure("search points", status, &body));
         }
         let response: ApiResponse<Vec<VectorHit>> = Self::parse(&body, "search points")?;
         Ok(response.result)
+    }
+
+    /// 按过滤条件删除向量点；集合不存在视为成功。
+    pub async fn delete_points(&self, collection: &str, filter: &Value) -> Result<(), StoreError> {
+        let path = format!("/collections/{collection}/points/delete");
+        let (status, body) = self
+            .send(
+                self.http
+                    .post(self.url(&path))
+                    .query(&[("wait", "true")])
+                    .json(&json!({ "filter": filter })),
+            )
+            .await?;
+        if status.is_success() || status == StatusCode::NOT_FOUND {
+            Ok(())
+        } else {
+            Err(self.failure("delete points", status, &body))
+        }
     }
 
     /// 拼接完整 URL。

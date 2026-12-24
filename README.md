@@ -45,6 +45,7 @@ crates/lingsense-auth      Sessions, principals, permission codes, data scopes
 crates/lingsense-core      Domain types, IDs, errors, config schema (no I/O)
 crates/lingsense-store     PostgreSQL, Redis cache, migrations, repositories
 crates/lingsense-llm       ChatModel interface and rig-core adapter
+crates/lingsense-gateway   In-process model invocation gateway port
 crates/lingsense-mcp       MCP client and server
 crates/lingsense-rhai      Rhai script runtime and Host API
 crates/lingsense-runtime   Agent run loop, checkpoints, budgets, approvals
@@ -62,6 +63,7 @@ web/                       Vue 3 + Naive UI admin console
 | `lingsense-core` | Domain types, IDs, error codes, events, config schema, and stable DTOs; performs no I/O. |
 | `lingsense-store` | Data access layer: PostgreSQL pools and migrations, repositories, Redis cache wrapper, and object storage implementation. |
 | `lingsense-llm` | `ChatModel` interface, `rig-core` adapter, model registry, streaming normalization, and usage pricing. |
+| `lingsense-gateway` | In-process model invocation gateway port: unified connection runtime config, upstream calls, error mapping, usage and probe writeback; the only crate allowed to depend on `lingsense-llm`. |
 | `lingsense-mcp` | MCP client and server; the only crate allowed to depend on `rmcp`. |
 | `lingsense-rhai` | Rhai script runtime: manifests, load order, Host API, cross-script calls, menu/page registration, and limits. |
 | `lingsense-runtime` | Agent definition and execution engine: run loop, checkpoints, budgets, approvals, cancellation, recovery, and authz snapshots. |

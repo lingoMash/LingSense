@@ -8,14 +8,17 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64.workspace = true
 futures.workspace = true
 metrics.workspace = true
 reqwest.workspace = true
 rig-core.workspace = true
+rig-reqwest.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 wiremock.workspace = true

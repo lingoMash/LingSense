@@ -4,7 +4,7 @@ import { toListParams } from './query'
 import { request } from '../http'
 
 /** 模型协议族。 */
-export type ModelFormat = 'openai' | 'anthropic' | 'gemini'
+export type ModelFormat = 'openai' | 'anthropic' | 'gemini' | 'docling'
 /** 连接启停状态。 */
 export type ModelConnectionStatus = 'active' | 'disabled'
 /** 连接最近一次探活结论。 */
@@ -37,6 +37,10 @@ export interface ModelConnectionRecord {
   baseUrl: string
   apiKeyMasked: string | null
   hasApiKey: boolean
+  /** 代理地址掩码（隐藏口令）；未配置代理时为空。 */
+  proxyUrlMasked: string | null
+  /** 是否已配置代理。 */
+  hasProxy: boolean
   timeoutMs: number
   status: ModelConnectionStatus
   probe: ModelConnectionProbe
@@ -52,6 +56,8 @@ export interface ModelConnectionPayload {
   format: ModelFormat
   baseUrl: string
   apiKey?: string | null
+  /** 代理地址；更新时省略表示保持原值，空串表示清除，非空表示设置。 */
+  proxyUrl?: string | null
   timeoutMs?: number
   version?: number
 }
@@ -120,6 +126,8 @@ export interface ModelRecord {
   connectionId: string
   model: string
   modelType: string
+  /** 模型上下文窗口大小（Token）；为空表示未知/未配置。 */
+  contextWindow: number | null
   capabilities: Record<string, unknown> | null
   overrides: Record<string, unknown>
   status: ModelStatus
@@ -134,12 +142,16 @@ export interface ModelCreatePayload {
   connectionId: string
   model: string
   modelType: string
+  /** 模型上下文窗口大小（Token）；省略或 null 表示未配置。 */
+  contextWindow?: number | null
 }
 
 /** 模型更新载荷。 */
 export interface ModelUpdatePayload {
   model: string
   modelType: string
+  /** 模型上下文窗口大小（Token）；null 表示清空为未配置。 */
+  contextWindow?: number | null
   version: number
 }
 

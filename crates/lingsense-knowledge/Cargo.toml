@@ -1,0 +1,28 @@
+[package]
+name = "lingsense-knowledge"
+description = "Knowledge base domain: access rules, document parsing, ingestion pipeline, hybrid retrieval, and storage folder mirroring."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+csv.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+lingsense-core.workspace = true
+lingsense-gateway.workspace = true
+lingsense-store.workspace = true
+
+[dev-dependencies]
+wiremock.workspace = true
+
+[lints]
+workspace = true

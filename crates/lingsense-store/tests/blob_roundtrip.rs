@@ -61,15 +61,20 @@ async fn uploads_downloads_copies_and_deletes_objects() {
     writer.finish().await.expect("完成上传失败");
 
     assert_eq!(read_all(&client, &pending).await, payload);
+    assert!(client.exists(&pending).await.expect("判断对象存在失败"));
+    assert!(!client.exists(&final_key).await.expect("判断对象存在失败"));
 
     client
         .copy(&pending, &final_key)
         .await
         .expect("复制对象失败");
     client.delete(&pending).await.expect("删除临时对象失败");
+    assert!(!client.exists(&pending).await.expect("判断对象存在失败"));
+    assert!(client.exists(&final_key).await.expect("判断对象存在失败"));
     assert_eq!(read_all(&client, &final_key).await, payload);
 
     client.delete(&final_key).await.expect("删除对象失败");
+    assert!(!client.exists(&final_key).await.expect("判断对象存在失败"));
     assert!(matches!(
         client.download(&final_key).await,
         Err(StoreError::BlobNotFound(_))
@@ -99,6 +104,41 @@ async fn download_bytes_enforces_size_limit() {
         .expect_err("超出上限应失败");
     assert!(error.to_string().contains("exceeding limit"), "{error}");
     client.delete(&pending).await.expect("删除对象失败");
+}
+
+#[tokio::test]
+#[ignore = "需要本地 MinIO 与访问凭据"]
+async fn lists_and_deletes_non_ascii_keys() {
+    let client = client().await;
+    let prefix = "knowledge/4190208-verify-blob/验证研发部/";
+    let key = format!("{prefix}指南 文档 #1.md");
+    let payload = b"non-ascii-key".to_vec();
+    client
+        .put_directory_marker(prefix)
+        .await
+        .expect("写入目录占位失败");
+    client
+        .put_bytes(&key, payload.clone())
+        .await
+        .expect("写入中文键对象失败");
+
+    let objects = client.list_prefix(prefix).await.expect("列举失败");
+    let listed = objects
+        .iter()
+        .find(|object| object.key == key)
+        .expect("列举应返回业务原始键");
+    assert_eq!(listed.size, payload.len() as u64);
+
+    // 用列举返回的键删除必须真正命中对象。
+    client.delete(&listed.key).await.expect("删除对象失败");
+    assert!(matches!(
+        client.download(&key).await,
+        Err(StoreError::BlobNotFound(_))
+    ));
+    client
+        .delete_directory_marker(prefix)
+        .await
+        .expect("删除目录占位失败");
 }
 
 #[tokio::test]

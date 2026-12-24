@@ -1,0 +1,25 @@
+[package]
+name = "lingsense-gateway"
+description = "In-process model invocation gateway port: unified runtime config, upstream calls, error mapping, usage and probe writeback."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+futures.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+lingsense-core.workspace = true
+lingsense-llm.workspace = true
+lingsense-store.workspace = true
+
+[dev-dependencies]
+sqlx.workspace = true
+tokio.workspace = true
+wiremock.workspace = true
+
+[lints]
+workspace = true

@@ -17,6 +17,7 @@ fn config(format: &str, base_url: String, fallback: Option<&str>) -> ConnectionP
         format: format.to_owned(),
         base_url,
         api_key: SECRET.to_owned(),
+        proxy_url: None,
         timeout: Duration::from_secs(2),
         fallback_model: fallback.map(str::to_owned),
     }

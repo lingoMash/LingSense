@@ -8,11 +8,13 @@ mod audit_fields;
 mod dept;
 mod dict;
 mod file;
+mod knowledge;
 mod kv;
 mod login_log;
 mod menu;
 mod message;
 mod model;
+mod model_business;
 mod model_connection;
 mod notification;
 mod param;
@@ -36,6 +38,15 @@ pub use file::{
     FileWrite, SysFile, SysFileFolder, SysFileInput, SysFileRepository, SysScriptFile,
     SysScriptFolder,
 };
+pub use knowledge::{
+    KNOWLEDGE_CLAIM_TIMEOUT_SECONDS, KNOWLEDGE_SCOPE_ALL, KNOWLEDGE_SCOPE_DEPT,
+    KNOWLEDGE_SCOPE_DEPT_AND_CHILDREN, KNOWLEDGE_STATUS_FAILED, KNOWLEDGE_STATUS_INDEXED,
+    KNOWLEDGE_STATUS_PENDING, KNOWLEDGE_STATUS_RUNNING, KbBase, KbBaseInput, KbCategory,
+    KbCategoryInput, KbChunk, KbChunkHit, KbChunkInput, KbDocument, KbDocumentInput, KbIndexChunk,
+    KbModelOption, KbRepository, KbSettings, KbVocabularyEntry, KbVocabularyInput,
+    normalize_description, normalize_document_name, normalize_label, normalize_vocabulary_aliases,
+    normalize_vocabulary_term, validate_read_scope,
+};
 pub use kv::SysToolKvRepository;
 pub use login_log::{SysLoginLog, SysLoginLogEntry, SysLoginLogFilter, SysLoginLogRepository};
 pub use menu::{SysMenu, SysMenuInput, SysMenuRepository};
@@ -44,9 +55,14 @@ pub use model::{
     MODEL_STATUS_ACTIVE, MODEL_STATUS_DISABLED, SysModel, SysModelFilter, SysModelInput,
     SysModelProbeCandidate, SysModelRepository, SysModelUpdate,
 };
+pub use model_business::{
+    MODEL_BUSINESS_STATUS_ACTIVE, MODEL_BUSINESS_STATUS_DISABLED, SysModelBusiness,
+    SysModelBusinessFilter, SysModelBusinessInput, SysModelBusinessRepository,
+    SysModelInvokeTarget, normalize_business_code, normalize_business_name,
+};
 pub use model_connection::{
     SysModelConnection, SysModelConnectionInput, SysModelConnectionRepository,
-    SysModelConnectionTarget, mask_api_key,
+    SysModelConnectionTarget, mask_api_key, mask_proxy_url,
 };
 pub use notification::{
     SysNotification, SysNotificationReadResult, SysNotificationRepository,

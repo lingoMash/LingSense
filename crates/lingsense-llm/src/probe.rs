@@ -2,7 +2,7 @@
 //!
 //! 探活失败是数据而不是调用错误：所有分支都返回 [`ProbeResult`]。错误摘要统一脱敏与截断，
 //! API key 不进入日志、错误文本与落库文本；各协议按官方推荐方式传凭据，Gemini 使用
-//! `x-goog-api-key` 请求头而非 URL 查询参数。
+//! `x-goog-api-key` 请求头而非 URL 查询参数；`docling` 协议族探活 `GET {base_url}/health`。
 
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -91,12 +91,14 @@ pub struct ProbeResult {
 /// 连接探活入参。
 #[derive(Clone)]
 pub struct ConnectionProbeConfig {
-    /// 协议族：`openai` / `anthropic` / `gemini`。
+    /// 协议族：`openai` / `anthropic` / `gemini` / `docling`。
     pub format: String,
     /// API 端点。
     pub base_url: String,
     /// 访问凭据；免认证连接可为空。
     pub api_key: String,
+    /// 出站代理地址；`None` 表示直连。
+    pub proxy_url: Option<String>,
     /// 单次上游请求的超时时间。
     pub timeout: Duration,
     /// 列模型接口不可用时用于最小对话回退的模型标识。
@@ -110,6 +112,7 @@ impl fmt::Debug for ConnectionProbeConfig {
             .field("format", &self.format)
             .field("base_url", &self.base_url)
             .field("api_key", &"[redacted]")
+            .field("proxy_url", &self.proxy_url.as_ref().map(|_| "[redacted]"))
             .field("timeout", &self.timeout)
             .field("fallback_model", &self.fallback_model)
             .finish()
@@ -159,12 +162,14 @@ impl ModelProbeState {
 /// 模型探活入参。
 #[derive(Clone)]
 pub struct ModelProbeConfig {
-    /// 协议族：`openai` / `anthropic` / `gemini`。
+    /// 协议族：`openai` / `anthropic` / `gemini` / `docling`。
     pub format: String,
     /// API 端点。
     pub base_url: String,
     /// 访问凭据；免认证连接可为空。
     pub api_key: String,
+    /// 出站代理地址；`None` 表示直连。
+    pub proxy_url: Option<String>,
     /// 单次上游请求的超时时间。
     pub timeout: Duration,
     /// 模型标识。
@@ -180,6 +185,7 @@ impl fmt::Debug for ModelProbeConfig {
             .field("format", &self.format)
             .field("base_url", &self.base_url)
             .field("api_key", &"[redacted]")
+            .field("proxy_url", &self.proxy_url.as_ref().map(|_| "[redacted]"))
             .field("timeout", &self.timeout)
             .field("model", &self.model)
             .field("model_type", &self.model_type)
@@ -258,18 +264,21 @@ impl ModelOutcome {
 
 async fn run_model_probe(config: &ModelProbeConfig) -> ModelOutcome {
     let format = config.format.trim();
-    if !matches!(format, "openai" | "anthropic" | "gemini") {
+    if !matches!(format, "openai" | "anthropic" | "gemini" | "docling") {
         return ModelOutcome::unreachable(
             ProbeReason::Unsupported,
             format!("unsupported provider format: {format}"),
         );
     }
-    let client = match reqwest::Client::builder().timeout(config.timeout).build() {
+    let client = match crate::transport::build_http_client(
+        config.proxy_url.as_deref(),
+        Some(config.timeout),
+    ) {
         Ok(client) => client,
         Err(error) => {
             return ModelOutcome::unreachable(
                 ProbeReason::Other,
-                format!("failed to initialize HTTP client: {error}"),
+                format!("failed to initialize HTTP client: {}", error.message()),
             );
         }
     };
@@ -277,6 +286,7 @@ async fn run_model_probe(config: &ModelProbeConfig) -> ModelOutcome {
         format: config.format.clone(),
         base_url: config.base_url.clone(),
         api_key: config.api_key.clone(),
+        proxy_url: config.proxy_url.clone(),
         timeout: config.timeout,
         fallback_model: None,
     };
@@ -380,24 +390,31 @@ enum ChatOutcome {
 
 async fn run_probe(config: &ConnectionProbeConfig) -> Outcome {
     let format = config.format.trim();
-    if !matches!(format, "openai" | "anthropic" | "gemini") {
+    if !matches!(format, "openai" | "anthropic" | "gemini" | "docling") {
         return Outcome::unreachable(
             ProbeReason::Unsupported,
             format!("unsupported provider format: {format}"),
         );
     }
-    let client = match reqwest::Client::builder().timeout(config.timeout).build() {
+    let client = match crate::transport::build_http_client(
+        config.proxy_url.as_deref(),
+        Some(config.timeout),
+    ) {
         Ok(client) => client,
         Err(error) => {
             return Outcome::unreachable(
                 ProbeReason::Other,
-                format!("failed to initialize HTTP client: {error}"),
+                format!("failed to initialize HTTP client: {}", error.message()),
             );
         }
     };
     match list_models(&client, format, config).await {
         ListOutcome::Reachable => Outcome::reachable(),
         ListOutcome::Failed { reason, message } => Outcome::unreachable(reason, message),
+        // 文档解析服务以健康检查探活，不存在可回退的对话探测。
+        ListOutcome::Unsupported { message } if format == "docling" => {
+            Outcome::unknown(ProbeReason::Unsupported, message)
+        }
         ListOutcome::Unsupported { message } => {
             let fallback = config
                 .fallback_model
@@ -418,7 +435,8 @@ async fn run_probe(config: &ConnectionProbeConfig) -> Outcome {
     }
 }
 
-/// 调用列模型接口：OpenAI 兼容 `/models`、Anthropic `/v1/models`、Gemini `/v1beta/models`。
+/// 调用列模型接口：OpenAI 兼容 `/models`、Anthropic `/v1/models`、Gemini `/v1beta/models`、
+/// Docling Serve `/health`。
 async fn list_models(
     client: &reqwest::Client,
     format: &str,
@@ -434,6 +452,7 @@ async fn list_models(
         "openai" => format!("{base}/models"),
         "anthropic" => format!("{base}/v1/models"),
         "gemini" => format!("{base}/v1beta/models"),
+        "docling" => format!("{base}/health"),
         _ => {
             return ListOutcome::Failed {
                 reason: ProbeReason::Unsupported,
@@ -523,7 +542,8 @@ async fn minimal_chat(
     }
 }
 
-/// 按协议族附带凭据：OpenAI 兼容 Bearer、Anthropic `x-api-key`、Gemini `x-goog-api-key`。
+/// 按协议族附带凭据：OpenAI 兼容 Bearer、Anthropic `x-api-key`、Gemini `x-goog-api-key`、
+/// Docling `x-api-key`。
 fn authorize(
     builder: reqwest::RequestBuilder,
     format: &str,
@@ -541,6 +561,7 @@ fn authorize(
             builder.header("anthropic-version", ANTHROPIC_VERSION)
         }
         "gemini" if !key.is_empty() => builder.header("x-goog-api-key", key),
+        "docling" if !key.is_empty() => builder.header("x-api-key", key),
         _ => builder,
     }
 }
@@ -557,6 +578,7 @@ fn normalize_base_url(format: &str, base_url: &str) -> Option<String> {
     let normalized = match format {
         "anthropic" => strip_suffixes(trimmed, &["/v1/messages", "/messages", "/v1"]),
         "gemini" => strip_suffixes(trimmed, &["/v1beta", "/v1"]),
+        "docling" => strip_suffixes(trimmed, &["/v1"]),
         _ => trimmed,
     };
     Some(normalized.to_owned())
@@ -616,7 +638,7 @@ async fn error_summary(status: StatusCode, response: reqwest::Response, api_key:
 }
 
 /// 错误摘要脱敏与截断：抹去 API key、折叠空白、限制字符数。
-fn sanitize_summary(text: &str, api_key: &str) -> String {
+pub(crate) fn sanitize_summary(text: &str, api_key: &str) -> String {
     let key = api_key.trim();
     let redacted = if key.is_empty() {
         text.to_owned()
@@ -704,11 +726,13 @@ mod tests {
             format: "openai".to_owned(),
             base_url: "https://api.example.com/v1".to_owned(),
             api_key: "sk-super-secret-value".to_owned(),
+            proxy_url: Some("http://user:proxy-secret@127.0.0.1:7890".to_owned()),
             timeout: Duration::from_secs(1),
             fallback_model: None,
         };
         let rendered = format!("{config:?}");
         assert!(!rendered.contains("sk-super-secret-value"));
+        assert!(!rendered.contains("proxy-secret"));
         assert!(rendered.contains("[redacted]"));
     }
 
@@ -738,5 +762,80 @@ mod tests {
             reason_for_status(StatusCode::INTERNAL_SERVER_ERROR),
             ProbeReason::ProtocolError
         );
+    }
+
+    #[test]
+    fn normalizes_docling_base_url() {
+        assert_eq!(
+            normalize_base_url("docling", "http://localhost:5001/v1/").as_deref(),
+            Some("http://localhost:5001")
+        );
+    }
+
+    #[tokio::test]
+    async fn probes_docling_health_endpoint() {
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/health"))
+            .and(header("x-api-key", "docling-secret"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "status": "ok" })))
+            .mount(&server)
+            .await;
+        let config = ConnectionProbeConfig {
+            format: "docling".to_owned(),
+            base_url: server.uri(),
+            api_key: "docling-secret".to_owned(),
+            proxy_url: None,
+            timeout: Duration::from_secs(5),
+            fallback_model: None,
+        };
+        let result = probe_connection(config).await;
+        assert_eq!(result.state, ProbeState::Reachable);
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/health"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let result = probe_connection(ConnectionProbeConfig {
+            format: "docling".to_owned(),
+            base_url: server.uri(),
+            api_key: "docling-secret".to_owned(),
+            proxy_url: None,
+            timeout: Duration::from_secs(5),
+            fallback_model: None,
+        })
+        .await;
+        assert_eq!(result.state, ProbeState::Unreachable);
+        assert_eq!(result.reason, Some(ProbeReason::AuthFailed));
+    }
+
+    #[tokio::test]
+    async fn parses_model_on_docling_connection_is_auth_reachable() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/health"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let result = probe_model(ModelProbeConfig {
+            format: "docling".to_owned(),
+            base_url: server.uri(),
+            api_key: String::new(),
+            proxy_url: None,
+            timeout: Duration::from_secs(5),
+            model: "docling".to_owned(),
+            model_type: "parse".to_owned(),
+        })
+        .await;
+        assert_eq!(result.state, ModelProbeState::AuthReachable);
+        assert_eq!(result.reason, Some(ProbeReason::Unsupported));
     }
 }

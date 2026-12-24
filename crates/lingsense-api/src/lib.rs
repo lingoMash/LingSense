@@ -11,11 +11,14 @@ pub mod file;
 pub mod health;
 pub mod inbox;
 pub mod infra;
+pub mod knowledge;
 pub mod locale;
 pub mod log;
 pub mod message;
 pub mod metrics;
 pub mod model;
+pub mod model_business;
+pub mod model_invoke;
 pub mod model_probe;
 pub mod model_seed;
 pub mod notification;
@@ -50,6 +53,7 @@ use axum::middleware;
 use axum::routing::{delete, get, post};
 use lingsense_auth::AuthService;
 use lingsense_core::error::ErrorCode;
+use lingsense_gateway::ModelGateway;
 use lingsense_mq::Nats;
 use lingsense_rhai::ScriptHost;
 use lingsense_store::{
@@ -66,6 +70,8 @@ use crate::request_id::RequestId;
 pub struct AppState {
     /// PostgreSQL 连接。
     pub database: Database,
+    /// 模型调用网关：统一解析连接配置、调用上游并回写用量 / 探活的进程内端口。
+    pub model_gateway: ModelGateway,
     /// Redis 连接。
     pub cache: Cache,
     /// NATS 连接。
@@ -167,6 +173,9 @@ pub fn router(state: AppState) -> Router {
         .merge(todo::router().with_state(todo_state))
         .merge(system::router())
         .merge(model::router())
+        .merge(model_business::router())
+        .merge(model_invoke::router())
+        .merge(knowledge::router())
         .merge(schedule::router())
         .merge(tools::router())
         .merge(log::router())

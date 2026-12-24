@@ -166,6 +166,16 @@ impl ToolCode {
     pub const SYS_MODEL_STATUS: Self = Self(Cow::Borrowed("sys_model_status"));
     /// 模型探活与批量巡检。
     pub const SYS_MODEL_PROBE: Self = Self(Cow::Borrowed("sys_model_probe"));
+    /// 新增模型业务编码。
+    pub const SYS_MODEL_BUSINESS_CREATE: Self = Self(Cow::Borrowed("sys_model_business_create"));
+    /// 编辑模型业务编码。
+    pub const SYS_MODEL_BUSINESS_UPDATE: Self = Self(Cow::Borrowed("sys_model_business_update"));
+    /// 删除模型业务编码。
+    pub const SYS_MODEL_BUSINESS_DELETE: Self = Self(Cow::Borrowed("sys_model_business_delete"));
+    /// 启停模型业务编码。
+    pub const SYS_MODEL_BUSINESS_STATUS: Self = Self(Cow::Borrowed("sys_model_business_status"));
+    /// 通过统一 API 调用模型。
+    pub const SYS_MODEL_INVOKE: Self = Self(Cow::Borrowed("sys_model_invoke"));
     /// 查看与下载文件。
     pub const SYS_FILE_READ: Self = Self(Cow::Borrowed("sys_file_read"));
     /// 上传文件。
@@ -178,6 +188,30 @@ impl ToolCode {
     pub const SYS_FILE_FOLDER_UPDATE: Self = Self(Cow::Borrowed("sys_file_folder_update"));
     /// 删除文件目录。
     pub const SYS_FILE_FOLDER_DELETE: Self = Self(Cow::Borrowed("sys_file_folder_delete"));
+    /// 查看知识库、分类、文档与检索。
+    pub const KB_READ: Self = Self(Cow::Borrowed("kb_read"));
+    /// 创建知识库。
+    pub const KB_CREATE: Self = Self(Cow::Borrowed("kb_create"));
+    /// 编辑知识库（名称、描述、归属部门、可读范围）。
+    pub const KB_UPDATE: Self = Self(Cow::Borrowed("kb_update"));
+    /// 删除知识库。
+    pub const KB_DELETE: Self = Self(Cow::Borrowed("kb_delete"));
+    /// 创建知识库分类。
+    pub const KB_CATEGORY_CREATE: Self = Self(Cow::Borrowed("kb_category_create"));
+    /// 重命名或移动知识库分类。
+    pub const KB_CATEGORY_UPDATE: Self = Self(Cow::Borrowed("kb_category_update"));
+    /// 删除知识库分类。
+    pub const KB_CATEGORY_DELETE: Self = Self(Cow::Borrowed("kb_category_delete"));
+    /// 上传知识库文档。
+    pub const KB_DOCUMENT_UPLOAD: Self = Self(Cow::Borrowed("kb_document_upload"));
+    /// 删除知识库文档。
+    pub const KB_DOCUMENT_DELETE: Self = Self(Cow::Borrowed("kb_document_delete"));
+    /// 重新索引知识库文档。
+    pub const KB_DOCUMENT_REPARSE: Self = Self(Cow::Borrowed("kb_document_reparse"));
+    /// 更新全局知识库模型设置。
+    pub const KB_SETTINGS_UPDATE: Self = Self(Cow::Borrowed("kb_settings_update"));
+    /// 管理知识库受控词表。
+    pub const KB_VOCABULARY_UPDATE: Self = Self(Cow::Borrowed("kb_vocabulary_update"));
     /// 图数据库测试用例。
     pub const SYS_TEST_GRAPH: Self = Self(Cow::Borrowed("sys_test_graph"));
     /// 向量库测试用例。

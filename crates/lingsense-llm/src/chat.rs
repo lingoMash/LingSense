@@ -43,11 +43,32 @@ pub enum ChatEvent {
     },
 }
 
-/// 一次对话请求；S05 只支持单条用户消息。
+/// 随用户消息附带的图片内容；媒体类型为 MIME 字符串（如 `image/png`），数据为 base64（不带 data URL 前缀）。
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChatImage {
+    /// 图片 MIME 类型。
+    pub media_type: String,
+    /// 图片内容的 base64 编码。
+    pub base64: String,
+}
+
+impl std::fmt::Debug for ChatImage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ChatImage")
+            .field("media_type", &self.media_type)
+            .field("base64_bytes", &self.base64.len())
+            .finish()
+    }
+}
+
+/// 一次对话请求：单条用户消息（文本与可选图片）。
 #[derive(Debug, Clone)]
 pub struct ChatRequest {
     /// 用户消息文本。
     pub prompt: String,
+    /// 随消息附带的图片；为空表示纯文本请求。
+    pub images: Vec<ChatImage>,
     /// 最大输出 Token。
     pub max_tokens: Option<u64>,
     /// 采样温度。
@@ -59,9 +80,17 @@ impl ChatRequest {
     pub fn new(prompt: impl Into<String>) -> Self {
         Self {
             prompt: prompt.into(),
+            images: Vec::new(),
             max_tokens: None,
             temperature: None,
         }
+    }
+
+    /// 附带图片内容（用于视觉模型理解图片）。
+    #[must_use]
+    pub fn with_images(mut self, images: Vec<ChatImage>) -> Self {
+        self.images = images;
+        self
     }
 }
 

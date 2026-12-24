@@ -22,6 +22,8 @@ pub struct SysUsageRecordInput {
     pub output_tokens: u64,
     /// 供应商未回传用量时为 `true`。
     pub estimated: bool,
+    /// 业务编码（统一模型调用 API）；其他调用通道为空。
+    pub biz_code: Option<String>,
 }
 
 /// 用量台账写入；workspace_id 只取自范围条件。
@@ -42,8 +44,9 @@ impl<'a> SysUsageRepository<'a> {
         let id = self.inner.ids().next_id();
         sqlx::query(
             "INSERT INTO sys_usage_records
-                 (id, workspace_id, run_id, actor_id, model, input_tokens, output_tokens, estimated)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                 (id, workspace_id, run_id, actor_id, model, input_tokens, output_tokens,
+                  estimated, biz_code)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
         )
         .bind(id.as_i64())
         .bind(self.inner.scope().workspace_id().as_i64())
@@ -53,6 +56,7 @@ impl<'a> SysUsageRepository<'a> {
         .bind(token_count(input.input_tokens))
         .bind(token_count(input.output_tokens))
         .bind(input.estimated)
+        .bind(input.biz_code.as_deref())
         .execute(self.inner.pool())
         .await?;
         Ok(id)

@@ -1,6 +1,7 @@
 //! S05 模型流式 spike：验证归一化事件、SSE 与 usage 落库。
 //!
 //! 这是临时通道，S13 的正式 run SSE 上线后移除；不对外承诺稳定契约。
+//! 模型调用一律经模型调用网关端口（配置来自 `[model]`，代理为直连），不在本模块构造客户端。
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -21,17 +22,21 @@ use lingsense_auth::{
     AccessRequest, AuthService, Authorizer, Credential, RbacAuthorizer, ResourceRef, ToolCode,
 };
 use lingsense_core::error::ErrorCode;
-use lingsense_llm::{ChatEvent, ChatModel, ChatRequest, ChatStream};
-use lingsense_store::{Database, SysUsageRecordInput, SysUsageRepository, WorkspaceScope};
+use lingsense_gateway::{
+    ChatEvent, ChatRequest, ChatStream, ModelGateway, ModelRuntimeConfig, TokenUsage,
+};
+use lingsense_store::{Database, WorkspaceScope};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// spike 路由状态：模型可缺省，缺省时端点返回上游错误。
+/// spike 路由状态：模型运行时配置可缺省，缺省时端点返回上游错误。
 #[derive(Clone)]
 pub struct SpikeState {
-    /// 已配置的模型客户端。
-    pub model: Option<Arc<dyn ChatModel>>,
-    /// 用量台账写入入口。
+    /// 模型调用网关端口。
+    pub gateway: ModelGateway,
+    /// 已配置的旧 `[model]` 运行时配置（代理直连）。
+    pub model: Option<ModelRuntimeConfig>,
+    /// 用量台账写入与路由 ID 生成器来源。
     pub database: Database,
     /// 认证服务。
     pub auth: Arc<dyn AuthService>,
@@ -87,39 +92,46 @@ async fn chat(
             locale,
         ));
     }
-    let Some(model) = state.model.clone() else {
+    let Some(config) = state.model.clone() else {
         return Err(ApiError::new(&request_id, ErrorCode::UpstreamError, locale));
     };
-    let stream = model
-        .stream_chat(ChatRequest::new(payload.prompt))
+    let stream = state
+        .gateway
+        .stream_chat(&config, ChatRequest::new(payload.prompt))
         .await
         .map_err(|error| {
             tracing::warn!(error = %error, "spike model request failed");
             ApiError::new(&request_id, ErrorCode::UpstreamError, locale)
         })?;
-    Ok(
-        Sse::new(sse_events(stream, state.database, model.model().to_owned()))
-            .keep_alive(KeepAlive::default()),
-    )
+    Ok(Sse::new(sse_events(
+        stream,
+        state.gateway,
+        state.database.clone(),
+        config.model,
+    ))
+    .keep_alive(KeepAlive::default()))
 }
 
 /// SSE 状态机：转发事件并在流结束时落用量。
 struct SseState {
     stream: ChatStream,
+    gateway: ModelGateway,
     database: Database,
     model: String,
     usage: Option<(u64, u64, bool)>,
     finished: bool,
 }
 
-/// 把归一化事件编码为 SSE，结束时写入 sys_usage_records。
+/// 把归一化事件编码为 SSE，结束时经网关写入 sys_usage_records。
 fn sse_events(
     stream: ChatStream,
+    gateway: ModelGateway,
     database: Database,
     model: String,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     let state = SseState {
         stream,
+        gateway,
         database,
         model,
         usage: None,
@@ -157,8 +169,13 @@ fn sse_events(
                         )
                     }
                     ChatEvent::Done { finish_reason } => {
-                        record_usage(state.database.clone(), state.model.clone(), state.usage)
-                            .await;
+                        record_usage(
+                            state.database.clone(),
+                            state.gateway,
+                            state.model.clone(),
+                            state.usage,
+                        )
+                        .await;
                         state.finished = true;
                         ("done", json!({ "finishReason": finish_reason }))
                     }
@@ -166,7 +183,13 @@ fn sse_events(
                 Some((Ok(to_event(name, &data)), state))
             }
             Some(Err(error)) => {
-                record_usage(state.database.clone(), state.model.clone(), state.usage).await;
+                record_usage(
+                    state.database.clone(),
+                    state.gateway,
+                    state.model.clone(),
+                    state.usage,
+                )
+                .await;
                 state.finished = true;
                 Some((
                     Ok(to_event(
@@ -181,30 +204,41 @@ fn sse_events(
                 ))
             }
             None => {
-                record_usage(state.database.clone(), state.model.clone(), state.usage).await;
+                record_usage(
+                    state.database.clone(),
+                    state.gateway,
+                    state.model.clone(),
+                    state.usage,
+                )
+                .await;
                 None
             }
         }
     })
 }
 
-/// 写入本次调用的用量；未收到 usage 事件时记为估算。
-async fn record_usage(database: Database, model: String, usage: Option<(u64, u64, bool)>) {
+/// 经网关写入本次调用的用量；未收到 usage 事件时记为估算。
+async fn record_usage(
+    database: Database,
+    gateway: ModelGateway,
+    model: String,
+    usage: Option<(u64, u64, bool)>,
+) {
     let (input_tokens, output_tokens, estimated) = usage.unwrap_or((0, 0, true));
-    let scope = WorkspaceScope::bootstrap();
-    let result = SysUsageRepository::new(&database, &scope)
-        .record(SysUsageRecordInput {
-            run_id: None,
-            actor_id: None,
-            model,
-            input_tokens,
-            output_tokens,
-            estimated,
-        })
+    gateway
+        .record_usage(
+            &database,
+            &WorkspaceScope::bootstrap(),
+            &model,
+            None,
+            None,
+            TokenUsage {
+                input_tokens,
+                output_tokens,
+                estimated,
+            },
+        )
         .await;
-    if let Err(error) = result {
-        tracing::error!(error = %error, "failed to record model usage");
-    }
 }
 
 /// 编码 SSE 事件；编码失败降级为固定错误事件。

@@ -3439,6 +3439,7 @@ fn model_connection_input(
         format: "openai".to_owned(),
         base_url: base_url.to_owned(),
         api_key: api_key.map(str::to_owned),
+        proxy_url: None,
         timeout_ms: 60_000,
     }
 }
@@ -3663,6 +3664,98 @@ async fn model_connection_repository_manages_connections_with_masks_and_optimist
     cleanup_model_workspace(&mut connection, workspace_id).await;
 }
 
+#[tokio::test]
+#[ignore = "需要本地 PostgreSQL"]
+async fn model_connection_proxy_persists_masks_keeps_and_clears() {
+    let url = database_url();
+    let database = Database::connect(&url, 5, ids())
+        .await
+        .expect("创建连接池失败");
+    database.migrate().await.expect("迁移失败");
+    let (workspace_id, mut connection) = schedule_test_workspace(&url, "model-proxy").await;
+    let scope = WorkspaceScope::new(workspace_id);
+    let repository = SysModelConnectionRepository::new(&database, &scope);
+    let audit = SysAuditEntry::new("test", "test.model.proxy");
+
+    // 创建：带口令的代理只回掩码，读回原始配置用于出站调用。
+    let mut with_proxy = model_connection_input(
+        "proxied",
+        "openai",
+        "https://api.openai.com/v1",
+        Some("sk-abcdefgh1234"),
+    );
+    with_proxy.proxy_url = Some("http://user:proxy-secret@127.0.0.1:7890".to_owned());
+    let created = repository
+        .create(with_proxy, &audit)
+        .await
+        .expect("创建带代理连接失败");
+    assert!(created.has_proxy);
+    assert_eq!(
+        created.proxy_url_masked.as_deref(),
+        Some("http://user:****@127.0.0.1:7890")
+    );
+    assert!(
+        !created
+            .proxy_url_masked
+            .as_deref()
+            .is_some_and(|value| value.contains("proxy-secret")),
+        "掩码不得包含代理口令"
+    );
+    let target = repository
+        .find_target(created.id)
+        .await
+        .expect("查询探活目标失败")
+        .expect("连接应存在");
+    assert_eq!(
+        target.proxy_url.as_deref(),
+        Some("http://user:proxy-secret@127.0.0.1:7890")
+    );
+    assert!(
+        !format!("{target:?}").contains("proxy-secret"),
+        "调试输出不得包含代理口令"
+    );
+
+    // 更新：省略 proxy_url 保留原值。
+    let kept = repository
+        .update(
+            created.id,
+            created.version,
+            model_connection_input("proxied", "openai", "https://api.openai.com/v1", Some("")),
+            &audit,
+        )
+        .await
+        .expect("更新连接失败");
+    let kept = match kept {
+        WriteResult::Ok(item) => item,
+        other => panic!("更新应成功，实际：{other:?}"),
+    };
+    assert!(kept.has_proxy, "省略代理应保留原值");
+    assert_eq!(kept.version, created.version + 1);
+
+    // 更新：空串清除代理。
+    let mut cleared =
+        model_connection_input("proxied", "openai", "https://api.openai.com/v1", Some(""));
+    cleared.proxy_url = Some(String::new());
+    let cleared = repository
+        .update(created.id, kept.version, cleared, &audit)
+        .await
+        .expect("清除代理失败");
+    let cleared = match cleared {
+        WriteResult::Ok(item) => item,
+        other => panic!("清除代理应成功，实际：{other:?}"),
+    };
+    assert!(!cleared.has_proxy);
+    assert!(cleared.proxy_url_masked.is_none());
+    let target = repository
+        .find_target(created.id)
+        .await
+        .expect("查询探活目标失败")
+        .expect("连接应存在");
+    assert!(target.proxy_url.is_none());
+
+    cleanup_model_workspace(&mut connection, workspace_id).await;
+}
+
 /// 为测试工作区补种 `model_type` 字典（含启用与停用条目）；默认库的种子仅属于默认工作区。
 async fn seed_model_type_dict(connection: &mut sqlx::PgConnection, workspace_id: SnowflakeId) {
     let type_id = next_id();
@@ -3742,6 +3835,7 @@ async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
                 connection_id: owner_conn.id,
                 model: " gpt-4o-mini ".to_owned(),
                 model_type: " chat ".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -3755,6 +3849,7 @@ async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
     assert!(created.probe_latency_ms.is_none());
     assert!(created.probe_at.is_none());
     assert_eq!(created.capability_overrides, json!({}));
+    assert_eq!(created.context_window, None);
     assert_eq!(created.version, 1);
 
     // 模型标识连接内唯一；跨连接允许同名。
@@ -3764,6 +3859,7 @@ async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
                 connection_id: owner_conn.id,
                 model: "gpt-4o-mini".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -3778,6 +3874,7 @@ async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
                 connection_id: second_conn.id,
                 model: "gpt-4o-mini".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -3793,6 +3890,7 @@ async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
                     connection_id: owner_conn.id,
                     model: model.to_owned(),
                     model_type: model_type.to_owned(),
+                    context_window: None,
                 },
                 &audit,
             )
@@ -3808,6 +3906,7 @@ async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
                 connection_id: next_id(),
                 model: "orphan".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -3884,6 +3983,7 @@ async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
             SysModelUpdate {
                 model: " gpt-4o ".to_owned(),
                 model_type: "embedding".to_owned(),
+                context_window: Some(200_000),
             },
             &audit,
         )
@@ -3895,6 +3995,7 @@ async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
     };
     assert_eq!(updated.model, "gpt-4o");
     assert_eq!(updated.model_type, "embedding");
+    assert_eq!(updated.context_window, Some(200_000));
     assert_eq!(updated.version, created.version + 1);
 
     let stale = models
@@ -3904,6 +4005,7 @@ async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
             SysModelUpdate {
                 model: "stale".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -3917,6 +4019,7 @@ async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
                 connection_id: owner_conn.id,
                 model: "dup-model".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -3929,6 +4032,7 @@ async fn model_repository_manages_models_with_dict_validation_and_uniqueness() {
             SysModelUpdate {
                 model: "dup-model".to_owned(),
                 model_type: "embedding".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -4017,6 +4121,7 @@ async fn model_probe_target_and_writeback_preserve_version() {
     seed_model_type_dict(&mut connection, workspace_id).await;
     let scope = WorkspaceScope::new(workspace_id);
     let audit = SysAuditEntry::new("test", "test.model.probe");
+    let setup_audit = SysAuditEntry::new("test", "test.model.probe.setup");
     let connections = SysModelConnectionRepository::new(&database, &scope);
     let models = SysModelRepository::new(&database, &scope);
 
@@ -4028,7 +4133,7 @@ async fn model_probe_target_and_writeback_preserve_version() {
                 "http://127.0.0.1:9/v1",
                 Some("sk-abcdefgh1234"),
             ),
-            &audit,
+            &setup_audit,
         )
         .await
         .expect("创建连接失败");
@@ -4066,8 +4171,9 @@ async fn model_probe_target_and_writeback_preserve_version() {
                 connection_id: created.id,
                 model: "gpt-4o-mini".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
-            &audit,
+            &setup_audit,
         )
         .await
         .expect("创建启用模型失败");
@@ -4077,13 +4183,14 @@ async fn model_probe_target_and_writeback_preserve_version() {
                 connection_id: created.id,
                 model: "disabled-model".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
-            &audit,
+            &setup_audit,
         )
         .await
         .expect("创建待停用模型失败");
     models
-        .set_status(disabled.id, disabled.version, "disabled", &audit)
+        .set_status(disabled.id, disabled.version, "disabled", &setup_audit)
         .await
         .expect("停用模型失败");
     let fallback = models
@@ -4171,6 +4278,7 @@ async fn model_probe_writeback_preserves_version() {
     seed_model_type_dict(&mut connection, workspace_id).await;
     let scope = WorkspaceScope::new(workspace_id);
     let audit = SysAuditEntry::new("test", "test.model.writeback");
+    let setup_audit = SysAuditEntry::new("test", "test.model.writeback.setup");
     let connections = SysModelConnectionRepository::new(&database, &scope);
     let models = SysModelRepository::new(&database, &scope);
     let owner = connections
@@ -4181,7 +4289,7 @@ async fn model_probe_writeback_preserves_version() {
                 "http://127.0.0.1:9/v1",
                 Some("sk-abcdefgh1234"),
             ),
-            &audit,
+            &setup_audit,
         )
         .await
         .expect("创建连接失败");
@@ -4191,8 +4299,9 @@ async fn model_probe_writeback_preserves_version() {
                 connection_id: owner.id,
                 model: "gpt-4o-mini".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
-            &audit,
+            &setup_audit,
         )
         .await
         .expect("创建模型失败");

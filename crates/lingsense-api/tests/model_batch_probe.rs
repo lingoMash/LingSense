@@ -99,6 +99,7 @@ fn connection_input(name: &str, base_url: &str) -> SysModelConnectionInput {
         format: "openai".to_owned(),
         base_url: base_url.to_owned(),
         api_key: Some(SECRET.to_owned()),
+        proxy_url: None,
         timeout_ms: 2_000,
     }
 }
@@ -150,6 +151,7 @@ async fn batch_probe_summarizes_mixed_outcomes_and_skips_disabled() {
                 connection_id: ok_conn.id,
                 model: "ok-model".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -182,6 +184,7 @@ async fn batch_probe_summarizes_mixed_outcomes_and_skips_disabled() {
                 connection_id: limited_conn.id,
                 model: "limited-model".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -206,6 +209,7 @@ async fn batch_probe_summarizes_mixed_outcomes_and_skips_disabled() {
                 connection_id: dead_conn.id,
                 model: "dead-model".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -230,6 +234,7 @@ async fn batch_probe_summarizes_mixed_outcomes_and_skips_disabled() {
                 connection_id: embed_conn.id,
                 model: "embed-model".to_owned(),
                 model_type: "embedding".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -256,6 +261,7 @@ async fn batch_probe_summarizes_mixed_outcomes_and_skips_disabled() {
                 connection_id: disabled_model_conn.id,
                 model: "disabled-model".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
             &audit,
         )
@@ -291,6 +297,7 @@ async fn batch_probe_summarizes_mixed_outcomes_and_skips_disabled() {
                 connection_id: disabled_conn.id,
                 model: "orphan-model".to_owned(),
                 model_type: "chat".to_owned(),
+                context_window: None,
             },
             &audit,
         )

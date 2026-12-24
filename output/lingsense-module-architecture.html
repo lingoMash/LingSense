@@ -1,0 +1,1002 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LingSense 模块架构图</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({
+        startOnLoad: true,
+        theme: "base",
+        securityLevel: "loose",
+        themeVariables: {
+          fontFamily: "ui-sans-serif, system-ui, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+          fontSize: "14px",
+          primaryColor: "#ffffff",
+          primaryBorderColor: "#94a3b8",
+          primaryTextColor: "#0f172a",
+          lineColor: "#64748b",
+          clusterBkg: "#fafaf9",
+          clusterBorder: "#cbd5e1",
+          edgeLabelBackground: "#ffffff",
+          actorBkg: "#ffffff",
+          actorBorder: "#94a3b8",
+          actorTextColor: "#0f172a",
+          signalColor: "#475569",
+          signalTextColor: "#334155",
+          noteBkgColor: "#f5f5f4",
+          noteBorderColor: "#d6d3d1",
+          noteTextColor: "#44403c",
+        },
+        flowchart: { curve: "basis", htmlLabels: true, padding: 10, nodeSpacing: 24, rankSpacing: 36 },
+        sequence: { useMaxWidth: true, actorMargin: 32, messageMargin: 30, width: 120 },
+      });
+    </script>
+    <style>
+      html { color-scheme: light; }
+      body {
+        font-family: ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      .font-serif-zh {
+        font-family: "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif;
+      }
+      .mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      }
+      .seam { stroke-dasharray: 4 4; }
+      .mermaid {
+        font-family: ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+        display: flex;
+        justify-content: center;
+      }
+      .mermaid svg { max-width: 100%; height: auto; }
+      .lane-arrow {
+        height: 18px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #a8a29e;
+        font-size: 12px;
+        letter-spacing: 0.2em;
+      }
+    </style>
+  </head>
+  <body class="bg-stone-50 text-slate-900 antialiased">
+    <main class="max-w-6xl mx-auto px-6 py-12 space-y-16">
+      <!-- ============================== Header ============================== -->
+      <header class="border-b border-stone-200 pb-8">
+        <p class="text-xs uppercase tracking-[0.25em] text-stone-500">LingSense · 模块架构</p>
+        <h1 class="font-serif-zh text-4xl md:text-5xl font-semibold tracking-tight text-slate-900 mt-3">
+          LingSense 模块架构图
+        </h1>
+        <div class="mt-5 flex flex-wrap gap-x-6 gap-y-2 text-sm text-stone-600">
+          <span>快照：2026-12-22 · 当前工作区（含未提交的知识库改动）</span>
+          <span>13 个 workspace crate · 约 6.7 万行 Rust · Vue 3 管理台</span>
+        </div>
+        <div class="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-stone-500">
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-5 h-3 border border-slate-400 rounded-sm bg-white"></span>实线框 = crate / 模块
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-5 h-3 border border-dashed border-slate-400 rounded-sm bg-stone-100"></span>虚线框 = 占位 / 预留
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-5 h-3 rounded-sm bg-slate-900"></span>深色 = 共享内核
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <span class="inline-block w-5 h-0 border-t border-slate-500"></span>箭头 = 依赖 / 调用 / 数据流向
+          </span>
+        </div>
+      </header>
+
+      <!-- ============================== 01 Layers ============================== -->
+      <section id="layers" class="space-y-6">
+        <div>
+          <h2 class="font-serif-zh text-2xl font-semibold tracking-tight">01 · 分层总览</h2>
+          <p class="mt-2 text-sm text-stone-600 max-w-3xl">
+            自浏览器到共享内核的六层结构。依赖方向自上而下；数据库驱动与方言只出现在
+            <span class="mono text-xs">lingsense-store</span>，<span class="mono text-xs">lingsense-core</span> 不做任何 IO。
+          </p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+          <!-- Layer stack -->
+          <div class="lg:col-span-2">
+            <div class="rounded-xl border border-slate-300 bg-white p-4">
+              <div class="flex items-baseline justify-between gap-4">
+                <h3 class="text-base font-semibold text-slate-900">客户端 · <span class="mono text-sm">web/</span></h3>
+                <span class="text-xs text-stone-500">浏览器</span>
+              </div>
+              <p class="text-sm text-stone-600 mt-1">
+                Vue 3 + Vite + Naive UI 管理台：动态导航路由、Pinia 状态、alova 数据访问、WebSocket 实时通道、脚本 Schema 页面。
+              </p>
+            </div>
+
+            <div class="lane-arrow">↓ REST / SSE / WebSocket</div>
+
+            <div class="rounded-xl border border-slate-300 bg-white p-4">
+              <div class="flex items-baseline justify-between gap-4">
+                <h3 class="text-base font-semibold text-slate-900">入口 · <span class="mono text-sm">lingsense-server</span></h3>
+                <span class="text-xs text-stone-500">二进制 · 装配</span>
+              </div>
+              <p class="text-sm text-stone-600 mt-1">
+                配置加载（进程环境 &gt; <span class="mono text-xs">.env</span> &gt; <span class="mono text-xs">config/config.toml</span>）、迁移与种子、引导超级管理员、装配
+                <span class="mono text-xs">AppState</span>、启动调度器与知识库 worker、优雅停机；<span class="mono text-xs">spike.rs</span> 是临时模型流式 SSE 通道。
+              </p>
+            </div>
+
+            <div class="lane-arrow">↓ router(AppState)</div>
+
+            <div class="rounded-xl border border-slate-300 bg-white p-4">
+              <div class="flex items-baseline justify-between gap-4">
+                <h3 class="text-base font-semibold text-slate-900">接入层 · <span class="mono text-sm">lingsense-api</span></h3>
+                <span class="text-xs text-stone-500">33,020 行 · 50 个模块文件</span>
+              </div>
+              <p class="text-sm text-stone-600 mt-1">
+                Axum 路由 + 五层中间件管线（<span class="mono text-xs">request_id → crypto → request_log → whitelist → envelope</span>）、
+                业务 HTTP 模块、实时通道网关、统一 Invoke API、OpenAPI、内置工具封装。
+              </p>
+            </div>
+
+            <div class="lane-arrow">↓ 直接调用领域 crate 与 store</div>
+
+            <div class="rounded-xl border border-slate-300 bg-white p-4">
+              <div class="flex items-baseline justify-between gap-4">
+                <h3 class="text-base font-semibold text-slate-900">领域与能力模块</h3>
+                <span class="text-xs text-stone-500">7 个实现 crate · 2 个占位</span>
+              </div>
+              <div class="mt-3 flex flex-wrap gap-2">
+                <span class="mono text-xs px-2 py-0.5 rounded border border-stone-300 bg-stone-50">lingsense-auth</span>
+                <span class="mono text-xs px-2 py-0.5 rounded border border-stone-300 bg-stone-50">lingsense-rhai</span>
+                <span class="mono text-xs px-2 py-0.5 rounded border border-stone-300 bg-stone-50">lingsense-knowledge</span>
+                <span class="mono text-xs px-2 py-0.5 rounded border border-stone-300 bg-stone-50">lingsense-llm</span>
+                <span class="mono text-xs px-2 py-0.5 rounded border border-stone-300 bg-stone-50">lingsense-tool</span>
+                <span class="mono text-xs px-2 py-0.5 rounded border border-stone-300 bg-stone-50">lingsense-schedule</span>
+                <span class="mono text-xs px-2 py-0.5 rounded border border-stone-300 bg-stone-50">lingsense-mq</span>
+                <span class="mono text-xs px-2 py-0.5 rounded border border-dashed border-stone-400 bg-white text-stone-500">lingsense-mcp · 占位</span>
+                <span class="mono text-xs px-2 py-0.5 rounded border border-dashed border-stone-400 bg-white text-stone-500">lingsense-runtime · 占位</span>
+              </div>
+              <p class="text-sm text-stone-600 mt-3">
+                各自围绕一个领域概念：认证授权、Rhai 脚本运行时、知识库、模型接入、工具契约、定时任务、消息中间件。
+              </p>
+            </div>
+
+            <div class="lane-arrow">↓ Repository / 适配器</div>
+
+            <div class="rounded-xl border border-slate-300 bg-white p-4">
+              <div class="flex items-baseline justify-between gap-4">
+                <h3 class="text-base font-semibold text-slate-900">数据访问层 · <span class="mono text-sm">lingsense-store</span></h3>
+                <span class="text-xs text-stone-500">16,795 行</span>
+              </div>
+              <p class="text-sm text-stone-600 mt-1">
+                PostgreSQL 连接池与迁移、25 个领域仓储、<span class="mono text-xs">WorkspaceScope / DataScope</span> 数据范围、
+                Redis 缓存、S3 对象存储、Qdrant / Memgraph / Meilisearch 适配器、脚本 SQL 与 KV 实现。
+              </p>
+            </div>
+
+            <div class="lane-arrow">↓ 共享契约</div>
+
+            <div class="rounded-xl bg-slate-900 text-slate-50 p-4">
+              <div class="flex items-baseline justify-between gap-4">
+                <h3 class="text-base font-semibold">共享内核 · <span class="mono text-sm">lingsense-core</span></h3>
+                <span class="text-xs text-slate-400">无 IO · 1,891 行</span>
+              </div>
+              <p class="text-sm text-slate-300 mt-1">
+                领域类型、Snowflake ID、错误码、配置 schema、分页、KV / 消息 / 脚本 SQL / 脚本上下文契约。
+              </p>
+            </div>
+          </div>
+
+          <!-- Infra column -->
+          <aside class="rounded-xl border border-slate-200 bg-stone-100/70 p-5">
+            <h3 class="text-xs uppercase tracking-wider text-stone-500">基础设施与外部系统</h3>
+            <ul class="mt-4 space-y-3 text-sm">
+              <li><span class="mono text-xs font-semibold text-slate-900">PostgreSQL</span><p class="text-stone-600 text-xs mt-0.5">业务表、迁移基线、调度触发/运行台账、调度租约</p></li>
+              <li><span class="mono text-xs font-semibold text-slate-900">Redis</span><p class="text-stone-600 text-xs mt-0.5">会话、一次性票据、业务缓存、实时事件流缓冲</p></li>
+              <li><span class="mono text-xs font-semibold text-slate-900">NATS</span><p class="text-stone-600 text-xs mt-0.5">JetStream <span class="mono">runs.queued</span> 运行队列；core pub/sub 实时扇出</p></li>
+              <li><span class="mono text-xs font-semibold text-slate-900">MinIO / S3</span><p class="text-stone-600 text-xs mt-0.5">文件库对象、知识库原始字节、脚本发布目录</p></li>
+              <li><span class="mono text-xs font-semibold text-slate-900">Qdrant</span><p class="text-stone-600 text-xs mt-0.5">知识切片向量检索</p></li>
+              <li><span class="mono text-xs font-semibold text-slate-900">Memgraph</span><p class="text-stone-600 text-xs mt-0.5">文档抽取的实体与关系图谱</p></li>
+              <li><span class="mono text-xs font-semibold text-slate-900">Meilisearch</span><p class="text-stone-600 text-xs mt-0.5">知识切片全文索引</p></li>
+              <li><span class="mono text-xs font-semibold text-slate-900">LLM 供应商</span><p class="text-stone-600 text-xs mt-0.5">OpenAI 兼容 / Anthropic / Gemini，经 <span class="mono">rig-core</span> 适配</p></li>
+              <li><span class="mono text-xs font-semibold text-slate-900">scripts/</span><p class="text-stone-600 text-xs mt-0.5">本地脚本包（system / script）或文件库发布目录</p></li>
+            </ul>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ============================== 02 Crate graph ============================== -->
+      <section id="crate-graph" class="space-y-6">
+        <div>
+          <h2 class="font-serif-zh text-2xl font-semibold tracking-tight">02 · Crate 依赖图</h2>
+          <p class="mt-2 text-sm text-stone-600 max-w-3xl">
+            按各 crate 的 <span class="mono text-xs">Cargo.toml</span> 内部依赖绘制。箭头 A → B 表示 A 编译期依赖 B；图中节点省略 <span class="mono text-xs">lingsense-</span> 前缀。
+          </p>
+        </div>
+
+        <div class="rounded-lg border border-slate-200 bg-white p-4 overflow-x-auto">
+          <pre class="mermaid">
+flowchart TB
+  subgraph L0["入口"]
+    SERVER["server"]
+  end
+  subgraph L1["接入层"]
+    API["api"]
+  end
+  subgraph L2["领域与能力模块"]
+    AUTH["auth"]
+    RHAI["rhai"]
+    KNOW["knowledge"]
+    LLM["llm"]
+    TOOL["tool"]
+    SCHED["schedule"]
+    MQ["mq"]
+    MCP["mcp · 占位"]
+    RUNTIME["runtime · 占位"]
+  end
+  subgraph L3["数据访问层"]
+    STORE["store"]
+  end
+  subgraph L4["共享内核"]
+    CORE["core · 无 IO"]
+  end
+
+  SERVER --> API
+  SERVER --> AUTH
+  SERVER --> KNOW
+  SERVER --> LLM
+  SERVER --> MQ
+  SERVER --> RHAI
+  SERVER --> STORE
+  SERVER --> TOOL
+  API --> AUTH
+  API --> CORE
+  API --> KNOW
+  API --> LLM
+  API --> MQ
+  API --> RHAI
+  API --> SCHED
+  API --> STORE
+  API --> TOOL
+  AUTH --> CORE
+  AUTH --> STORE
+  KNOW --> CORE
+  KNOW --> LLM
+  KNOW --> STORE
+  STORE --> CORE
+  STORE --> SCHED
+  RHAI --> CORE
+
+  classDef core fill:#0f172a,stroke:#0f172a,color:#f8fafc
+  classDef placeholder fill:#fafaf9,stroke:#a8a29e,stroke-dasharray:5 4,color:#78716c
+  class CORE core
+  class MCP,RUNTIME placeholder
+          </pre>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+          <div class="rounded-lg border border-amber-200 bg-amber-50/70 p-4">
+            <h3 class="text-xs uppercase tracking-wider text-amber-800">值得注意的边</h3>
+            <p class="mt-2 text-stone-700">
+              <span class="mono text-xs">lingsense-store → lingsense-schedule</span>：仓储层直接引用调度领域类型
+              （<span class="mono text-xs">TriggerSpec / plan_due / RunDispatchMessage</span>）完成到期计算与触发台账写入。
+              当前无环（schedule 是纯领域叶子），但数据访问层知道了调度语义。
+            </p>
+          </div>
+          <div class="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 class="text-xs uppercase tracking-wider text-stone-500">叶子模块</h3>
+            <ul class="mt-2 space-y-1 text-stone-700">
+              <li><span class="mono text-xs">lingsense-core</span>：零内部依赖，无 IO。</li>
+              <li><span class="mono text-xs">lingsense-llm</span>：零内部依赖，唯一可引用 <span class="mono text-xs">rig-core</span> 的 crate（ADR 0006 防腐层）。</li>
+              <li><span class="mono text-xs">lingsense-schedule / tool / mq</span>：零内部依赖，只依赖外部库。</li>
+            </ul>
+          </div>
+          <div class="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 class="text-xs uppercase tracking-wider text-stone-500">占位 crate</h3>
+            <p class="mt-2 text-stone-700">
+              <span class="mono text-xs">lingsense-mcp</span>（4 行）与 <span class="mono text-xs">lingsense-runtime</span>（3 行）
+              在 workspace 成员中，但没有任何依赖声明，也没有任何 crate 依赖它们。
+              前者规划为唯一可依赖 MCP SDK 的模块，后者规划为 Agent run loop / 检查点 / 预算 / 审批引擎。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================== 03 Module map ============================== -->
+      <section id="module-map" class="space-y-6">
+        <div>
+          <h2 class="font-serif-zh text-2xl font-semibold tracking-tight">03 · 规模与模块地图</h2>
+          <p class="mt-2 text-sm text-stone-600 max-w-3xl">
+            代码行数为各 crate <span class="mono text-xs">src/</span> 下 <span class="mono text-xs">.rs</span> 文件统计（不含 tests）。
+            <span class="mono text-xs">lingsense-api</span> 与 <span class="mono text-xs">lingsense-store</span> 合计约占全仓 74%。
+          </p>
+        </div>
+
+        <!-- LOC bars -->
+        <div class="rounded-xl border border-slate-200 bg-white p-5">
+          <h3 class="text-xs uppercase tracking-wider text-stone-500">各 crate 代码规模（行）</h3>
+          <div class="mt-4 space-y-2.5">
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-slate-900">lingsense-api</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full bg-slate-900 rounded-sm" style="width:100%"></div></div>
+              <span class="mono text-xs text-stone-600 text-right">33,020 · 49%</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-slate-900">lingsense-store</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full bg-slate-800 rounded-sm" style="width:50.9%"></div></div>
+              <span class="mono text-xs text-stone-600 text-right">16,795 · 25%</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-slate-900">lingsense-rhai</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full bg-stone-400 rounded-sm" style="width:17%"></div></div>
+              <span class="mono text-xs text-stone-600 text-right">5,599 · 8%</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-slate-900">lingsense-knowledge</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full bg-stone-400 rounded-sm" style="width:7.6%"></div></div>
+              <span class="mono text-xs text-stone-600 text-right">2,522 · 4%</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-slate-900">lingsense-auth</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full bg-stone-400 rounded-sm" style="width:6.9%"></div></div>
+              <span class="mono text-xs text-stone-600 text-right">2,266 · 3%</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-slate-900">lingsense-llm</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full bg-stone-400 rounded-sm" style="width:6.3%"></div></div>
+              <span class="mono text-xs text-stone-600 text-right">2,084 · 3%</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-slate-900">lingsense-core</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full bg-stone-400 rounded-sm" style="width:5.7%"></div></div>
+              <span class="mono text-xs text-stone-600 text-right">1,891 · 3%</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-slate-900">lingsense-server</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full bg-stone-400 rounded-sm" style="width:4.1%"></div></div>
+              <span class="mono text-xs text-stone-600 text-right">1,353 · 2%</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-slate-900">lingsense-schedule</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full bg-stone-400 rounded-sm" style="width:2.9%"></div></div>
+              <span class="mono text-xs text-stone-600 text-right">956 · 1.4%</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-slate-900">lingsense-mq</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full bg-stone-400 rounded-sm" style="width:1.5%"></div></div>
+              <span class="mono text-xs text-stone-600 text-right">481 · 0.7%</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-slate-900">lingsense-tool</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full bg-stone-400 rounded-sm" style="width:1.3%"></div></div>
+              <span class="mono text-xs text-stone-600 text-right">435 · 0.6%</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-stone-500">lingsense-mcp</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full border-r border-stone-400" style="width:0.4%"></div></div>
+              <span class="mono text-xs text-stone-500 text-right">4 · 占位</span>
+            </div>
+            <div class="grid grid-cols-[10.5rem_1fr_4.5rem] items-center gap-3">
+              <span class="mono text-xs text-stone-500">lingsense-runtime</span>
+              <div class="h-4 bg-stone-100 rounded-sm overflow-hidden"><div class="h-full border-r border-stone-400" style="width:0.4%"></div></div>
+              <span class="mono text-xs text-stone-500 text-right">3 · 占位</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- api card -->
+        <article class="rounded-xl border border-slate-200 bg-white p-5">
+          <header class="flex flex-wrap items-baseline justify-between gap-3">
+            <h3 class="mono text-sm font-semibold text-slate-900">lingsense-api <span class="font-sans text-stone-500 font-normal">· 接入层，同时承载多个领域实现</span></h3>
+            <span class="text-xs text-stone-500">33,020 行 · 50 个模块文件</span>
+          </header>
+          <div class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">请求管线与信封</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">request_id</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">crypto</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">request_log</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">whitelist</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">envelope</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">error</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">locale</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">query</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">client_ip</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">会话与界面</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">auth</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">online</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">ui</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">openapi</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">系统管理与可观测</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">system</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">log</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">infra</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">health</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">metrics</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">test_cases</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">模型接入</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">model</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">model_probe</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">model_seed</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">知识库</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">knowledge（HTTP 薄封装）</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">文件与工具</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">file</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">tools</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">tool_builtin（3,465 行）</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">定时任务</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">schedule（API）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">schedule_runtime</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">schedule_tasks</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">脚本平台</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">scripts</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">script_files</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">script_pages</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">script_publish</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">script_scaffold</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">实时通道 <span class="mono normal-case">realtime/</span></div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">mod（网关）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">ticket</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">topic</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">subscription</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">outbound</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">backend</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">message</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">protocol</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">origin</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">站内协作</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">message</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">notification</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">todo</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">inbox（统一发送）</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- store card -->
+        <article class="rounded-xl border border-slate-200 bg-white p-5">
+          <header class="flex flex-wrap items-baseline justify-between gap-3">
+            <h3 class="mono text-sm font-semibold text-slate-900">lingsense-store <span class="font-sans text-stone-500 font-normal">· 唯一允许出现数据库驱动与方言的模块</span></h3>
+            <span class="text-xs text-stone-500">16,795 行</span>
+          </header>
+          <div class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">基座与适配器</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">db（连接池 / 迁移）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">scope / data_scope</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">redis / cache</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">blob（S3）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">vector（Qdrant）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">search（Meilisearch）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">graph（Memgraph）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">error</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">脚本数据</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">script_db（单事务装载 + 参数化查询）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">kv（脚本 KV）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">script_source（文件库脚本来源）</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">身份与权限仓储</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">user</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">dept</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">position</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">role</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">menu</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">dict</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">param</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">workspace</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">审计与日志</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">audit</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">audit_fields</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">login_log</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">模型与用量</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">model</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">model_connection</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">usage</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">知识库与文件</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">knowledge（1,800 行）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">file</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">定时任务</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">schedule（1,529 行）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">scheduler_lease</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">站内协作仓储</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">message</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">notification</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">todo</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">recipients</span>
+              </div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-stone-500">脚本与工具仓储</div>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">script_page（726 行）</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">kv</span>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded border border-stone-200 bg-stone-50">tool</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- other crates grid -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <article class="rounded-xl border border-slate-200 bg-white p-5">
+            <header class="flex items-baseline justify-between gap-3">
+              <h3 class="mono text-sm font-semibold">lingsense-server</h3>
+              <span class="text-xs text-stone-500">1,353 行</span>
+            </header>
+            <ul class="mt-3 space-y-1.5 text-sm text-stone-700">
+              <li><span class="mono text-xs">main.rs</span> — 配置、迁移、种子、引导管理员、装配 AppState、启动后台任务</li>
+              <li><span class="mono text-xs">spike.rs</span> — S05 模型流式 SSE 临时通道（注释标注待移除）</li>
+            </ul>
+          </article>
+
+          <article class="rounded-xl border border-slate-200 bg-white p-5">
+            <header class="flex items-baseline justify-between gap-3">
+              <h3 class="mono text-sm font-semibold">lingsense-auth</h3>
+              <span class="text-xs text-stone-500">2,266 行</span>
+            </header>
+            <ul class="mt-3 space-y-1.5 text-sm text-stone-700">
+              <li><span class="mono text-xs">service / service_impl</span> — AuthService 契约与默认实现，登录、刷新、登出、改密</li>
+              <li><span class="mono text-xs">session</span> — SessionStore 契约与 Redis 实现</li>
+              <li><span class="mono text-xs">principal</span> — 主体、权限码与授权快照</li>
+              <li><span class="mono text-xs">authorizer</span> — 单次授权判定，纯函数、不查库</li>
+              <li><span class="mono text-xs">password / error</span> — Argon2id 策略与错误</li>
+            </ul>
+          </article>
+
+          <article class="rounded-xl border border-slate-200 bg-white p-5">
+            <header class="flex items-baseline justify-between gap-3">
+              <h3 class="mono text-sm font-semibold">lingsense-rhai</h3>
+              <span class="text-xs text-stone-500">5,599 行</span>
+            </header>
+            <ul class="mt-3 space-y-1.5 text-sm text-stone-700">
+              <li><span class="mono text-xs">manifest</span> — manifest.toml 的唯一结构与校验入口</li>
+              <li><span class="mono text-xs">runtime</span> — 目录发现、加载顺序、编译、系统脚本装配、对外调用</li>
+              <li><span class="mono text-xs">host</span> — 同步 Host API：日志、JSON/时间/ID、平台信息、KV、db、跨脚本调用、UI 注册</li>
+              <li><span class="mono text-xs">ui（2,178 行）</span> — 菜单/页面注册、校验、快照与按请求语言渲染</li>
+              <li><span class="mono text-xs">limits / source / unit / error</span> — 限额、本地目录来源、编译单元、错误</li>
+            </ul>
+          </article>
+
+          <article class="rounded-xl border border-slate-200 bg-white p-5">
+            <header class="flex items-baseline justify-between gap-3">
+              <h3 class="mono text-sm font-semibold">lingsense-knowledge</h3>
+              <span class="text-xs text-stone-500">2,522 行 · 领域层 + 后台 worker</span>
+            </header>
+            <ul class="mt-3 space-y-1.5 text-sm text-stone-700">
+              <li><span class="mono text-xs">ingest / parse / chunk</span> — 入库流水线、PDF/DOCX/XLSX/CSV 解析、切片</li>
+              <li><span class="mono text-xs">folders / path / access</span> — 对象目录镜像、键布局、以归属部门为锚点的权限判定</li>
+              <li><span class="mono text-xs">search / graph / models</span> — 混合检索（RRF k=60）、图谱读写、对话/嵌入模型解析</li>
+              <li><span class="mono text-xs">maintenance / worker</span> — 删除清理、后台认领待处理文档</li>
+              <li>依赖由 <span class="mono text-xs">KnowledgeDeps</span> 注入；不依赖 HTTP 框架</li>
+            </ul>
+          </article>
+
+          <article class="rounded-xl border border-slate-200 bg-white p-5">
+            <header class="flex items-baseline justify-between gap-3">
+              <h3 class="mono text-sm font-semibold">lingsense-llm</h3>
+              <span class="text-xs text-stone-500">2,084 行 · 防腐层</span>
+            </header>
+            <ul class="mt-3 space-y-1.5 text-sm text-stone-700">
+              <li><span class="mono text-xs">chat</span> — 供应商标无关的 ChatModel / ChatRequest / ChatStream / ChatEvent</li>
+              <li><span class="mono text-xs">factory / provider</span> — 按协议族构造客户端、内置供应商清单</li>
+              <li><span class="mono text-xs">openai / anthropic / gemini</span> — 三种协议适配（rig-core 负责协议，本层归一化事件）</li>
+              <li><span class="mono text-xs">stream / embedding / probe / error</span> — 流归一化、嵌入调用、连接与模型探活</li>
+              <li>只有适配模块可引用 <span class="mono text-xs">rig-core</span>（ADR 0006，边界测试守卫）</li>
+            </ul>
+          </article>
+
+          <article class="rounded-xl border border-slate-200 bg-white p-5">
+            <header class="flex items-baseline justify-between gap-3">
+              <h3 class="mono text-sm font-semibold">lingsense-schedule / tool / mq</h3>
+              <span class="text-xs text-stone-500">956 / 435 / 481 行</span>
+            </header>
+            <ul class="mt-3 space-y-1.5 text-sm text-stone-700">
+              <li><span class="mono text-xs">schedule</span> — <span class="mono text-xs">trigger</span>（6 段 cron、一次性、IANA 时区/DST）、<span class="mono text-xs">policy</span>（plan_due 纯函数）、<span class="mono text-xs">message</span>（RunDispatchMessage）</li>
+              <li><span class="mono text-xs">tool</span> — ToolDefinition 校验（ID/名称/描述/JSON Schema）、ToolRegistrar 与 ToolRegistry；尚无 Tool 调用契约</li>
+              <li><span class="mono text-xs">mq</span> — NATS 连接、JetStream 队列 <span class="mono text-xs">runs.queued</span>、core pub/sub 扇出</li>
+            </ul>
+          </article>
+
+          <article class="rounded-xl border border-slate-200 bg-white p-5 md:col-span-2">
+            <header class="flex items-baseline justify-between gap-3">
+              <h3 class="mono text-sm font-semibold">lingsense-core / mcp / runtime</h3>
+              <span class="text-xs text-stone-500">1,891 / 4 / 3 行</span>
+            </header>
+            <ul class="mt-3 space-y-1.5 text-sm text-stone-700">
+              <li><span class="mono text-xs">core</span> —
+                <span class="mono text-xs">config</span>（AppConfig / ModelConfig / ScheduleConfig / ScriptsConfig）、
+                <span class="mono text-xs">error</span>（ErrorCode）、<span class="mono text-xs">i18n</span>、<span class="mono text-xs">id</span>（SnowflakeId / IdGenerator）、
+                <span class="mono text-xs">kv</span>、<span class="mono text-xs">message</span>、<span class="mono text-xs">page</span>、<span class="mono text-xs">script_context</span>、
+                <span class="mono text-xs">script_db</span>、<span class="mono text-xs">script_source</span>、<span class="mono text-xs">time</span>；不做任何 IO</li>
+              <li><span class="mono text-xs">mcp</span> — 占位：仅模块声明；规划为唯一允许依赖 MCP SDK 的 crate</li>
+              <li><span class="mono text-xs">runtime</span> — 占位：仅模块声明；规划为 Agent run loop / 检查点 / 预算 / 审批 / 取消 / 恢复</li>
+            </ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- ============================== 04 Runtime flows ============================== -->
+      <section id="flows" class="space-y-8">
+        <div>
+          <h2 class="font-serif-zh text-2xl font-semibold tracking-tight">04 · 关键运行时链路</h2>
+          <p class="mt-2 text-sm text-stone-600 max-w-3xl">
+            五条最能代表模块协作方式的链路：HTTP 请求、脚本调用、实时通道、定时任务派发、知识库入库。
+          </p>
+        </div>
+
+        <div>
+          <h3 class="text-sm font-semibold text-slate-900">HTTP 请求管线</h3>
+          <p class="mt-1 text-xs text-stone-500">
+            中间件按 <span class="mono">request_id → crypto → request_log → whitelist → envelope</span> 包裹路由；所有 /api/v1 响应走统一信封。
+          </p>
+          <div class="mt-3 rounded-lg border border-slate-200 bg-white p-4 overflow-x-auto">
+            <pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant C as 浏览器
+  participant MW as 中间件管线
+  participant H as 业务 handler
+  participant D as 领域 crate / store
+
+  C->>MW: HTTP 请求
+  MW->>H: 鉴权通过后进入路由
+  H->>D: AuthService / Repository
+  D-->>H: 数据或错误
+  H-->>MW: DTO 或 ApiError
+  MW-->>C: envelope 统一信封
+            </pre>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="text-sm font-semibold text-slate-900">脚本调用链路</h3>
+          <p class="mt-1 text-xs text-stone-500">
+            启动时 <span class="mono">ScriptRuntime::load</span> 装载脚本并把 system 脚本的菜单/页面注册进导航快照；
+            声明 api 通道的脚本经 <span class="mono">reconcile_script_tools</span> 登记为工具。执行在阻塞线程池中进行。
+          </p>
+          <div class="mt-3 rounded-lg border border-slate-200 bg-white p-4 overflow-x-auto">
+            <pre class="mermaid">
+sequenceDiagram
+  autonumber
+  participant C as 浏览器
+  participant API as api::scripts
+  participant RT as ScriptHost / Runtime
+  participant HA as Host API
+
+  C->>API: POST /scripts/{id}/invoke
+  API->>RT: 校验权限与入口后调用
+  RT->>HA: log / json / kv / db / ui / script.call
+  HA-->>RT: PgScriptKv / PgScriptDb 结果
+  RT-->>API: ScriptResult
+  API-->>C: 统一响应信封
+            </pre>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="text-sm font-semibold text-slate-900">实时通道</h3>
+          <p class="mt-1 text-xs text-stone-500">
+            一次性票据换 WebSocket 连接；同一会话同一时刻至多一条连接。业务信号只带资源引用，详情走 REST 个人接口。
+          </p>
+          <div class="mt-3 rounded-lg border border-slate-200 bg-white p-4 overflow-x-auto">
+            <pre class="mermaid">
+flowchart LR
+  C["浏览器 realtime client"]
+  TICKET["realtime::ticket<br/>一次性票据 → Redis"]
+  REDIS[("Redis")]
+  GW["RealtimeGateway"]
+  ORIGIN["origin 校验"]
+  SUBS["subscription / topic<br/>订阅表 · 授权 · 游标"]
+  OUT["outbound<br/>每连接发送队列"]
+  BACKEND["backend<br/>Redis Stream + NATS 扇出"]
+  NATS[("NATS core")]
+  SVC["message / notification / todo<br/>提交后 notifier"]
+
+  C -->|"1. 换票"| TICKET
+  TICKET --> REDIS
+  C -->|"2. WebSocket 连接"| GW
+  GW --> ORIGIN
+  GW --> SUBS
+  GW --> OUT
+  GW --> BACKEND
+  BACKEND <--> REDIS
+  BACKEND <--> NATS
+  NATS -.->|"跨实例 fanout"| GW
+  SVC -->|"实时信号"| GW
+            </pre>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="text-sm font-semibold text-slate-900">定时任务派发与执行</h3>
+          <p class="mt-1 text-xs text-stone-500">
+            租约只决定哪个实例做扫描与派发；正确性由任务行锁、触发台账唯一约束与运行条件认领保证。
+          </p>
+          <div class="mt-3 rounded-lg border border-slate-200 bg-white p-4 overflow-x-auto">
+            <pre class="mermaid">
+flowchart TB
+  LEASE["scheduler_lease<br/>全局单行选主租约"] --> SCAN["到期扫描<br/>plan_due 纯函数"]
+  SCAN --> FIRE["触发台账 fire<br/>(schedule_id, slot_at) 唯一"]
+  FIRE -->|"创建 run"| RUN["运行台账 run<br/>queued"]
+  RUN -->|"outbox 派发 / 30s 重发"| QUEUE[("NATS JetStream<br/>runs.queued")]
+  QUEUE --> WORKER["run worker<br/>queued → running 条件认领"]
+  WORKER --> TARGET["脚本目标 / 内置处理器"]
+  TARGET --> DONE["结果先落库再 ack<br/>运行期间心跳续租约"]
+            </pre>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="text-sm font-semibold text-slate-900">知识库入库与检索</h3>
+          <p class="mt-1 text-xs text-stone-500">
+            <span class="mono">lingsense-knowledge</span> 领域层经 <span class="mono">KnowledgeDeps</span> 注入存储与模型客户端；
+            <span class="mono">api::knowledge</span> 只做 HTTP 包装；后台 worker 认领待处理文档。
+          </p>
+          <div class="mt-3 rounded-lg border border-slate-200 bg-white p-4 overflow-x-auto">
+            <pre class="mermaid">
+flowchart TB
+  U["上传文档"] --> DOC["knowledge_document<br/>pending"]
+  DOC -->|"worker 认领"| ING["ingest 入库流水线"]
+  ING --> PARSE["parse 解析<br/>PDF / DOCX / XLSX / CSV"]
+  PARSE --> CHUNK["chunk 切片"]
+  CHUNK --> IDX["写入 Qdrant + Meilisearch<br/>关系抽取写 Memgraph"]
+  IDX --> DONE["status indexed"]
+  Q["混合检索"] --> RRF["向量 + 全文两路召回<br/>RRF k=60 + 可读范围过滤"]
+            </pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============================== 05 Frontend ============================== -->
+      <section id="frontend" class="space-y-6">
+        <div>
+          <h2 class="font-serif-zh text-2xl font-semibold tracking-tight">05 · 前端模块图 <span class="mono text-base font-normal text-stone-500">web/src</span></h2>
+          <p class="mt-2 text-sm text-stone-600 max-w-3xl">
+            Vue 3 + Vite + TypeScript + Naive UI + Pinia + alova。菜单与页面来自后端导航快照，
+            与静态路由合并；脚本页面由统一宿主组件承载。
+          </p>
+        </div>
+
+        <div class="rounded-lg border border-slate-200 bg-white p-4 overflow-x-auto">
+          <pre class="mermaid">
+flowchart TB
+  subgraph FE["web/ · Vue 3 管理台"]
+    MAIN["main.ts 启动装配"]
+    MOD["modules/*"]
+    ROUTER["router/* + store/router"]
+    STORE["store/* Pinia"]
+    RT["realtime/*"]
+    SVC["service/http + service/api"]
+    VIEWS["views/* + components/*"]
+  end
+  BACKEND["lingsense-api"]
+
+  MAIN --> MOD
+  MAIN --> ROUTER
+  MAIN --> STORE
+  VIEWS --> STORE
+  STORE --> SVC
+  SVC -->|"REST / SSE"| BACKEND
+  RT -->|"WebSocket 信号"| STORE
+  RT -->|"换票 / 订阅"| BACKEND
+  ROUTER -->|"GET /api/v1/ui/navigation"| SVC
+          </pre>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+          <div class="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 class="text-xs uppercase tracking-wider text-stone-500">路由与导航</h3>
+            <p class="mt-2 text-stone-700">
+              <span class="mono text-xs">router/routes.inner.ts</span> 承载登录页与错误页；
+              <span class="mono text-xs">store/router/index.ts</span> 拉取 <span class="mono text-xs">/api/v1/ui/navigation</span>，
+              经 <span class="mono text-xs">navigation.ts</span> 把平台菜单与脚本页面合并为动态路由。
+              脚本页面统一映射到 <span class="mono text-xs">/lingsense/script/index.vue</span>，
+              组件键 <span class="mono text-xs">showcase.board</span> 映射到 <span class="mono text-xs">/lingsense/showcase/index.vue</span>。
+            </p>
+          </div>
+          <div class="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 class="text-xs uppercase tracking-wider text-stone-500">数据访问 service/</h3>
+            <p class="mt-2 text-stone-700">
+              <span class="mono text-xs">http/</span>：alova 实例、请求配置、SM2/SM4 加密、统一信封与错误处理、鉴权失效跳转。
+              <span class="mono text-xs">api/</span>：<span class="mono text-xs">file · knowledge · lingsense · login · message · model · notification · query · realtime · schedule · system · todo</span>。
+            </p>
+          </div>
+          <div class="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 class="text-xs uppercase tracking-wider text-stone-500">实时通道 realtime/</h3>
+            <p class="mt-2 text-stone-700">
+              <span class="mono text-xs">client · controller · protocol · storage · url · backoff</span> 负责连接生命周期、票据换票、本地游标与退避重连；
+              <span class="mono text-xs">message-dispatcher · message-types · chat-stream-adapter</span> 把事件帧分发给消息中心与 AI 对话页。
+              登录后保持个人主题 <span class="mono text-xs">sys.user</span> 订阅。
+            </p>
+          </div>
+          <div class="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 class="text-xs uppercase tracking-wider text-stone-500">状态 store/</h3>
+            <p class="mt-2 text-stone-700">
+              <span class="mono text-xs">auth</span>（令牌与当前用户）、<span class="mono text-xs">dict</span>、
+              <span class="mono text-xs">tab</span>、<span class="mono text-xs">app/theme</span>、
+              <span class="mono text-xs">router</span>、<span class="mono text-xs">message-center</span>（消息/通知/待办未读与列表刷新）。
+            </p>
+          </div>
+          <div class="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 class="text-xs uppercase tracking-wider text-stone-500">视图域 views/</h3>
+            <p class="mt-2 text-stone-700">
+              <span class="mono text-xs">system/*</span>（user、role、dept、position、menu、dict、param、file、audit-log、login-log、online-user、schedule、script-studio、tool、message-send）、
+              <span class="mono text-xs">model</span>、<span class="mono text-xs">knowledge</span>、<span class="mono text-xs">monitor/infrastructure</span>、
+              <span class="mono text-xs">messages</span>、<span class="mono text-xs">lingsense/</span>（chat、script、showcase、status、tests）、<span class="mono text-xs">login</span>、<span class="mono text-xs">error</span>。
+            </p>
+          </div>
+          <div class="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 class="text-xs uppercase tracking-wider text-stone-500">组件、指令与工具</h3>
+            <p class="mt-2 text-stone-700">
+              <span class="mono text-xs">components/common</span>、<span class="mono text-xs">custom/</span>（Editor、FileUpload 等）、
+              <span class="mono text-xs">schema/</span>（SchemaRenderer、SchemaNode、SchemaWidgetHost、ResultView、widgets）用于渲染脚本页面；
+              <span class="mono text-xs">directives/permission</span> 与 <span class="mono text-xs">hooks/usePermission</span> 复用后端权限码。
+            </p>
+          </div>
+        </div>
+
+        <div class="rounded-lg border border-slate-200 bg-white p-4 text-sm text-stone-700">
+          <h3 class="text-xs uppercase tracking-wider text-stone-500">脚本包 scripts/</h3>
+          <p class="mt-2">
+            每个脚本目录是一个脚本包：<span class="mono text-xs">manifest.toml</span>（唯一作者契约）+
+            <span class="mono text-xs">main.rhai</span>（入口）+ 可选脚本 SQL。
+            仓库自带 <span class="mono text-xs">demo_echo</span>、<span class="mono text-xs">demo_caller</span>、<span class="mono text-xs">demo_form</span>、
+            <span class="mono text-xs">demo_kv</span>、<span class="mono text-xs">message_send</span>、<span class="mono text-xs">schedule_demo</span>、
+            <span class="mono text-xs">asset_manage</span>、<span class="mono text-xs">system_navigation</span>、<span class="mono text-xs">system_showcase</span>。
+            脚本来源可为本地目录（<span class="mono text-xs">[scripts] source = "dir"</span>）或文件库发布目录。
+          </p>
+        </div>
+      </section>
+
+      <!-- ============================== 06 Observations ============================== -->
+      <section id="observations" class="space-y-5">
+        <div>
+          <h2 class="font-serif-zh text-2xl font-semibold tracking-tight">06 · 架构观察</h2>
+          <p class="mt-2 text-sm text-stone-600 max-w-3xl">
+            以下只记录从依赖图、模块规模与装配代码中能直接读出的事实，作为后续深入讨论的入口。
+          </p>
+        </div>
+
+        <div class="space-y-3">
+          <div class="rounded-lg border border-emerald-200 bg-emerald-50/60 p-4">
+            <h3 class="text-sm font-semibold text-slate-900">分层主干成立</h3>
+            <p class="mt-1 text-sm text-stone-700">
+              依赖方向没有反向边：<span class="mono text-xs">server → api → 领域 crate → store → core</span>。
+              数据库驱动与方言只出现在 <span class="mono text-xs">lingsense-store</span>；<span class="mono text-xs">lingsense-core</span> 无 IO；
+              <span class="mono text-xs">lingsense-auth::Authorizer</span> 被约束为不查库的纯函数，<span class="mono text-xs">Principal</span> 是登录时的授权快照；
+              workspace 级查询统一经 <span class="mono text-xs">WorkspaceScope</span> 与 <span class="mono text-xs">DataScope</span>。
+            </p>
+          </div>
+
+          <div class="rounded-lg border border-amber-200 bg-amber-50/60 p-4">
+            <h3 class="text-sm font-semibold text-slate-900">lingsense-api 的模块深度最值得关注</h3>
+            <p class="mt-1 text-sm text-stone-700">
+              33,020 行、50 个模块文件，占全仓约 49%。它不只是 HTTP 接入：站内消息 / 通知 / 待办 / 统一发送、
+              实时网关、定时任务运行时（<span class="mono text-xs">schedule_runtime</span>）、模型管理、脚本平台、知识库接口、
+              内置工具封装（<span class="mono text-xs">tool_builtin</span> 3,465 行、<span class="mono text-xs">system</span> 3,451 行）都住在这一 crate。
+              这些实现没有独立 crate 的接口接缝，server 装配时必须直接引用
+              <span class="mono text-xs">lingsense_api::message::MessageService</span> 这类内部模块。
+              改动面与理解成本集中在这里，locality 最弱。
+            </p>
+          </div>
+
+          <div class="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 class="text-sm font-semibold text-slate-900">lingsense-knowledge 是另一种形状</h3>
+            <p class="mt-1 text-sm text-stone-700">
+              唯一同时具备「纯领域逻辑 + 后台 worker」且不依赖 HTTP 框架的 crate：依赖通过
+              <span class="mono text-xs">KnowledgeDeps</span> 注入，<span class="mono text-xs">api::knowledge</span> 只是薄封装。
+              它的接口面很小（HTTP 不用知道向量 / 全文 / 图库细节），可作为站内协作、实时通道、定时任务等子系统收拢时的参照。
+            </p>
+          </div>
+
+          <div class="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 class="text-sm font-semibold text-slate-900">数据访问层反向理解了调度语义</h3>
+            <p class="mt-1 text-sm text-stone-700">
+              <span class="mono text-xs">lingsense-store → lingsense-schedule</span>：<span class="mono text-xs">repository/schedule.rs</span>
+              直接引用 <span class="mono text-xs">TriggerSpec / DueAction / plan_due / RunDispatchMessage</span> 在仓储内计算到期并写触发台账。
+              由于 <span class="mono text-xs">lingsense-schedule</span> 是无 IO 叶子，依赖无环；但 store 因此知道了调度领域规则，
+              而不是只做持久化。
+            </p>
+          </div>
+
+          <div class="rounded-lg border border-dashed border-slate-300 bg-stone-100/60 p-4">
+            <h3 class="text-sm font-semibold text-slate-900">两个占位 crate 与一个临时入口</h3>
+            <p class="mt-1 text-sm text-stone-700">
+              <span class="mono text-xs">lingsense-mcp</span>（4 行）与 <span class="mono text-xs">lingsense-runtime</span>（3 行）
+              只有模块声明，无依赖也无引用；<span class="mono text-xs">lingsense-tool</span> 目前只有
+              <span class="mono text-xs">ToolDefinition</span> 校验与 <span class="mono text-xs">ToolRegistry</span>，还没有统一的 Tool 调用契约。
+              <span class="mono text-xs">lingsense-server::spike</span> 是模型流式 SSE 的临时通道，由 server 单独 merge 到主路由之外，注释标注待移除。
+            </p>
+          </div>
+
+          <div class="rounded-lg border border-slate-200 bg-white p-4">
+            <h3 class="text-sm font-semibold text-slate-900">前后端共用一套契约</h3>
+            <p class="mt-1 text-sm text-stone-700">
+              权限码、错误信封与 SM 加密在 <span class="mono text-xs">web/src/service/http</span> 与
+              <span class="mono text-xs">lingsense-api</span> 两侧对齐；浏览器端路由由后端导航快照驱动，
+              脚本页面通过 Schema 渲染器承接；实时信号只带资源引用，详情回落到 REST 个人接口，与
+              <span class="mono text-xs">CONTEXT.md</span> 中 Signal / Topic / Cursor 的定义一致。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <footer class="border-t border-stone-200 pt-6 text-xs text-stone-500 space-y-1">
+        <p>
+          数据来源：各 crate 的 <span class="mono">Cargo.toml</span>、<span class="mono">src/*.rs</span> 模块说明、
+          <span class="mono">crates/lingsense-server/src/main.rs</span> 装配代码、<span class="mono">web/src</span> 目录结构与
+          <span class="mono">CONTEXT.md</span> 领域词汇表。
+        </p>
+        <p>行数统计：各 crate <span class="mono">src/</span> 下 <span class="mono">.rs</span> 文件（不含 tests）。快照包含当前工作区未提交的知识库改动。</p>
+      </footer>
+    </main>
+  </body>
+</html>

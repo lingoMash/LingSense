@@ -12,6 +12,7 @@ use lingsense_core::id::SnowflakeId;
 use object_store::aws::AmazonS3Builder;
 use object_store::path::Path as ObjectPath;
 use object_store::{ClientOptions, MultipartUpload, ObjectStore, ObjectStoreExt, PutPayload};
+use percent_encoding::percent_decode_str;
 
 use crate::error::StoreError;
 
@@ -133,6 +134,15 @@ impl BlobClient {
         Ok(bytes)
     }
 
+    /// 判断对象是否存在；对象不存在返回 `false`，其它存储错误原样返回。
+    pub async fn exists(&self, key: &str) -> Result<bool, StoreError> {
+        match self.store.head(&ObjectPath::from(key)).await {
+            Ok(_) => Ok(true),
+            Err(object_store::Error::NotFound { .. }) => Ok(false),
+            Err(error) => Err(blob_error(error)),
+        }
+    }
+
     /// 服务端复制对象，用于上传落定后的内容寻址归档。
     pub async fn copy(&self, from: &str, to: &str) -> Result<(), StoreError> {
         self.store
@@ -148,6 +158,88 @@ impl BlobClient {
             Err(err) => Err(blob_error(err)),
         }
     }
+
+    /// 以精确键写入一段字节；用于知识库分类目录下的原始文件归档。
+    pub async fn put_bytes(&self, key: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        self.store
+            .put(&ObjectPath::from(key), PutPayload::from(bytes))
+            .await
+            .map_err(blob_error)?;
+        Ok(())
+    }
+
+    /// 写入目录占位对象（零字节、键以 `/` 结尾），使对象存储控制台可见空目录。
+    pub async fn put_directory_marker(&self, prefix: &str) -> Result<(), StoreError> {
+        let trimmed = prefix.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let location = ObjectPath::from(trimmed).join("");
+        self.store
+            .put(&location, PutPayload::new())
+            .await
+            .map_err(blob_error)?;
+        Ok(())
+    }
+
+    /// 删除目录占位对象；占位对象不存在视为成功。
+    pub async fn delete_directory_marker(&self, prefix: &str) -> Result<(), StoreError> {
+        let trimmed = prefix.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        let location = ObjectPath::from(trimmed).join("");
+        match self.store.delete(&location).await {
+            Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
+            Err(err) => Err(blob_error(err)),
+        }
+    }
+
+    /// 列出以 `prefix` 为目录前缀的全部对象。
+    ///
+    /// 列表底层按路径段匹配（自动追加 `/`），因此不会误命中同名前缀兄弟目录；
+    /// 返回键已还原为业务原始键（与 `put_bytes` / `delete` / `copy` 入参一致），
+    /// 目录占位对象的 `size` 为 0。
+    pub async fn list_prefix(&self, prefix: &str) -> Result<Vec<BlobObject>, StoreError> {
+        let trimmed = prefix.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let location = ObjectPath::from(trimmed);
+        let mut objects = self.store.list(Some(&location));
+        let mut result = Vec::new();
+        while let Some(item) = objects.next().await {
+            let meta = item.map_err(blob_error)?;
+            result.push(BlobObject {
+                key: decode_listed_key(&meta.location),
+                size: meta.size,
+            });
+        }
+        Ok(result)
+    }
+}
+
+/// 把列举返回的 `object_store::Path` 还原为业务原始键。
+///
+/// `Path::from` 会把非 ASCII 与控制字符做百分号编码，S3 客户端发送路径时再编码一次，
+/// 因此服务端保存的键是编码形态，列举解析出的 `locations` 也保持该编码形态；
+/// 若直接转字符串再交给 `ObjectPath::from` 会被二次编码而指向不存在的对象，
+/// 这里先解码回业务原始键，保证 `delete` / `copy` 能命中真实对象。
+fn decode_listed_key(location: &ObjectPath) -> String {
+    let encoded = location.to_string();
+    percent_decode_str(&encoded)
+        .decode_utf8()
+        .map(|decoded| decoded.into_owned())
+        .unwrap_or(encoded)
+}
+
+/// 对象摘要：键与字节数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobObject {
+    /// 业务原始键；目录占位对象在列举时可能表现为不带尾斜杠的目录路径。
+    pub key: String,
+    /// 字节数；目录占位对象为 0。
+    pub size: u64,
 }
 
 /// 流式上传写入器：不足一个分片的尾部数据在 [`BlobWriter::finish`] 时提交。
@@ -277,6 +369,25 @@ mod tests {
             file_object_key(workspace, hash),
             file_object_key(SnowflakeId::from_raw(4_190_210), hash)
         );
+    }
+
+    #[test]
+    fn decodes_listed_paths_back_to_business_keys() {
+        // 真实列举路径：存储键是 `Path::from(raw)` 的编码形态，列举经 Path::parse 保持该形态。
+        let cases = [
+            "knowledge/1/验证研发部/规范文档/指南.md",
+            "knowledge/1/验证研发部/指南 文档 #1.md",
+            "knowledge/1/百分比 100%/a.md",
+            "knowledge/1/plain/a.md",
+        ];
+        for raw in cases {
+            let stored = ObjectPath::from(raw);
+            let listed = ObjectPath::parse(stored.as_ref()).expect("列举路径应可解析");
+            assert_eq!(decode_listed_key(&listed), raw, "用例：{raw}");
+        }
+        // 非 UTF-8 序列保持原样，不因解码失败丢键。
+        let invalid = ObjectPath::parse("knowledge/1/%FF/a.md").expect("路径应可解析");
+        assert_eq!(decode_listed_key(&invalid), "knowledge/1/%FF/a.md");
     }
 
     #[test]

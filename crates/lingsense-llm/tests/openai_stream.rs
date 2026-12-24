@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use lingsense_llm::{
-    ChatEvent, ChatModel, ChatRequest, LlmError, OpenAiChatModel, OpenAiModelConfig,
+    ChatEvent, ChatImage, ChatModel, ChatRequest, LlmError, OpenAiChatModel, OpenAiModelConfig,
 };
-use wiremock::matchers::method;
+use wiremock::matchers::{body_string_contains, method};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 /// 构造指向 mock 的模型客户端。
@@ -19,6 +19,7 @@ fn model(server: &MockServer, timeout: Duration) -> OpenAiChatModel {
         api_key: "test-key".to_owned(),
         name: "test-model".to_owned(),
         timeout,
+        proxy_url: None,
     })
     .expect("模型客户端应可构造")
 }
@@ -201,6 +202,38 @@ async fn maps_stalled_stream_to_retryable_upstream_error() {
 }
 
 #[tokio::test]
+async fn sends_image_parts_in_user_message() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_string_contains("data:image/png;base64,abcd"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            sse_body(&[
+                r#"{"id":"chatcmpl-img","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}"#,
+            ]),
+            "text/event-stream",
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let request = ChatRequest::new("describe the image").with_images(vec![ChatImage {
+        media_type: "image/png".to_owned(),
+        base64: "abcd".to_owned(),
+    }]);
+    let events = model(&server, Duration::from_secs(2))
+        .stream_chat(request)
+        .await
+        .expect("流创建应成功")
+        .map(|item| item.expect("流事件不应失败"))
+        .collect::<Vec<_>>()
+        .await;
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ChatEvent::TextDelta { text } if text == "ok"
+    )));
+}
+
+#[tokio::test]
 #[ignore = "需要真实供应商凭据：LINGSENSE_MODEL_API_KEY / LINGSENSE_MODEL_BASE_URL / LINGSENSE_MODEL_NAME"]
 async fn real_provider_smoke() {
     let base_url = std::env::var("LINGSENSE_MODEL_BASE_URL")
@@ -213,6 +246,7 @@ async fn real_provider_smoke() {
         api_key,
         name,
         timeout: Duration::from_secs(30),
+        proxy_url: None,
     })
     .expect("模型客户端应可构造");
     let mut stream = model

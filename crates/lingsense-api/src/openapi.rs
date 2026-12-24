@@ -109,6 +109,37 @@ use utoipa::OpenApi;
         crate::model::update_model_status,
         crate::model::probe_model,
         crate::model::probe_all_models,
+        crate::model_business::list_businesses,
+        crate::model_business::create_business,
+        crate::model_business::update_business,
+        crate::model_business::delete_business,
+        crate::model_business::update_business_status,
+        crate::model_invoke::invoke_model,
+        crate::knowledge::list_bases,
+        crate::knowledge::create_base,
+        crate::knowledge::update_base,
+        crate::knowledge::delete_base,
+        crate::knowledge::list_categories,
+        crate::knowledge::create_category,
+        crate::knowledge::update_category,
+        crate::knowledge::delete_category,
+        crate::knowledge::list_documents,
+        crate::knowledge::upload_document,
+        crate::knowledge::get_document,
+        crate::knowledge::download_document,
+        crate::knowledge::delete_document,
+        crate::knowledge::batch_delete_documents,
+        crate::knowledge::reparse_document,
+        crate::knowledge::get_settings,
+        crate::knowledge::list_model_options,
+        crate::knowledge::list_dept_options,
+        crate::knowledge::update_settings,
+        crate::knowledge::search_knowledge,
+        crate::knowledge::list_vocabulary,
+        crate::knowledge::create_vocabulary,
+        crate::knowledge::update_vocabulary,
+        crate::knowledge::delete_vocabulary,
+        crate::knowledge::tokenize_vocabulary,
         crate::schedule::create_schedule,
         crate::schedule::update_schedule,
         crate::schedule::delete_schedule,
@@ -258,6 +289,48 @@ use utoipa::OpenApi;
         crate::model::ModelUpdatePayload,
         crate::model::ModelStatusPayload,
         crate::query::PageResponse<crate::model::ModelDto>,
+        crate::model_business::ModelBusinessDto,
+        crate::model_business::ModelBusinessPayload,
+        crate::model_business::ModelBusinessStatusPayload,
+        crate::query::PageResponse<crate::model_business::ModelBusinessDto>,
+        crate::model_invoke::ModelInvokePayload,
+        crate::model_invoke::ModelChatInvokeInput,
+        crate::model_invoke::ModelChatInvokeImage,
+        crate::model_invoke::ModelEmbeddingInvokeInput,
+        crate::model_invoke::ModelFileInvokeInput,
+        crate::model_invoke::ModelInvokeOutput,
+        crate::model_invoke::ModelToolCallDto,
+        crate::model_invoke::ModelUsageDto,
+        crate::model_invoke::ModelInvokeResponse,
+        crate::knowledge::KnowledgeBaseDto,
+        crate::knowledge::KnowledgeBaseCreatePayload,
+        crate::knowledge::KnowledgeBaseUpdatePayload,
+        crate::query::PageResponse<crate::knowledge::KnowledgeBaseDto>,
+        crate::knowledge::KnowledgeCategoryDto,
+        crate::knowledge::KnowledgeCategoryCreatePayload,
+        crate::knowledge::KnowledgeCategoryUpdatePayload,
+        crate::knowledge::KnowledgeDocumentDto,
+        crate::query::PageResponse<crate::knowledge::KnowledgeDocumentDto>,
+        crate::knowledge::KnowledgeChunkDto,
+        crate::knowledge::KnowledgeEntityDto,
+        crate::knowledge::KnowledgeRelationDto,
+        crate::knowledge::KnowledgeDocumentDetailDto,
+        crate::knowledge::KnowledgeDocumentBatchDeletePayload,
+        crate::knowledge::KnowledgeDocumentBatchDeleteResultDto,
+        crate::knowledge::KnowledgeDocumentBatchDeleteDto,
+        crate::knowledge::KnowledgeSettingsDto,
+        crate::knowledge::KnowledgeSettingsPayload,
+        crate::knowledge::KnowledgeModelOptionDto,
+        crate::knowledge::KnowledgeModelOptionsDto,
+        crate::knowledge::KnowledgeDepartmentOptionDto,
+        crate::knowledge::KnowledgeSearchPayload,
+        crate::knowledge::KnowledgeSearchHitDto,
+        crate::knowledge::KnowledgeVocabularyEntryDto,
+        crate::knowledge::KnowledgeVocabularyCreatePayload,
+        crate::knowledge::KnowledgeVocabularyUpdatePayload,
+        crate::knowledge::KnowledgeTokenizePayload,
+        crate::knowledge::KnowledgeTokenizeResultDto,
+        crate::query::PageResponse<crate::knowledge::KnowledgeVocabularyEntryDto>,
         crate::model_probe::ModelProbeSummary,
         crate::tools::ToolDto,
         crate::tools::ToolGroupStatDto,
@@ -418,12 +491,29 @@ mod tests {
             "/api/v1/model/models/{id}/status",
             "/api/v1/model/models/{id}/probe",
             "/api/v1/model/probe",
+            "/api/v1/model/businesses",
+            "/api/v1/model/businesses/{id}",
+            "/api/v1/model/businesses/{id}/status",
+            "/api/v1/model/invoke",
         ] {
             assert!(
                 document.paths.paths.contains_key(path),
                 "缺少模型管理接口：{path}"
             );
         }
+        let businesses = &document.paths.paths["/api/v1/model/businesses"];
+        assert!(businesses.get.is_some(), "业务编码列表接口应为 GET");
+        assert!(businesses.post.is_some(), "业务编码创建接口应为 POST");
+        let business_item = &document.paths.paths["/api/v1/model/businesses/{id}"];
+        assert!(business_item.put.is_some(), "业务编码更新接口应为 PUT");
+        assert!(
+            business_item.delete.is_some(),
+            "业务编码删除接口应为 DELETE"
+        );
+        let business_status = &document.paths.paths["/api/v1/model/businesses/{id}/status"];
+        assert!(business_status.put.is_some(), "业务编码启停接口应为 PUT");
+        let invoke = &document.paths.paths["/api/v1/model/invoke"];
+        assert!(invoke.post.is_some(), "模型统一调用接口应为 POST");
         let connections = &document.paths.paths["/api/v1/model/connections"];
         assert!(connections.get.is_some(), "连接列表接口应为 GET");
         assert!(connections.post.is_some(), "连接创建接口应为 POST");
@@ -459,6 +549,18 @@ mod tests {
             "ModelUpdatePayload",
             "ModelStatusPayload",
             "ModelProbeSummary",
+            "ModelBusinessDto",
+            "ModelBusinessPayload",
+            "ModelBusinessStatusPayload",
+            "ModelInvokePayload",
+            "ModelChatInvokeInput",
+            "ModelChatInvokeImage",
+            "ModelEmbeddingInvokeInput",
+            "ModelFileInvokeInput",
+            "ModelInvokeOutput",
+            "ModelToolCallDto",
+            "ModelUsageDto",
+            "ModelInvokeResponse",
         ] {
             assert!(
                 components.schemas.contains_key(schema),
@@ -849,5 +951,59 @@ mod tests {
         assert!(folder_item.put.is_some(), "目录接口应支持重命名");
         assert!(folder_item.delete.is_some(), "目录接口应支持删除");
         assert!(document.components.is_some(), "应包含文件库 DTO");
+    }
+
+    #[test]
+    fn documents_knowledge_endpoints() {
+        let document = ApiDoc::openapi();
+        for path in [
+            "/api/v1/knowledge/bases",
+            "/api/v1/knowledge/bases/{id}",
+            "/api/v1/knowledge/bases/{id}/categories",
+            "/api/v1/knowledge/categories/{id}",
+            "/api/v1/knowledge/bases/{id}/documents",
+            "/api/v1/knowledge/documents",
+            "/api/v1/knowledge/documents/batch-delete",
+            "/api/v1/knowledge/documents/{id}",
+            "/api/v1/knowledge/documents/{id}/download",
+            "/api/v1/knowledge/documents/{id}/reparse",
+            "/api/v1/knowledge/settings",
+            "/api/v1/knowledge/model-options",
+            "/api/v1/knowledge/dept-options",
+            "/api/v1/knowledge/search",
+            "/api/v1/knowledge/vocabulary",
+            "/api/v1/knowledge/vocabulary/{id}",
+            "/api/v1/knowledge/vocabulary/tokenize",
+        ] {
+            assert!(
+                document.paths.paths.contains_key(path),
+                "缺少知识库接口：{path}"
+            );
+        }
+        let components = document.components.as_ref().expect("应包含知识库 DTO");
+        for schema in [
+            "KnowledgeBaseDto",
+            "KnowledgeCategoryDto",
+            "KnowledgeDocumentDto",
+            "KnowledgeDocumentDetailDto",
+            "KnowledgeDocumentBatchDeletePayload",
+            "KnowledgeDocumentBatchDeleteResultDto",
+            "KnowledgeDocumentBatchDeleteDto",
+            "KnowledgeSettingsDto",
+            "KnowledgeModelOptionsDto",
+            "KnowledgeSearchHitDto",
+            "KnowledgeVocabularyEntryDto",
+            "KnowledgeTokenizePayload",
+            "KnowledgeTokenizeResultDto",
+        ] {
+            assert!(
+                components.schemas.contains_key(schema),
+                "缺少知识库 DTO：{schema}"
+            );
+        }
+        let batch_delete = &document.paths.paths["/api/v1/knowledge/documents/batch-delete"];
+        assert!(batch_delete.post.is_some(), "批量删除接口应为 POST");
+        let download = &document.paths.paths["/api/v1/knowledge/documents/{id}/download"];
+        assert!(download.get.is_some(), "文档下载接口应为 GET");
     }
 }

@@ -36,6 +36,8 @@ pub struct SysModel {
     pub model_type: String,
     /// 能力覆盖（JSON 对象，只存被覆盖字段；本票恒为空对象）。
     pub capability_overrides: Value,
+    /// 模型上下文窗口大小（Token）；`None` 表示未知/未配置。
+    pub context_window: Option<i32>,
     /// 状态：`active` / `disabled`。
     pub status: String,
     /// 最近一次探活结论：`unknown` / `answerable` / `auth_reachable` / `unreachable`。
@@ -65,6 +67,8 @@ pub struct SysModelInput {
     pub model: String,
     /// 模型类型。
     pub model_type: String,
+    /// 模型上下文窗口大小（Token）；`None` 表示未知/未配置。
+    pub context_window: Option<i32>,
 }
 
 /// 模型更新入参。
@@ -74,6 +78,8 @@ pub struct SysModelUpdate {
     pub model: String,
     /// 模型类型。
     pub model_type: String,
+    /// 模型上下文窗口大小（Token）；`None` 表示清空为未知。
+    pub context_window: Option<i32>,
 }
 
 /// 巡检候选：启用模型及其启用连接的探活目标。
@@ -179,7 +185,7 @@ impl<'a> SysModelRepository<'a> {
         let workspace_id = self.inner.scope().workspace_id().as_i64();
         let connection_id = filter.connection_id.map(|id| id.as_i64());
         let rows = sqlx::query_as::<_, SysModelRow>(
-            "SELECT id, workspace_id, connection_id, model, model_type, capability_overrides,
+            "SELECT id, workspace_id, connection_id, model, model_type, capability_overrides, context_window,
                     status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                     created_at, updated_at
              FROM sys_models
@@ -222,7 +228,7 @@ impl<'a> SysModelRepository<'a> {
     /// 按 ID 读取模型。
     pub async fn find(&self, id: SnowflakeId) -> Result<Option<SysModel>, StoreError> {
         let row = sqlx::query_as::<_, SysModelRow>(
-            "SELECT id, workspace_id, connection_id, model, model_type, capability_overrides,
+            "SELECT id, workspace_id, connection_id, model, model_type, capability_overrides, context_window,
                     status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                     created_at, updated_at
              FROM sys_models
@@ -257,7 +263,8 @@ impl<'a> SysModelRepository<'a> {
     /// 列出参与巡检的候选：模型启用且所属连接启用，按创建时间升序。
     pub async fn list_probe_candidates(&self) -> Result<Vec<SysModelProbeCandidate>, StoreError> {
         let rows = sqlx::query_as::<_, SysModelProbeCandidateRow>(
-            "SELECT m.id, m.model, m.model_type, c.format, c.base_url, c.api_key, c.timeout_ms
+            "SELECT m.id, m.model, m.model_type, c.format, c.base_url, c.api_key, c.proxy_url,
+                    c.timeout_ms
              FROM sys_models AS m
              JOIN sys_model_connections AS c
                ON c.workspace_id = m.workspace_id AND c.id = m.connection_id
@@ -300,9 +307,9 @@ impl<'a> SysModelRepository<'a> {
         let id = self.inner.ids().next_id();
         let row = sqlx::query_as::<_, SysModelRow>(
             "INSERT INTO sys_models
-                 (id, workspace_id, connection_id, model, model_type, version)
-             VALUES ($1, $2, $3, $4, $5, 1)
-             RETURNING id, workspace_id, connection_id, model, model_type, capability_overrides,
+                 (id, workspace_id, connection_id, model, model_type, context_window, version)
+             VALUES ($1, $2, $3, $4, $5, $6, 1)
+             RETURNING id, workspace_id, connection_id, model, model_type, capability_overrides, context_window,
                        status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                        created_at, updated_at",
         )
@@ -311,6 +318,7 @@ impl<'a> SysModelRepository<'a> {
         .bind(input.connection_id.as_i64())
         .bind(&model)
         .bind(&model_type)
+        .bind(input.context_window)
         .fetch_one(&mut *tx)
         .await
         .map_err(StoreError::from_sqlx)?;
@@ -333,7 +341,7 @@ impl<'a> SysModelRepository<'a> {
         let workspace_id = self.inner.scope().workspace_id();
         let mut tx = self.inner.pool().begin().await?;
         let current = sqlx::query_as::<_, SysModelRow>(
-            "SELECT id, workspace_id, connection_id, model, model_type, capability_overrides,
+            "SELECT id, workspace_id, connection_id, model, model_type, capability_overrides, context_window,
                     status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                     created_at, updated_at
              FROM sys_models
@@ -353,14 +361,15 @@ impl<'a> SysModelRepository<'a> {
         ensure_active_model_type(&mut tx, workspace_id.as_i64(), &model_type).await?;
         let updated = sqlx::query_as::<_, SysModelRow>(
             "UPDATE sys_models
-             SET model = $1, model_type = $2, version = version + 1, updated_at = now()
-             WHERE workspace_id = $3 AND id = $4 AND version = $5
-             RETURNING id, workspace_id, connection_id, model, model_type, capability_overrides,
+             SET model = $1, model_type = $2, context_window = $3, version = version + 1, updated_at = now()
+             WHERE workspace_id = $4 AND id = $5 AND version = $6
+             RETURNING id, workspace_id, connection_id, model, model_type, capability_overrides, context_window,
                        status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                        created_at, updated_at",
         )
         .bind(&model)
         .bind(&model_type)
+        .bind(input.context_window)
         .bind(workspace_id.as_i64())
         .bind(id.as_i64())
         .bind(version)
@@ -392,7 +401,7 @@ impl<'a> SysModelRepository<'a> {
         let workspace_id = self.inner.scope().workspace_id();
         let mut tx = self.inner.pool().begin().await?;
         let current = sqlx::query_as::<_, SysModelRow>(
-            "SELECT id, workspace_id, connection_id, model, model_type, capability_overrides,
+            "SELECT id, workspace_id, connection_id, model, model_type, capability_overrides, context_window,
                     status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                     created_at, updated_at
              FROM sys_models
@@ -413,7 +422,7 @@ impl<'a> SysModelRepository<'a> {
             "UPDATE sys_models
              SET status = $1, version = version + 1, updated_at = now()
              WHERE workspace_id = $2 AND id = $3 AND version = $4
-             RETURNING id, workspace_id, connection_id, model, model_type, capability_overrides,
+             RETURNING id, workspace_id, connection_id, model, model_type, capability_overrides, context_window,
                        status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                        created_at, updated_at",
         )
@@ -447,7 +456,7 @@ impl<'a> SysModelRepository<'a> {
              SET probe_state = $1, probe_reason = $2, probe_latency_ms = $3, probe_error = $4,
                  probe_at = now(), updated_at = now()
              WHERE workspace_id = $5 AND id = $6
-             RETURNING id, workspace_id, connection_id, model, model_type, capability_overrides,
+             RETURNING id, workspace_id, connection_id, model, model_type, capability_overrides, context_window,
                        status, probe_state, probe_reason, probe_latency_ms, probe_error, probe_at, version,
                        created_at, updated_at",
         )
@@ -489,6 +498,18 @@ impl<'a> SysModelRepository<'a> {
         if existing.is_none() {
             return Ok(WriteResult::NotFound);
         }
+        let has_businesses: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sys_model_businesses WHERE workspace_id = $1 AND model_id = $2
+             )",
+        )
+        .bind(workspace_id.as_i64())
+        .bind(id.as_i64())
+        .fetch_one(&mut *tx)
+        .await?;
+        if has_businesses {
+            return Ok(WriteResult::Conflict);
+        }
         sqlx::query("DELETE FROM sys_models WHERE workspace_id = $1 AND id = $2")
             .bind(workspace_id.as_i64())
             .bind(id.as_i64())
@@ -511,6 +532,7 @@ struct SysModelRow {
     model: String,
     model_type: String,
     capability_overrides: Value,
+    context_window: Option<i32>,
     status: String,
     probe_state: String,
     probe_reason: Option<String>,
@@ -531,6 +553,7 @@ struct SysModelProbeCandidateRow {
     format: String,
     base_url: String,
     api_key: String,
+    proxy_url: String,
     timeout_ms: i32,
 }
 
@@ -544,6 +567,7 @@ impl From<SysModelProbeCandidateRow> for SysModelProbeCandidate {
                 format: row.format,
                 base_url: row.base_url,
                 api_key: row.api_key,
+                proxy_url: (!row.proxy_url.is_empty()).then_some(row.proxy_url),
                 timeout_ms: row.timeout_ms,
             },
         }
@@ -559,6 +583,7 @@ impl From<SysModelRow> for SysModel {
             model: row.model,
             model_type: row.model_type,
             capability_overrides: row.capability_overrides,
+            context_window: row.context_window,
             status: row.status,
             probe_state: row.probe_state,
             probe_reason: row.probe_reason,

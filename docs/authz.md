@@ -34,7 +34,8 @@
 | Online users | `sys_online_read` | `sys_online_kick` |
 | Scheduled tasks | `sys_schedule_read` | `sys_schedule_create`, `sys_schedule_update`, `sys_schedule_delete`, `sys_schedule_status`, `sys_schedule_run` |
 | In-app messaging | — | `sys_message_send` |
-| Models | `sys_model_read` | `sys_model_connection_create`, `sys_model_connection_update`, `sys_model_connection_delete`, `sys_model_connection_status`, `sys_model_connection_probe`, `sys_model_create`, `sys_model_update`, `sys_model_delete`, `sys_model_status`, `sys_model_probe` |
+| Models | `sys_model_read` | `sys_model_connection_create`, `sys_model_connection_update`, `sys_model_connection_delete`, `sys_model_connection_status`, `sys_model_connection_probe`, `sys_model_create`, `sys_model_update`, `sys_model_delete`, `sys_model_status`, `sys_model_probe`, `sys_model_business_create`, `sys_model_business_update`, `sys_model_business_delete`, `sys_model_business_status`, `sys_model_invoke` |
+| Knowledge base | `kb_read` | `kb_create`, `kb_update`, `kb_delete`, `kb_category_create`, `kb_category_update`, `kb_category_delete`, `kb_document_upload`, `kb_document_delete`, `kb_document_reparse`, `kb_settings_update`, `kb_vocabulary_update` |
 | Platform | `sys_workspace_read`, `sys_script_read`, `sys_package_read`, `sys_audit_read`, `sys_status_read`, `sys_infra_read` | `sys_workspace_manage`, `sys_package_publish`, `sys_chat_use` |
 
 Script tool codes use the script ID directly; invoking `POST /api/v1/scripts/{id}/invoke` requires the permission code equal to that script ID.

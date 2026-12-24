@@ -328,16 +328,25 @@ pub async fn download(
         }
         Err(error) => return Err(map_store(&request_id, locale, error)),
     };
+    Ok(download_response(
+        blob,
+        file.content_type.as_deref(),
+        &file.original_name,
+    ))
+}
+
+/// 由对象流构造带下载头的二进制响应（Content-Type / Content-Length / RFC 5987 文件名）。
+pub(crate) fn download_response(
+    blob: lingsense_store::BlobDownload,
+    content_type: Option<&str>,
+    original_name: &str,
+) -> Response {
     let mut response = Response::new(Body::from_stream(blob.stream));
     let headers = response.headers_mut();
     headers.insert(
         CONTENT_TYPE,
-        HeaderValue::from_str(
-            file.content_type
-                .as_deref()
-                .unwrap_or("application/octet-stream"),
-        )
-        .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
+        HeaderValue::from_str(content_type.unwrap_or("application/octet-stream"))
+            .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
     );
     headers.insert(
         CONTENT_LENGTH,
@@ -346,10 +355,10 @@ pub async fn download(
     );
     headers.insert(
         CONTENT_DISPOSITION,
-        HeaderValue::from_str(&content_disposition(&file.original_name))
+        HeaderValue::from_str(&content_disposition(original_name))
             .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
     );
-    Ok(response)
+    response
 }
 
 /// 上传前预检：按 SHA-256 判断当前工作区是否已有同内容文件。
@@ -521,7 +530,7 @@ pub async fn upload(
             },
             &entry,
             async |content_reused| {
-                if content_reused {
+                if content_reused && state.blob.exists(&object_key).await? {
                     return Ok(());
                 }
                 state.blob.copy(&pending_key, &object_key).await
@@ -624,7 +633,7 @@ pub(crate) async fn upload_bytes(
             },
             &entry,
             async |content_reused| {
-                if content_reused {
+                if content_reused && state.blob.exists(&object_key).await? {
                     return Ok(());
                 }
                 state.blob.copy(&pending_key, &object_key).await

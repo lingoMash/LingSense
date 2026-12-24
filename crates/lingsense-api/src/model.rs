@@ -1,11 +1,10 @@
-//! 模型管理 API：内置供应商选项、供应商连接与模型登记（CRUD、启停）。
+//! 模型管理 API：内置供应商选项、供应商连接与模型登记（CRUD、启停）；连接 / 模型探活与
+//! 批量巡检经模型调用网关端口执行并回写结果。
 //!
 //! 权限码：查看 `sys_model_read`；连接写操作分别使用 `sys_model_connection_create` /
 //! `sys_model_connection_update` / `sys_model_connection_delete` /
 //! `sys_model_connection_status`；模型写操作分别使用 `sys_model_create` /
 //! `sys_model_update` / `sys_model_delete` / `sys_model_status`。凭据只回掩码，明文不进入响应与审计。
-
-use std::time::Duration;
 
 use axum::Json;
 use axum::Router;
@@ -16,13 +15,12 @@ use lingsense_core::error::ErrorCode;
 use lingsense_core::i18n::Locale;
 use lingsense_core::id::SnowflakeId;
 use lingsense_core::time::to_millis;
-use lingsense_llm::{
-    ConnectionProbeConfig, ModelProbeConfig, ProbeReason, ProviderOption, find_provider_option,
-    has_provider_vendor, probe_connection as run_connection_probe, probe_model as run_model_probe,
+use lingsense_gateway::{
+    ProviderOption, find_provider_option, has_provider_vendor, normalize_proxy_url,
     provider_options,
 };
 use lingsense_store::{
-    MODEL_STATUS_ACTIVE, MODEL_STATUS_DISABLED, ProbeWrite, SysAuditEntry, SysAuditRepository,
+    MODEL_STATUS_ACTIVE, MODEL_STATUS_DISABLED, SysAuditEntry, SysAuditRepository,
     SysDictRepository, SysModel, SysModelConnection, SysModelConnectionInput,
     SysModelConnectionRepository, SysModelFilter, SysModelInput, SysModelRepository,
     SysModelUpdate, WorkspaceScope, WriteResult,
@@ -43,6 +41,8 @@ use crate::request_id::RequestId;
 const DEFAULT_TIMEOUT_MS: i32 = 60_000;
 /// 连接最大请求超时（毫秒）。
 const MAX_TIMEOUT_MS: i32 = 600_000;
+/// 模型上下文窗口大小上限（Token）。
+const MAX_CONTEXT_WINDOW: i32 = 100_000_000;
 
 /// 模型管理路由。
 pub fn router() -> Router<AppState> {
@@ -123,6 +123,10 @@ pub struct ModelConnectionDto {
     pub api_key_masked: Option<String>,
     /// 是否已配置凭据。
     pub has_api_key: bool,
+    /// 代理地址掩码（隐藏口令）；未配置代理时为空。
+    pub proxy_url_masked: Option<String>,
+    /// 是否已配置代理。
+    pub has_proxy: bool,
     /// 请求超时（毫秒）。
     pub timeout_ms: i32,
     /// 状态：active / disabled。
@@ -152,6 +156,9 @@ pub struct ModelConnectionPayload {
     /// 凭据；创建时免认证供应商可省略，更新时留空或省略表示保留原值。
     #[serde(default)]
     pub api_key: Option<String>,
+    /// 代理地址；省略或 `null` 表示保持原值，空串表示清除代理，非空表示设置。
+    #[serde(default)]
+    pub proxy_url: Option<String>,
     /// 请求超时（毫秒）；缺省 60000。
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: i32,
@@ -199,6 +206,8 @@ pub struct ModelDto {
     pub model: String,
     /// 模型类型（字典 `model_type` 的值）。
     pub model_type: String,
+    /// 模型上下文窗口大小（Token）；为空表示未知/未配置。
+    pub context_window: Option<i32>,
     /// 能力展示值；本票尚无目录基线与覆盖，统一为 `null`。
     #[schema(value_type = Option<Object>)]
     pub capabilities: Option<Value>,
@@ -227,6 +236,9 @@ pub struct ModelCreatePayload {
     pub model: String,
     /// 模型类型：取字典 `model_type` 的启用条目。
     pub model_type: String,
+    /// 模型上下文窗口大小（Token）；省略或 `null` 表示未配置。
+    #[serde(default)]
+    pub context_window: Option<i32>,
 }
 
 /// 模型更新请求。
@@ -237,6 +249,9 @@ pub struct ModelUpdatePayload {
     pub model: String,
     /// 模型类型：取字典 `model_type` 的启用条目。
     pub model_type: String,
+    /// 模型上下文窗口大小（Token）；省略或 `null` 表示清空为未配置。
+    #[serde(default)]
+    pub context_window: Option<i32>,
     /// 乐观锁版本；更新时必须提供。
     #[serde(default)]
     pub version: Option<i64>,
@@ -274,6 +289,8 @@ fn connection_dto(item: SysModelConnection) -> ModelConnectionDto {
         base_url: item.base_url,
         api_key_masked: item.api_key_masked,
         has_api_key: item.has_api_key,
+        proxy_url_masked: item.proxy_url_masked,
+        has_proxy: item.has_proxy,
         timeout_ms: item.timeout_ms,
         status: item.status,
         probe: ModelConnectionProbeDto {
@@ -311,6 +328,7 @@ fn model_dto(item: SysModel) -> ModelDto {
         connection_id: item.connection_id,
         model: item.model,
         model_type: item.model_type,
+        context_window: item.context_window,
         capabilities: None,
         overrides: item.capability_overrides,
         status: item.status,
@@ -421,6 +439,12 @@ pub async fn create_connection(
             "baseUrl": input.base_url,
             "timeoutMs": input.timeout_ms,
             "hasApiKey": input.api_key.is_some(),
+            "hasProxy": input.proxy_url.as_deref().is_some_and(|value| !value.is_empty()),
+            "proxyUrlMasked": input
+                .proxy_url
+                .as_deref()
+                .filter(|value| !value.is_empty())
+                .map(lingsense_store::mask_proxy_url),
         }),
     );
     let repo = SysModelConnectionRepository::new(&state.database, &scope(&principal));
@@ -482,6 +506,12 @@ pub async fn update_connection(
             "baseUrl": input.base_url,
             "timeoutMs": input.timeout_ms,
             "apiKeyChanged": input.api_key.is_some(),
+            "proxyChanged": input.proxy_url.is_some(),
+            "proxyUrlMasked": input
+                .proxy_url
+                .as_deref()
+                .filter(|value| !value.is_empty())
+                .map(lingsense_store::mask_proxy_url),
         }),
     );
     match repo
@@ -606,53 +636,16 @@ pub async fn probe_connection(
         ToolCode::SYS_MODEL_CONNECTION_PROBE,
     )?;
     let workspace_scope = scope(&principal);
-    let connections = SysModelConnectionRepository::new(&state.database, &workspace_scope);
-    let Some(target) = connections
-        .find_target(id)
-        .await
-        .map_err(|error| map_store(&request_id, locale, error))?
-    else {
-        return Err(not_found(&request_id, locale));
-    };
-    let fallback_model = SysModelRepository::new(&state.database, &workspace_scope)
-        .first_active_model(id)
-        .await
-        .map_err(|error| map_store(&request_id, locale, error))?;
-    let timeout = Duration::from_millis(u64::try_from(target.timeout_ms).unwrap_or(1));
-    let format = target.format;
-    let result = run_connection_probe(ConnectionProbeConfig {
-        format: format.clone(),
-        base_url: target.base_url,
-        api_key: target.api_key,
-        timeout,
-        fallback_model,
-    })
-    .await;
-    let audit = audit(
-        &principal,
-        "model.connection.probe",
-        format!("model_connection:{id}"),
-        json!({
-            "format": format,
-            "state": result.state.as_str(),
-            "reason": result.reason.map(ProbeReason::as_str),
-            "latencyMs": result.latency_ms,
-        }),
-    );
-    let probe = ProbeWrite {
-        state: result.state.as_str(),
-        reason: result.reason.map(ProbeReason::as_str),
-        latency_ms: result.latency_ms,
-        error: result.error.as_deref(),
-    };
-    match connections
-        .set_probe(id, &probe, &audit)
+    let actor = probe_actor(&principal);
+    match state
+        .model_gateway
+        .probe_connection(&state.database, &workspace_scope, id, &actor)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?
     {
-        WriteResult::Ok(item) => Ok(Json(connection_dto(item))),
-        WriteResult::NotFound => Err(not_found(&request_id, locale)),
-        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+        Some(WriteResult::Ok(item)) => Ok(Json(connection_dto(item))),
+        Some(WriteResult::NotFound) | None => Err(not_found(&request_id, locale)),
+        Some(WriteResult::Conflict) => Err(conflict(&request_id, locale)),
     }
 }
 
@@ -725,6 +718,7 @@ pub async fn create_model(
     require_permission(&request_id, locale, &principal, ToolCode::SYS_MODEL_CREATE)?;
     let (model, model_type) =
         validate_model_fields(&request_id, locale, &payload.model, &payload.model_type)?;
+    let context_window = validate_context_window(&request_id, locale, payload.context_window)?;
     let workspace_scope = scope(&principal);
     let connections = SysModelConnectionRepository::new(&state.database, &workspace_scope);
     if connections
@@ -740,6 +734,7 @@ pub async fn create_model(
         connection_id: payload.connection_id,
         model,
         model_type,
+        context_window,
     };
     let audit = audit(
         &principal,
@@ -749,6 +744,7 @@ pub async fn create_model(
             "connectionId": input.connection_id,
             "model": input.model,
             "modelType": input.model_type,
+            "contextWindow": input.context_window,
         }),
     );
     let repo = SysModelRepository::new(&state.database, &workspace_scope);
@@ -782,17 +778,31 @@ pub async fn update_model(
     };
     let (model, model_type) =
         validate_model_fields(&request_id, locale, &payload.model, &payload.model_type)?;
+    let context_window = validate_context_window(&request_id, locale, payload.context_window)?;
     let workspace_scope = scope(&principal);
     ensure_model_type_active(&state, &workspace_scope, &request_id, locale, &model_type).await?;
     let audit = audit(
         &principal,
         "model.update",
         format!("model:{id}"),
-        json!({ "model": model, "modelType": model_type }),
+        json!({
+            "model": model,
+            "modelType": model_type,
+            "contextWindow": context_window,
+        }),
     );
     let repo = SysModelRepository::new(&state.database, &workspace_scope);
     match repo
-        .update(id, version, SysModelUpdate { model, model_type }, &audit)
+        .update(
+            id,
+            version,
+            SysModelUpdate {
+                model,
+                model_type,
+                context_window,
+            },
+            &audit,
+        )
         .await
         .map_err(|error| map_store(&request_id, locale, error))?
     {
@@ -889,58 +899,16 @@ pub async fn probe_model(
 ) -> Result<Json<ModelDto>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_MODEL_PROBE)?;
     let workspace_scope = scope(&principal);
-    let models = SysModelRepository::new(&state.database, &workspace_scope);
-    let Some(model) = models
-        .find(id)
-        .await
-        .map_err(|error| map_store(&request_id, locale, error))?
-    else {
-        return Err(not_found(&request_id, locale));
-    };
-    let connections = SysModelConnectionRepository::new(&state.database, &workspace_scope);
-    let Some(target) = connections
-        .find_target(model.connection_id)
-        .await
-        .map_err(|error| map_store(&request_id, locale, error))?
-    else {
-        return Err(not_found(&request_id, locale));
-    };
-    let timeout = Duration::from_millis(u64::try_from(target.timeout_ms).unwrap_or(1));
-    let result = run_model_probe(ModelProbeConfig {
-        format: target.format,
-        base_url: target.base_url,
-        api_key: target.api_key,
-        timeout,
-        model: model.model.clone(),
-        model_type: model.model_type.clone(),
-    })
-    .await;
-    let audit = audit(
-        &principal,
-        "model.probe",
-        format!("model:{id}"),
-        json!({
-            "model": model.model,
-            "modelType": model.model_type,
-            "state": result.state.as_str(),
-            "reason": result.reason.map(ProbeReason::as_str),
-            "latencyMs": result.latency_ms,
-        }),
-    );
-    let probe = ProbeWrite {
-        state: result.state.as_str(),
-        reason: result.reason.map(ProbeReason::as_str),
-        latency_ms: result.latency_ms,
-        error: result.error.as_deref(),
-    };
-    match models
-        .set_probe(id, &probe, &audit)
+    let actor = probe_actor(&principal);
+    match state
+        .model_gateway
+        .probe_model(&state.database, &workspace_scope, id, &actor)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?
     {
-        WriteResult::Ok(item) => Ok(Json(model_dto(item))),
-        WriteResult::NotFound => Err(not_found(&request_id, locale)),
-        WriteResult::Conflict => Err(conflict(&request_id, locale)),
+        Some(WriteResult::Ok(item)) => Ok(Json(model_dto(item))),
+        Some(WriteResult::NotFound) | None => Err(not_found(&request_id, locale)),
+        Some(WriteResult::Conflict) => Err(conflict(&request_id, locale)),
     }
 }
 
@@ -959,11 +927,7 @@ pub async fn probe_all_models(
 ) -> Result<Json<ModelProbeSummary>, ApiError> {
     require_permission(&request_id, locale, &principal, ToolCode::SYS_MODEL_PROBE)?;
     let workspace_scope = scope(&principal);
-    let actor = ProbeActor {
-        actor: principal.subject().audit_actor(),
-        actor_id: principal.subject().actor_user_id(),
-        actor_dept_id: principal.dept_id(),
-    };
+    let actor = probe_actor(&principal);
     let summary = probe_all_active_models(&state.database, &workspace_scope, &actor)
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
@@ -983,6 +947,20 @@ pub async fn probe_all_models(
         .await
         .map_err(|error| map_store(&request_id, locale, error))?;
     Ok(Json(summary))
+}
+
+/// 校验模型上下文窗口大小：`None` 表示未配置，有效范围为 `1..=MAX_CONTEXT_WINDOW`。
+fn validate_context_window(
+    request_id: &RequestId,
+    locale: Locale,
+    value: Option<i32>,
+) -> Result<Option<i32>, ApiError> {
+    if let Some(tokens) = value
+        && !(1..=MAX_CONTEXT_WINDOW).contains(&tokens)
+    {
+        return Err(invalid_field(request_id, locale, "contextWindow"));
+    }
+    Ok(value)
 }
 
 /// 校验模型标识与类型，返回归一化后的值。
@@ -1045,6 +1023,19 @@ fn validate_connection_payload(
         .api_key
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty());
+    let proxy_url = match payload.proxy_url {
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                Some(String::new())
+            } else {
+                let normalized = normalize_proxy_url(trimmed)
+                    .map_err(|_| invalid_field(request_id, locale, "proxyUrl"))?;
+                Some(normalized.unwrap_or_default())
+            }
+        }
+        None => None,
+    };
     Ok((
         SysModelConnectionInput {
             name,
@@ -1052,6 +1043,7 @@ fn validate_connection_payload(
             format,
             base_url,
             api_key,
+            proxy_url,
             timeout_ms,
         },
         option,
@@ -1113,6 +1105,14 @@ fn ensure_credential(
 
 fn scope(principal: &Principal) -> WorkspaceScope {
     WorkspaceScope::new(principal.workspace_id())
+}
+
+fn probe_actor(principal: &Principal) -> ProbeActor {
+    ProbeActor {
+        actor: principal.subject().audit_actor(),
+        actor_id: principal.subject().actor_user_id(),
+        actor_dept_id: principal.dept_id(),
+    }
 }
 
 fn audit(
@@ -1185,6 +1185,7 @@ mod tests {
             format: format.to_owned(),
             base_url: " https://api.example.com/v1 ".to_owned(),
             api_key: api_key.map(str::to_owned),
+            proxy_url: None,
             timeout_ms: DEFAULT_TIMEOUT_MS,
             version: None,
         }
@@ -1322,12 +1323,21 @@ mod tests {
             ToolCode::SYS_MODEL_DELETE,
             ToolCode::SYS_MODEL_STATUS,
             ToolCode::SYS_MODEL_PROBE,
+            ToolCode::SYS_MODEL_BUSINESS_CREATE,
+            ToolCode::SYS_MODEL_BUSINESS_UPDATE,
+            ToolCode::SYS_MODEL_BUSINESS_DELETE,
+            ToolCode::SYS_MODEL_BUSINESS_STATUS,
+            ToolCode::SYS_MODEL_INVOKE,
         ];
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let migration = fs::read_to_string(
-            root.join("crates/lingsense-store/migrations/20261220000300_model_access.sql"),
-        )
-        .expect("读取模型接入迁移失败");
+        let migration = [
+            "crates/lingsense-store/migrations/20261220000300_model_access.sql",
+            "crates/lingsense-store/migrations/20261223000200_model_business_api.sql",
+        ]
+        .iter()
+        .map(|path| fs::read_to_string(root.join(path)).expect("读取模型接入迁移失败"))
+        .collect::<Vec<_>>()
+        .join("\n");
         let doc = fs::read_to_string(root.join("docs/authz.md")).expect("读取权限目录文档失败");
         for code in codes {
             let code = code.as_str();
@@ -1340,6 +1350,75 @@ mod tests {
                 "权限目录文档缺少权限码：{code}"
             );
         }
+    }
+
+    #[test]
+    fn validates_proxy_url_payload() {
+        let mut with_proxy = payload("openai", "openai", Some("sk-test-123456"));
+        with_proxy.proxy_url = Some("  http://user:secret@127.0.0.1:7890  ".to_owned());
+        let (input, _) =
+            validate_connection_payload(&request_id(), Locale::ZhCn, with_proxy).expect("合法代理");
+        assert_eq!(
+            input.proxy_url.as_deref(),
+            Some("http://user:secret@127.0.0.1:7890")
+        );
+
+        let mut cleared = payload("openai", "openai", Some("sk-test-123456"));
+        cleared.proxy_url = Some("   ".to_owned());
+        let (input, _) = validate_connection_payload(&request_id(), Locale::ZhCn, cleared)
+            .expect("空串清除代理");
+        assert_eq!(input.proxy_url.as_deref(), Some(""));
+
+        let mut omitted = payload("openai", "openai", Some("sk-test-123456"));
+        omitted.proxy_url = None;
+        let (input, _) = validate_connection_payload(&request_id(), Locale::ZhCn, omitted)
+            .expect("省略保留代理");
+        assert_eq!(input.proxy_url, None);
+
+        for bad in [
+            "ftp://127.0.0.1:21",
+            "127.0.0.1:7890",
+            "http://127.0.0.1:7890/path",
+            "http://user@127.0.0.1:7890",
+        ] {
+            let mut invalid = payload("openai", "openai", Some("sk-test-123456"));
+            invalid.proxy_url = Some(bad.to_owned());
+            let error = validate_connection_payload(&request_id(), Locale::ZhCn, invalid)
+                .expect_err("非法代理应被拒绝");
+            assert_eq!(
+                error.0.details,
+                Some(json!({ "field": "proxyUrl" })),
+                "用例：{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn validates_context_window_bounds() {
+        for value in [None, Some(1), Some(128_000), Some(MAX_CONTEXT_WINDOW)] {
+            assert_eq!(
+                validate_context_window(&request_id(), Locale::ZhCn, value).expect("合法上下文"),
+                value
+            );
+        }
+        for bad in [Some(0), Some(-1), Some(MAX_CONTEXT_WINDOW + 1)] {
+            let error = validate_context_window(&request_id(), Locale::ZhCn, bad)
+                .expect_err("非法上下文窗口应被拒绝");
+            assert_eq!(error.0.details, Some(json!({ "field": "contextWindow" })));
+        }
+    }
+
+    #[test]
+    fn masks_proxy_url_for_display() {
+        assert_eq!(
+            lingsense_store::mask_proxy_url("http://user:secret@127.0.0.1:7890"),
+            "http://user:****@127.0.0.1:7890"
+        );
+        assert_eq!(
+            lingsense_store::mask_proxy_url("socks5://127.0.0.1:1080"),
+            "socks5://127.0.0.1:1080"
+        );
+        assert_eq!(lingsense_store::mask_proxy_url(""), "");
     }
 
     #[test]
@@ -1380,6 +1459,7 @@ mod tests {
             model: "gpt-4o-mini".to_owned(),
             model_type: "chat".to_owned(),
             capability_overrides: json!({}),
+            context_window: Some(128_000),
             status: "active".to_owned(),
             probe_state: "unknown".to_owned(),
             probe_reason: None,
@@ -1395,6 +1475,7 @@ mod tests {
         let encoded = serde_json::to_value(&dto).expect("序列化 DTO");
         assert_eq!(encoded["capabilities"], Value::Null);
         assert_eq!(encoded["overrides"], json!({}));
+        assert_eq!(encoded["contextWindow"], 128_000);
         assert_eq!(encoded["probe"]["state"], "unknown");
         assert_eq!(encoded["probe"]["reason"], Value::Null);
         assert_eq!(encoded["modelType"], "chat");
@@ -1415,6 +1496,8 @@ mod tests {
             base_url: "https://api.openai.com/v1".to_owned(),
             api_key_masked: Some("sk-****abcd".to_owned()),
             has_api_key: true,
+            proxy_url_masked: Some("http://user:****@127.0.0.1:7890".to_owned()),
+            has_proxy: true,
             timeout_ms: DEFAULT_TIMEOUT_MS,
             status: "active".to_owned(),
             probe_state: "unknown".to_owned(),
@@ -1429,6 +1512,11 @@ mod tests {
         let dto = connection_dto(item);
         assert_eq!(dto.api_key_masked.as_deref(), Some("sk-****abcd"));
         assert!(dto.has_api_key);
+        assert_eq!(
+            dto.proxy_url_masked.as_deref(),
+            Some("http://user:****@127.0.0.1:7890")
+        );
+        assert!(dto.has_proxy);
         assert_eq!(dto.probe.state, "unknown");
         assert_eq!(dto.probe.reason, None);
         assert_eq!(dto.created_at, 1_700_000_000_000);
@@ -1441,6 +1529,8 @@ mod tests {
             "响应不得出现明文密钥字段"
         );
         assert_eq!(object["apiKeyMasked"], "sk-****abcd");
+        assert_eq!(object["proxyUrlMasked"], "http://user:****@127.0.0.1:7890");
+        assert_eq!(object["hasProxy"], true);
         assert_eq!(object["probe"]["state"], "unknown");
         assert_eq!(object["probe"]["reason"], Value::Null);
     }

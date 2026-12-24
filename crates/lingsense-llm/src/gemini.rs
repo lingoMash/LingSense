@@ -3,12 +3,13 @@
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use rig_core::completion::{CompletionRequest, Message};
+use rig_core::completion::CompletionRequest;
 use rig_core::providers::gemini::{Gemini, GeminiConfig};
 
 use crate::chat::{ChatModel, ChatRequest, ChatStream, validate_endpoint};
 use crate::error::LlmError;
-use crate::stream::{instrument, relay_events};
+use crate::stream::{build_user_message, instrument, relay_events};
+use crate::transport::chat_transport;
 
 /// Gemini 端点配置。
 #[derive(Debug, Clone)]
@@ -21,6 +22,8 @@ pub struct GeminiModelConfig {
     pub name: String,
     /// 单个分片的等待超时。
     pub timeout: Duration,
+    /// 出站代理地址；`None` 表示直连。
+    pub proxy_url: Option<String>,
 }
 
 /// Gemini 模型客户端；调用方只依赖 [`ChatModel`]。
@@ -39,9 +42,10 @@ impl GeminiChatModel {
             &config.name,
             config.timeout,
         )?;
+        let transport = chat_transport(config.proxy_url.as_deref())?;
         let client = GeminiConfig::new(config.api_key)
             .with_base_url(config.base_url)
-            .client();
+            .connect(transport);
         Ok(Self {
             client,
             model: config.name,
@@ -63,7 +67,8 @@ impl ChatModel for GeminiChatModel {
 
     fn stream_chat(&self, request: ChatRequest) -> BoxFuture<'_, Result<ChatStream, LlmError>> {
         Box::pin(async move {
-            let mut completion = CompletionRequest::new(Message::user(request.prompt));
+            let message = build_user_message(&request.prompt, &request.images)?;
+            let mut completion = CompletionRequest::new(message);
             completion.max_tokens = request.max_tokens;
             completion.temperature = request.temperature;
 

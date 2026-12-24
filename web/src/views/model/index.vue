@@ -43,6 +43,7 @@ interface ProviderSelectOption extends SelectOption { vendor: string, format: Mo
 
 const DEFAULT_TIMEOUT_MS = 60000
 const MAX_TIMEOUT_MS = 600000
+const MAX_CONTEXT_WINDOW = 100000000
 
 const { t } = useI18n()
 const { hasPermission } = usePermission()
@@ -102,6 +103,8 @@ const form = reactive({
   name: '',
   baseUrl: '',
   apiKey: '',
+  proxyUrl: '',
+  clearProxy: false,
   timeoutMs: DEFAULT_TIMEOUT_MS as number | null,
 })
 
@@ -293,6 +296,8 @@ function resetForm(patch: Partial<typeof form>) {
     name: '',
     baseUrl: '',
     apiKey: '',
+    proxyUrl: '',
+    clearProxy: false,
     timeoutMs: DEFAULT_TIMEOUT_MS,
     ...patch,
   })
@@ -339,6 +344,7 @@ async function submit() {
     return
   }
   const apiKey = form.apiKey.trim()
+  const proxyInput = form.proxyUrl.trim()
   const payload: ModelConnectionPayload = {
     name: form.name.trim(),
     vendor: option.vendor,
@@ -346,6 +352,17 @@ async function submit() {
     baseUrl: form.baseUrl.trim(),
     apiKey: apiKey || null,
     timeoutMs: form.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+  }
+  if (proxyInput) {
+    payload.proxyUrl = proxyInput
+  }
+  else if (editing.value) {
+    if (form.clearProxy) {
+      payload.proxyUrl = ''
+    }
+  }
+  else {
+    payload.proxyUrl = null
   }
   saving.value = true
   try {
@@ -434,6 +451,7 @@ const modelFormRef = ref<FormInst | null>(null)
 const modelForm = reactive({
   model: '',
   modelType: null as string | null,
+  contextWindow: null as number | null,
 })
 
 const modelRules = computed<FormRules>(() => ({
@@ -459,6 +477,14 @@ const modelColumns = computed<DataTableColumns<ModelRecord>>(() => {
         { size: 'small', bordered: false, type: modelTypeTagType(row.modelType) },
         { default: () => modelTypeLabel(row.modelType) },
       ),
+    },
+    {
+      title: t('model.contextWindow'),
+      key: 'contextWindow',
+      width: 150,
+      render: row => row.contextWindow
+        ? h('span', { class: 'cell-mono' }, formatContextWindow(row.contextWindow))
+        : h('span', { class: 'cell-hint' }, t('model.contextWindowUnknown')),
     },
     {
       title: t('system.common.status'),
@@ -553,6 +579,10 @@ function modelTypeLabel(value: string) {
 
 function modelTypeTagType(value: string): TagType {
   return toTagType(modelTypeMeta(value)?.tagType)
+}
+
+function formatContextWindow(value: number) {
+  return new Intl.NumberFormat().format(value)
 }
 
 function modelProbeLabel(state: ModelProbeState) {
@@ -686,14 +716,14 @@ function openCreateModel() {
     return
   }
   editingModel.value = null
-  Object.assign(modelForm, { model: '', modelType: null })
+  Object.assign(modelForm, { model: '', modelType: null, contextWindow: null })
   modelFormRef.value?.restoreValidation()
   modelDrawerVisible.value = true
 }
 
 function openEditModel(row: ModelRecord) {
   editingModel.value = row
-  Object.assign(modelForm, { model: row.model, modelType: row.modelType })
+  Object.assign(modelForm, { model: row.model, modelType: row.modelType, contextWindow: row.contextWindow })
   modelFormRef.value?.restoreValidation()
   modelDrawerVisible.value = true
 }
@@ -708,17 +738,20 @@ async function submitModel() {
     return
   }
   modelSaving.value = true
+  const contextWindow = modelForm.contextWindow ?? null
   try {
     const result = editingModel.value
       ? await updateModel(editingModel.value.id, {
         model,
         modelType,
+        contextWindow,
         version: editingModel.value.version,
       } satisfies ModelUpdatePayload)
       : await createModel({
         connectionId: selectedId.value ?? '',
         model,
         modelType,
+        contextWindow,
       } satisfies ModelCreatePayload)
     if (result.isSuccess) {
       window.$message?.success(t('system.common.saved'))
@@ -829,6 +862,9 @@ function confirmDeleteModel(row: ModelRecord) {
                 </div>
                 <div class="connection-url" :title="row.baseUrl">
                   {{ row.baseUrl }}
+                </div>
+                <div class="connection-proxy" :title="row.proxyUrlMasked ?? ''">
+                  {{ row.hasProxy ? t('model.proxyVia', { proxy: row.proxyUrlMasked ?? '' }) : t('model.directConnection') }}
                 </div>
                 <div class="connection-meta">
                   <span class="status">
@@ -1006,6 +1042,25 @@ function confirmDeleteModel(row: ModelRecord) {
           <p v-if="selectedProvider && !selectedProvider.requiresCredential" class="field-hint">
             {{ t('model.apiKeyOptionalHint') }}
           </p>
+          <n-form-item :label="t('model.proxyUrl')" path="proxyUrl">
+            <n-input
+              v-model:value="form.proxyUrl"
+              :disabled="form.clearProxy"
+              :placeholder="editing ? t('model.proxyUrlKeepPlaceholder') : t('model.proxyUrlPlaceholder')"
+              :maxlength="512"
+            />
+          </n-form-item>
+          <p class="field-hint">
+            {{ t('model.proxyUrlHint') }}
+          </p>
+          <div v-if="editing?.hasProxy" class="proxy-state">
+            <n-checkbox v-model:checked="form.clearProxy">
+              {{ t('model.clearProxy') }}
+            </n-checkbox>
+            <span class="proxy-current">
+              {{ t('model.currentProxy', { proxy: editing.proxyUrlMasked ?? '' }) }}
+            </span>
+          </div>
           <n-form-item :label="t('model.timeoutMs')" path="timeoutMs">
             <n-input-number v-model:value="form.timeoutMs" :min="1" :max="MAX_TIMEOUT_MS" :step="1000" style="width: 100%" />
           </n-form-item>
@@ -1040,6 +1095,19 @@ function confirmDeleteModel(row: ModelRecord) {
               :placeholder="t('system.common.select')"
             />
           </n-form-item>
+          <n-form-item :label="t('model.contextWindow')" path="contextWindow">
+            <n-input-number
+              v-model:value="modelForm.contextWindow"
+              :min="1"
+              :max="MAX_CONTEXT_WINDOW"
+              :step="1000"
+              :placeholder="t('model.contextWindowPlaceholder')"
+              style="width: 100%"
+            />
+          </n-form-item>
+          <p class="field-hint">
+            {{ t('model.contextWindowHint') }}
+          </p>
         </n-form>
         <template #footer>
           <n-space justify="end">
@@ -1148,6 +1216,16 @@ function confirmDeleteModel(row: ModelRecord) {
   white-space: nowrap;
 }
 
+.connection-proxy {
+  overflow: hidden;
+  font-family: var(--font-family-mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-color-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .connection-meta {
   display: flex;
   gap: 8px;
@@ -1215,6 +1293,25 @@ function confirmDeleteModel(row: ModelRecord) {
   margin: -10px 0 14px;
   font-size: 12px;
   line-height: 18px;
+  color: var(--text-color-3);
+}
+
+.proxy-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: -10px 0 14px;
+}
+
+.proxy-current {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-color-3);
+  word-break: break-all;
+}
+
+.cell-hint {
   color: var(--text-color-3);
 }
 

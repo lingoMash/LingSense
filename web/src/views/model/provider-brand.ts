@@ -29,6 +29,7 @@ export interface ProviderBrand {
 /** rig 注册供应商（`ProviderId::vendor`）到品牌展示信息的映射。 */
 const BRANDS: Record<string, ProviderBrand> = {
   'openai': { name: 'OpenAI', logo: OpenAiLogo },
+  'docling': { name: 'Docling' },
   'azure.openai': { name: 'Azure OpenAI', logo: AzureLogo },
   'anthropic': { name: 'Anthropic', logo: AnthropicLogo },
   'gemini': { name: 'Google Gemini', logo: GeminiLogo },
